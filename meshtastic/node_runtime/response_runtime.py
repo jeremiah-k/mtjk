@@ -70,7 +70,9 @@ class _NodeMetadataResponseRuntime:
             return True
         error_reason = routing.get("errorReason")
         if not isinstance(error_reason, str):
-            logger.warning("Received malformed metadata response (invalid routing.errorReason)")
+            logger.warning(
+                "Received malformed metadata response (invalid routing.errorReason)"
+            )
             self._node.iface._acknowledgment.receivedNak = True
             if packet is not None:
                 _record_admin_wait_error_for_packet(
@@ -106,7 +108,9 @@ class _NodeMetadataResponseRuntime:
             return False
         error_reason = routing.get("errorReason")
         if not isinstance(error_reason, str):
-            logger.warning("Received malformed metadata response (invalid routing.errorReason)")
+            logger.warning(
+                "Received malformed metadata response (invalid routing.errorReason)"
+            )
             self._node.iface._acknowledgment.receivedNak = True
             if packet is not None:
                 _record_admin_wait_error_for_packet(
@@ -324,7 +328,9 @@ class _NodeChannelResponseRuntime:
         else:
             error_reason = routing.get("errorReason")
             if not isinstance(error_reason, str):
-                logger.warning("Received malformed channel response (invalid routing.errorReason)")
+                logger.warning(
+                    "Received malformed channel response (invalid routing.errorReason)"
+                )
                 self._channel_request_failed = True
                 self._port.timeout.reset()
             elif error_reason != ERROR_REASON_NONE:

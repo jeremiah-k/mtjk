@@ -3484,7 +3484,9 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
             return
 
         logger.debug(
-            "TORADIO write type=%s len=%d", toRadio.WhichOneof("payload_variant"), len(b)
+            "TORADIO write type=%s len=%d",
+            toRadio.WhichOneof("payload_variant"),
+            len(b),
         )
         try:
             # Intentional synchronous write-with-response: preserve in-order send
