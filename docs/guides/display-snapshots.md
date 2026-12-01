@@ -1,0 +1,15 @@
+# Capture the local radio's display
+
+Call `interface.requestDisplaySnapshot(timeout=10)` on an active PhoneAPI
+connection whose device metadata reports a display. The call waits for the
+radio's acknowledgment and a complete image. It raises a request error if the
+radio refuses the operation or the response is incomplete when the timeout
+expires.
+
+The result carries `width`, `height`, `format`, and `pixels`. Monochrome images
+use vertical pages with the least-significant bit first. RGB565 images use
+tightly packed little-endian rows assembled from the device's rectangles.
+Some monochrome streams carry an optional RGB565 palette for color rendering.
+
+Only one snapshot can be in progress per connection. The image comes from the
+directly connected radio.

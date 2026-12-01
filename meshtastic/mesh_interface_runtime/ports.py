@@ -188,6 +188,12 @@ class _ReceivePipelinePort(_InterfacePortBase):
         """Return current device metadata."""
         return self._interface.metadata
 
+    def receive_display_chunk(
+        self, chunk: mesh_pb2.DisplayFrame | mesh_pb2.DisplayPalette
+    ) -> None:
+        """Deliver one local display fragment to the active snapshot request."""
+        self._interface._receive_display_chunk(chunk)
+
     def record_bootstrap_decode_error(self) -> int:
         """Record one malformed bootstrap frame when the facade supports it."""
         recorder_name = "_record_bootstrap_decode_error"

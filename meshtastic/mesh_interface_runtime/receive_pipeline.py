@@ -60,6 +60,8 @@ _FROM_RADIO_BRANCHES: tuple[
         "mqttClientProxyMessage",
     ),
     (lambda fr, _ctx: fr.HasField("xmodemPacket"), "xmodemPacket"),
+    (lambda fr, _ctx: fr.HasField("display_frame"), "display_frame"),
+    (lambda fr, _ctx: fr.HasField("display_palette"), "display_palette"),
     (lambda fr, _ctx: fr.HasField("rebooted") and fr.rebooted, "rebooted"),
     (
         lambda fr, _ctx: fr.HasField("config") or fr.HasField("moduleConfig"),
@@ -290,6 +292,8 @@ class ReceivePipeline:
                 "clientNotification": self._handle_from_radio_client_notification,
                 "mqttClientProxyMessage": self._handle_from_radio_mqtt_client_proxy_message,
                 "xmodemPacket": self._handle_from_radio_xmodem_packet,
+                "display_frame": self._handle_from_radio_display_frame,
+                "display_palette": self._handle_from_radio_display_palette,
                 "rebooted": self._handle_from_radio_rebooted,
                 "config_or_moduleConfig": self._handle_from_radio_config_update,
             }
@@ -447,6 +451,18 @@ class ReceivePipeline:
                 packet=context.message.xmodemPacket,
             ),
         ]
+
+    def _handle_from_radio_display_frame(
+        self, context: _FromRadioContext
+    ) -> list[_PublicationIntent]:
+        self._port.receive_display_chunk(context.message.display_frame)
+        return []
+
+    def _handle_from_radio_display_palette(
+        self, context: _FromRadioContext
+    ) -> list[_PublicationIntent]:
+        self._port.receive_display_chunk(context.message.display_palette)
+        return []
 
     def _handle_from_radio_rebooted(
         self, _context: _FromRadioContext
