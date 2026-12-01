@@ -18,6 +18,7 @@ from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
 
 from meshtastic.__main__ import setPref
 from meshtastic.protobuf import config_pb2, localonly_pb2, module_config_pb2
+from meshtastic.schema_metadata import FieldMetadata
 
 
 @pytest.fixture(autouse=True)
@@ -467,6 +468,27 @@ def test_invalid_element_diagnostic_redacts_secret_and_avoids_nested_repr() -> N
     plain_message = reported[-1]
     assert '["element"] for mesh_beacon.broadcast_targets' in plain_message
     assert "'[\"element\"]'" not in plain_message
+
+
+@pytest.mark.unit
+def test_annotated_preference_is_redacted_without_a_name_rule(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A sensitive schema annotation is enough for CLI masking."""
+    from meshtastic.cli import preference_runtime
+
+    def field_metadata(path: str) -> FieldMetadata | None:
+        assert path == "network.future_credential"
+        return FieldMetadata(sensitive=True)
+
+    monkeypatch.setattr(preference_runtime, "getFieldMetadata", field_metadata)
+
+    assert (
+        preference_runtime.redact_pref_value(
+            "network.futureCredential", "synthetic-value"
+        )
+        == "<redacted>"
+    )
 
 
 @pytest.mark.unit
