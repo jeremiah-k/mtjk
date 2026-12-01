@@ -1847,6 +1847,8 @@ class MeshInterface:  # pylint: disable=R0902
             return self._request_display_snapshot(timeout)
 
     def _request_display_snapshot(self, timeout: float) -> DisplaySnapshot:
+        if self.noProto:
+            raise self.MeshInterfaceError("A protocol connection is required")
         self._wait_connected()
         with self._node_db_lock:
             metadata = self.metadata
@@ -1886,10 +1888,29 @@ class MeshInterface:  # pylint: disable=R0902
                     capture.done.set()
 
         def matches_feedback(packet: dict[str, Any]) -> bool:
+            decoded = packet.get("decoded")
+            if not isinstance(decoded, dict):
+                return False
+            routing = decoded.get("routing")
+            source = packet.get("from")
+            if (
+                not isinstance(routing, dict)
+                or DECODE_ERROR_KEY in routing
+                or not isinstance(source, int)
+                or isinstance(source, bool)
+                or source != node_num
+            ):
+                return False
+            reason = routing.get("errorReason")
             return (
-                packet.get("from") == node_num
-                and isinstance(packet.get("decoded", {}).get("routing"), dict)
-                and DECODE_ERROR_KEY not in packet["decoded"]["routing"]
+                _routing_rejection_reason(decoded) is not None
+                or reason is None
+                or reason == "NONE"
+                or (
+                    isinstance(reason, int)
+                    and not isinstance(reason, bool)
+                    and reason == 0
+                )
             )
 
         request: mesh_pb2.MeshPacket | None = None
@@ -1912,6 +1933,7 @@ class MeshInterface:  # pylint: disable=R0902
                     with self._display_capture_lock:
                         if (
                             capture.result.palette is not None
+                            and not capture.connection_lost
                             and self.isConnected.is_set()
                         ):
                             palette = mesh_pb2.DisplayPalette()
@@ -1938,11 +1960,13 @@ class MeshInterface:  # pylint: disable=R0902
         with self._display_capture_lock:
             self._display_palette = None
             capture = self._display_capture
-            if capture is not None and not capture.done.is_set():
-                capture.error = self.MeshInterfaceError(
-                    "Connection closed during display capture"
-                )
-                capture.done.set()
+            if capture is not None:
+                capture.connection_lost = True
+                if not capture.done.is_set():
+                    capture.error = self.MeshInterfaceError(
+                        "Connection closed during display capture"
+                    )
+                    capture.done.set()
 
     def _receive_display_chunk(
         self, chunk: mesh_pb2.DisplayFrame | mesh_pb2.DisplayPalette

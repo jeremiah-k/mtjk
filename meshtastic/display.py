@@ -38,6 +38,7 @@ class _DisplayCapture:  # pylint: disable=too-many-instance-attributes
         self.result: DisplaySnapshot | None = None
         self.error: Exception | None = None
         self.acknowledged = False
+        self.connection_lost = False
         self._chunk_header: tuple[int, ...] = ()
         self._chunk_data = bytearray()
         self._palette = palette
@@ -140,7 +141,9 @@ class _DisplayCapture:  # pylint: disable=too-many-instance-attributes
             self._rect_id = None
             return
         rect = self._rectangle(frame)
-        if frame.format == mesh_pb2.DisplayFrame.MONO_VLSB:
+        if frame.format == mesh_pb2.DisplayFrame.MONO_VLSB and not any(
+            (frame.rect_x, frame.rect_y, frame.rect_width, frame.rect_height)
+        ):
             expected = frame.width * ((frame.height + 7) // 8)
         elif frame.format == mesh_pb2.DisplayFrame.RGB565 and rect is not None:
             expected = rect[2] * rect[3] * 2
@@ -161,6 +164,9 @@ class _DisplayCapture:  # pylint: disable=too-many-instance-attributes
             frame.palette_signature,
         )
         if frame.offset == 0:
+            if self._chunk_header:
+                # Losing any rectangle invalidates coverage assembled before it.
+                self._rect_id = None
             self._chunk_header = header
             self._chunk_data.clear()
         if (

@@ -192,3 +192,87 @@ def test_display_snapshot_has_a_bounded_wait(
     with pytest.raises(RequestTimeoutError):
         display_interface.requestDisplaySnapshot(timeout=0.05)
     assert display_interface.responseHandlers == {}
+
+
+def test_mono_frame_rejects_rectangle_metadata() -> None:
+    from meshtastic.display import _DisplayCapture
+
+    capture = _DisplayCapture()
+    capture._feed_frame(
+        mesh_pb2.DisplayFrame(
+            width=2,
+            height=8,
+            format=mesh_pb2.DisplayFrame.MONO_VLSB,
+            rect_x=1,
+            total_size=2,
+            data=b"ab",
+        )
+    )
+    assert capture.result is None
+
+
+def test_abandoned_rectangle_invalidates_previous_coverage() -> None:
+    from meshtastic.display import _DisplayCapture
+
+    capture = _DisplayCapture()
+
+    def feed(frame_id: int, x: int, data: bytes) -> None:
+        capture._feed_frame(
+            mesh_pb2.DisplayFrame(
+                width=2,
+                height=2,
+                format=mesh_pb2.DisplayFrame.RGB565,
+                frame_id=frame_id,
+                rect_x=x,
+                rect_width=1,
+                rect_height=2,
+                total_size=4,
+                data=data,
+            )
+        )
+
+    feed(1, 0, b"abcd")
+    feed(2, 0, b"a")
+    feed(2, 1, b"efgh")
+    assert capture.result is None
+    feed(3, 0, b"abcd")
+    assert capture.result is not None
+    assert capture.result.pixels == b"abefcdgh"
+
+
+def test_completed_capture_cannot_cache_palette_after_disconnect(
+    display_interface: MeshInterface, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def deliver() -> None:
+        _receive(
+            display_interface,
+            mesh_pb2.FromRadio(
+                display_palette=mesh_pb2.DisplayPalette(
+                    signature=5, default_on_color=123
+                )
+            ),
+        )
+        _receive(
+            display_interface,
+            mesh_pb2.FromRadio(
+                display_frame=mesh_pb2.DisplayFrame(
+                    width=1,
+                    height=8,
+                    format=mesh_pb2.DisplayFrame.MONO_VLSB,
+                    total_size=1,
+                    data=b"x",
+                    palette_signature=5,
+                )
+            ),
+        )
+        display_interface._disconnected()
+        display_interface.isConnected.set()
+
+    monkeypatch.setattr(
+        display_interface,
+        "_send_to_radio_impl",
+        _response(display_interface, mesh_pb2.Routing.NONE, deliver),
+    )
+    result = display_interface.requestDisplaySnapshot(timeout=1)
+    assert result.palette is not None
+    assert display_interface._display_palette is None

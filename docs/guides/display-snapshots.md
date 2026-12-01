@@ -12,4 +12,8 @@ tightly packed little-endian rows assembled from the device's rectangles.
 Some monochrome streams carry an optional RGB565 palette for color rendering.
 
 Only one snapshot can be in progress per connection. The image comes from the
-directly connected radio.
+directly connected radio. Frame and palette messages do not carry the admin
+request ID; if display mirroring is active, the snapshot may use an already
+streaming complete image rather than a newly captured frame. RGB565 coverage
+is assembled from consecutive rectangle updates, not a firmware-guaranteed
+atomic panel read. A missing palette does not invalidate the pixel data.
