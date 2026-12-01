@@ -40,6 +40,12 @@ _wire_logger = logging.Logger("meshtastic.websocket_wire", level=logging.WARNING
 
 def _phone_api_url(url: str) -> str:
     """Validate a direct WebSocket endpoint and fill in the PhoneAPI path."""
+    if not url or any(
+        char.isspace() or ord(char) < 32 or ord(char) == 127 for char in url
+    ):
+        raise ValueError(
+            "Provide a nonempty WebSocket URL without whitespace or control characters"
+        )
     try:
         parts = urlsplit(url)
         port = parts.port

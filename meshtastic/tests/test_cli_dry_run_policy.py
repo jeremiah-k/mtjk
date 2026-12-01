@@ -316,3 +316,44 @@ def test_dry_run_denylist_covers_every_registered_parser_flag() -> None:
         "parser flags missing from both the --dry-run denylist and the inert "
         f"set (the gate would fail open for them): {uncovered}"
     )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--websocket", "", "--info"],
+        ["--websocket", "ws://radio.example", "--websocket-ca", "ca.pem", "--info"],
+        ["--websocket-ca", "", "--info"],
+    ],
+)
+def test_invalid_websocket_selection_fails_before_transport(argv: list[str]) -> None:
+    parser, args = _parse(argv)
+    from dataclasses import replace
+
+    websocket = MagicMock(
+        side_effect=AssertionError("WebSocket opened during validation")
+    )
+    hooks = replace(_make_hooks(), websocket_interface=websocket)
+    with pytest.raises(SystemExit) as exc:
+        bootstrap.run_common(args, parser, hooks, argv=argv)
+    assert exc.value.code == 2
+    websocket.assert_not_called()
+    hooks.serial_interface.assert_not_called()
+    hooks.tcp_interface.assert_not_called()
+    hooks.ble_interface.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "transport",
+    [
+        ["--websocket", "ws://radio.example"],
+        ["--websocket", "wss://radio.example", "--websocket-ca", "ca.pem"],
+    ],
+)
+def test_nodes_json_allows_websocket_transport(transport: list[str]) -> None:
+    from meshtastic.cli.messaging_service_actions import _node_json_error
+
+    _, args = _parse([*transport, "--nodes", "--json"])
+    assert _node_json_error(args) is None

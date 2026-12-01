@@ -37,7 +37,7 @@ from meshtastic.cli.context import _terminate_cli as _terminate_cli_with_exit
 from meshtastic.cli.messaging_service_actions import _node_json_error, _node_query_error
 from meshtastic.cli.session_resources import CliSessionResources
 from meshtastic.mesh_interface import MeshInterface
-from meshtastic.websocket_interface import WebSocketInterface
+from meshtastic.websocket_interface import WebSocketInterface, _phone_api_url
 
 logger = logging.getLogger(__name__)
 
@@ -339,10 +339,18 @@ def _validate_and_normalize_args(
     if tcp_interface is not None and not args.host:
         parser.error("--tcp-interface requires --host")
     websocket = getattr(args, "websocket", None)
-    if getattr(args, "websocket_ca", None) and not websocket:
+    ca_path = getattr(args, "websocket_ca", None)
+    if ca_path is not None and websocket is None:
         parser.error("--websocket-ca requires --websocket")
-    if websocket and (args.noproto or args.ble_scan):
-        parser.error("--websocket cannot be combined with --noproto or --ble-scan")
+    if websocket is not None:
+        try:
+            endpoint = _phone_api_url(websocket)
+        except ValueError as exc:
+            parser.error(str(exc))
+        if ca_path is not None and (not ca_path or not endpoint.startswith("wss://")):
+            parser.error("--websocket-ca requires a nonempty CA path and a wss:// URL")
+        if args.noproto or args.ble_scan:
+            parser.error("--websocket cannot be combined with --noproto or --ble-scan")
     if error := _node_query_error(args) or _node_json_error(args):
         parser.error(error)
     if args.quiet and (args.debug or args.listen or args.debuglib):
@@ -539,8 +547,9 @@ def _open_transport(
     logfile: IO[str] | None,
 ) -> MeshInterface:
     """Open the selected transport under invocation ownership."""
-    if websocket := getattr(args, "websocket", None):
+    if (websocket := getattr(args, "websocket", None)) is not None:
         try:
+            _phone_api_url(websocket)
             ca_path = getattr(args, "websocket_ca", None)
             tls_context = (
                 ssl.create_default_context(cafile=ca_path) if ca_path else None
@@ -734,8 +743,13 @@ def run_common(
             ("websocket", "--websocket"),
             ("port", "--port"),
         ):
-            if _action_requested(getattr(args, attribute, None)):
+            value = getattr(args, attribute, None)
+            if _action_requested(value) or (
+                attribute == "websocket" and value is not None
+            ):
                 prohibited.append(label)
+        if getattr(args, "websocket_ca", None) is not None:
+            prohibited.append("--websocket-ca")
         for attribute, label in (("set", "--set"), ("configure", "--configure")):
             if _action_requested(getattr(args, attribute, None)):
                 prohibited.append(label)
