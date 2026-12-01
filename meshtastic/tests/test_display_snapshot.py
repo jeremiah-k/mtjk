@@ -276,3 +276,44 @@ def test_completed_capture_cannot_cache_palette_after_disconnect(
     result = display_interface.requestDisplaySnapshot(timeout=1)
     assert result.palette is not None
     assert display_interface._display_palette is None
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_display_completion_respects_capture_deadline(
+    display_interface: MeshInterface, monkeypatch: pytest.MonkeyPatch, late: bool
+) -> None:
+    from types import SimpleNamespace
+
+    from meshtastic import display
+
+    clock = SimpleNamespace(monotonic=lambda: 0.0)
+    monkeypatch.setattr(display, "time", clock)
+
+    def deliver() -> None:
+        if late:
+            clock.monotonic = lambda: float("inf")
+        _receive(
+            display_interface,
+            mesh_pb2.FromRadio(
+                display_frame=mesh_pb2.DisplayFrame(
+                    width=1,
+                    height=8,
+                    format=mesh_pb2.DisplayFrame.MONO_VLSB,
+                    total_size=1,
+                    data=b"x",
+                )
+            ),
+        )
+        clock.monotonic = lambda: float("inf")
+
+    monkeypatch.setattr(
+        display_interface,
+        "_send_to_radio_impl",
+        _response(display_interface, mesh_pb2.Routing.NONE, deliver),
+    )
+    if late:
+        with pytest.raises(RequestTimeoutError):
+            display_interface.requestDisplaySnapshot(timeout=0.05)
+    else:
+        assert display_interface.requestDisplaySnapshot(timeout=0.05).pixels == b"x"
+    assert not display_interface.responseHandlers

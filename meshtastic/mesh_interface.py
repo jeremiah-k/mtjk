@@ -28,6 +28,7 @@ from meshtastic._core_constants import (
     NODELESS_WANT_CONFIG_ID,
 )
 from meshtastic._deadline import (
+    _current_deadline,
     _DeadlineExpired,
     _operation_deadline,
     _remaining_timeout,
@@ -1864,7 +1865,9 @@ class MeshInterface:  # pylint: disable=R0902
                 raise self.MeshInterfaceError(
                     "A display snapshot is already in progress"
                 )
-            capture = _DisplayCapture(self._display_palette)
+            capture = _DisplayCapture(
+                self._display_palette, deadline=_current_deadline()
+            )
             self._display_capture = capture
         operation = "get_display_frame_request"
 
@@ -1872,7 +1875,7 @@ class MeshInterface:  # pylint: disable=R0902
             decoded = packet["decoded"]
             rejection = _routing_rejection_reason(decoded)
             with self._display_capture_lock:
-                if capture.done.is_set():
+                if capture.done.is_set() or capture._expired():
                     return
                 if rejection is None:
                     capture.acknowledged = True
@@ -1926,7 +1929,7 @@ class MeshInterface:  # pylint: disable=R0902
                 responseFeedbackMatcher=matches_feedback,
                 channelIndex=channel,
             )
-            if capture.done.wait(_remaining_timeout(timeout)):
+            if capture.done.is_set() or capture.done.wait(_remaining_timeout(timeout)):
                 if capture.error is not None:
                     raise capture.error
                 if capture.result is not None:
@@ -1973,7 +1976,12 @@ class MeshInterface:  # pylint: disable=R0902
     ) -> None:
         with self._display_capture_lock:
             capture = self._display_capture
-            if capture is None or capture.result is not None or capture.done.is_set():
+            if (
+                capture is None
+                or capture.result is not None
+                or capture.done.is_set()
+                or capture._expired()
+            ):
                 return
             if isinstance(chunk, mesh_pb2.DisplayFrame):
                 capture._feed_frame(chunk)

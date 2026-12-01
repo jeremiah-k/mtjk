@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from dataclasses import dataclass
 
 from meshtastic.protobuf import mesh_pb2
@@ -33,7 +34,13 @@ class DisplaySnapshot:
 class _DisplayCapture:  # pylint: disable=too-many-instance-attributes
     """Assemble one image from the ordered chunks on a local PhoneAPI session."""
 
-    def __init__(self, palette: mesh_pb2.DisplayPalette | None = None) -> None:
+    def __init__(
+        self,
+        palette: mesh_pb2.DisplayPalette | None = None,
+        *,
+        deadline: float | None = None,
+    ) -> None:
+        self._deadline = deadline
         self.done = threading.Event()
         self.result: DisplaySnapshot | None = None
         self.error: Exception | None = None
@@ -47,6 +54,9 @@ class _DisplayCapture:  # pylint: disable=too-many-instance-attributes
         self._pixels = bytearray()
         self._coverage = bytearray()
         self._covered_pixels = 0
+
+    def _expired(self) -> bool:
+        return self._deadline is not None and time.monotonic() >= self._deadline
 
     def _feed_palette(self, chunk: mesh_pb2.DisplayPalette) -> None:
         end = chunk.region_offset + len(chunk.regions)
