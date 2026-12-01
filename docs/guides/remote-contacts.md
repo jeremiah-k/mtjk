@@ -10,3 +10,7 @@ the favorite command. An import failure raises a request error. If import was
 acknowledged and favoriting fails, the returned result carries
 `import_request_id` and `favorite_error`. Inspect `favoriteConfirmed` for
 the acknowledgment of the second step.
+
+Acknowledgments are correlated by request and source number, not proof of
+persisted configuration. Explicitly invalid recipient proofs are ignored;
+legacy firmware without a verified proof remains supported.

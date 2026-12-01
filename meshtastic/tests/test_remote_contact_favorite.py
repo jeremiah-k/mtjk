@@ -169,3 +169,29 @@ def test_connection_change_after_import_returns_partial_outcome(
     assert not result.favoriteConfirmed
     assert isinstance(result.favorite_error, RequestError)
     assert "Connection changed" in str(result.favorite_error)
+
+
+def test_invalid_proof_cannot_confirm_import(
+    remote_node: Node, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    iface = remote_node.iface
+    sent: list[int] = []
+
+    def send(message: mesh_pb2.ToRadio) -> None:
+        if not message.HasField("packet"):
+            return
+        sent.append(message.packet.id)
+        reply = mesh_pb2.MeshPacket(
+            to=_LOCAL, ack_proof_status=mesh_pb2.MeshPacket.ACK_PROOF_INVALID
+        )
+        setattr(reply, "from", _REMOTE)
+        reply.decoded.request_id = message.packet.id
+        reply.decoded.portnum = portnums_pb2.ROUTING_APP
+        reply.decoded.payload = mesh_pb2.Routing().SerializeToString()
+        iface._handle_from_radio(mesh_pb2.FromRadio(packet=reply).SerializeToString())
+
+    monkeypatch.setattr(iface, "_send_to_radio_impl", send)
+    with pytest.raises(RequestError, match="Timed out"):
+        remote_node.addContactAndFavorite(_contact_url(), timeout=0.05)
+    assert len(sent) == 1
+    assert not iface.responseHandlers

@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 import threading
+import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
@@ -12,7 +13,11 @@ from urllib.parse import urlparse
 import google.protobuf.message
 
 from meshtastic._core_constants import DECODE_ERROR_KEY
-from meshtastic._deadline import _operation_deadline, _remaining_timeout
+from meshtastic._deadline import (
+    _current_deadline,
+    _operation_deadline,
+    _remaining_timeout,
+)
 from meshtastic._interface_errors import MeshInterfaceError
 from meshtastic.admin_response import _routing_rejection_reason
 from meshtastic.contacts import RemoteContactResult
@@ -281,6 +286,7 @@ class _NodeContactRuntime:
         request_id: int | None = None
         received = threading.Event()
         response_error: RequestRejectedError | None = None
+        deadline = _current_deadline()
 
         def require_session() -> None:
             if (
@@ -306,6 +312,12 @@ class _NodeContactRuntime:
                 return False
             if _routing_rejection_reason(decoded) is not None:
                 return source in (node_num, local_node_num)
+            raw = packet.get("raw")
+            if (
+                isinstance(raw, mesh_pb2.MeshPacket)
+                and raw.ack_proof_status == mesh_pb2.MeshPacket.ACK_PROOF_INVALID
+            ):
+                return False
             reason = routing.get("errorReason")
             return source == node_num and (
                 reason is None
@@ -319,6 +331,8 @@ class _NodeContactRuntime:
 
         def on_feedback(packet: dict[str, Any]) -> None:
             nonlocal response_error
+            if deadline is not None and time.monotonic() >= deadline:
+                return
             reason = _routing_rejection_reason(packet["decoded"])
             if reason is not None:
                 response_error = RequestRejectedError(
