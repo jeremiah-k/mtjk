@@ -779,6 +779,8 @@ def test_send_to_radio_logs_slow_write(
     assert "Slow TORADIO write completed" in caplog.text
     assert "TORADIO write type=packet len=9" in caplog.text
     assert b"test-data".hex() not in caplog.text
+    assert "test-data" not in caplog.text
+    assert repr(b"test-data") not in caplog.text
 
 
 def test_send_to_radio_allows_disconnect_message_when_closing(
