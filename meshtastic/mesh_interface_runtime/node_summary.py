@@ -224,6 +224,25 @@ def _format_my_node_section(
     if ble_address:
         rows.append(("BLE address", ble_address))
 
+    if metadata is not None:
+        bootloader = metadata.bootloader_version
+        if bootloader:
+            version = ".".join(
+                str((bootloader >> shift) & 0xFF) for shift in (16, 8, 0)
+            )
+            rows.append(("Bootloader", version))
+        if metadata.HasField("display"):
+            display = metadata.display
+            panel = mesh_pb2.DisplayInfo.PanelClass.DESCRIPTOR.values_by_number.get(
+                display.panel_class
+            )
+            label = (
+                panel.name if panel is not None and display.panel_class else "Display"
+            )
+            size = f"{display.width}x{display.height}"
+            touch = " with touch" if display.has_touch else ""
+            rows.append(("Display", f"{label} {size}{touch}"))
+
     return "My Node\n" + str(tabulate(rows, tablefmt="fancy_grid"))
 
 
@@ -260,6 +279,8 @@ def _format_radio_section(
         rows.append(("Hop limit", str(lora.hop_limit)))
     if lora.tx_power:
         rows.append(("TX power", f"{lora.tx_power} dBm"))
+    if lora.transparent_mode:
+        rows.append(("Transparent mode", "Enabled"))
 
     metrics: dict[str, Any] = (my_record or {}).get("deviceMetrics") or {}
     channel_util = _format_numeric_value(metrics.get("channelUtilization"), 2, "%")
