@@ -20,10 +20,14 @@ firmware reported no queue error. A directed send can receive a relay ACK
 while waiting for the destination. A broadcast can return a relay ACK when
 the local radio hears a rebroadcast. For a recipient ACK,
 `recipient_ack_proof_status` reports the radio's verification verdict. A claimed
-recipient ACK with an absent, invalid or unchecked proof is not cryptographic
-confirmation of delivery. The result freezes at the first terminal observation;
+recipient ACK with an absent or unchecked proof is not cryptographic
+confirmation of delivery. The client ignores routing feedback the radio marks
+as having an invalid recipient proof. The result freezes at the first terminal observation;
 feedback received later does not revise it. A timeout is not cancellation of a
 packet already accepted for transmission. Errors before submission still raise
-an exception.
+an exception. A managed packet waiting for firmware queue space is not
+submitted; expiry or loss of its connection prevents a later retry on a new
+connection. A transport error during a submission can be ambiguous; an
+already observed terminal result is retained.
 To confirm a particular stored configuration, use
 `Node.writeConfig(section, verify=True)` to read back the applied values.

@@ -181,6 +181,11 @@ from meshtastic.interfaces.ble.utils import (
     with_timeout,
 )
 from meshtastic.mesh_interface import MeshInterface
+from meshtastic.mesh_interface_runtime.connection_fence import (
+    _connection_fence_is_stale,
+    _connection_fence_strict,
+    _ConnectionFenceExpired,
+)
 from meshtastic.protobuf import mesh_pb2
 
 T = TypeVar("T")
@@ -2656,6 +2661,7 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
                 )
 
             previous_client = self.client
+            self._bump_connection_generation()
             self.address = device_address
             self.client = client
             self._disconnect_notified = False
@@ -3471,13 +3477,21 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
         with self._state_lock:
             client = self.client
             publish_pending = self._client_publish_pending
+        if _connection_fence_is_stale(getattr(self, "_connection_generation", 0)):
+            return
 
         if publish_pending and not is_disconnect_msg:
+            if _connection_fence_strict():
+                raise _ConnectionFenceExpired(
+                    "BLE connection is not ready for submission"
+                )
             logger.debug(
                 "Skipping TORADIO write while connect publication is pending verification."
             )
             return
         if not client or (self._is_connection_closing and not is_disconnect_msg):
+            if _connection_fence_strict():
+                raise _ConnectionFenceExpired("BLE connection closed before submission")
             logger.debug(
                 "Skipping TORADIO write: no BLE client or interface is closing."
             )

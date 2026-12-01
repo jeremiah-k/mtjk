@@ -75,6 +75,9 @@ class _QueueSendRuntime:
         # but must not accumulate forever when no further sends occur.
         self._unexpected_ack_tombstones: OrderedDict[int, float] = OrderedDict()
         self._queue_status_seen = False
+        # Managed sends are single attempts, owned by the delivery caller even
+        # when another thread pops their queue entry. Key by exact envelope.
+        self._managed_sends: dict[int, Callable[[], bool]] = {}
 
     def _has_free_space(self) -> bool:
         """Return whether queue status indicates free TX slots."""
@@ -238,6 +241,7 @@ class _QueueSendRuntime:
         resent_queue: OrderedDict[int, mesh_pb2.ToRadio | bool] = OrderedDict()
         sent_packet_ids: set[int] = set()
         popped_send_ids: list[int] = []
+        discarded_packet_ids: set[int] = set()
         try:
             while True:
                 # One lock acquisition keeps the dequeue and the popped
@@ -246,8 +250,10 @@ class _QueueSendRuntime:
                 # _locked pop variant while already holding _lock.
                 with self._lock:
                     to_resend = self._pop_capacity_exempt_locked()
+                    managed = None
                     if to_resend is not None:
                         self._claim_active_send_id_locked(to_resend[1].packet.id)
+                        managed = self._managed_sends.pop(id(to_resend[1]), None)
                 if to_resend is None:
                     break
                 packet_id, packet = to_resend
@@ -255,9 +261,15 @@ class _QueueSendRuntime:
                     popped_send_ids.append(packet.packet.id)
                 resent_queue[packet_id] = packet
                 try:
-                    send_impl(packet)
-                except Exception:
-                    if packet.packet.id:
+                    if managed is None:
+                        send_impl(packet)
+                    elif not managed():
+                        discarded_packet_ids.add(packet_id)
+                        continue
+                except BaseException as exc:
+                    if managed is not None:
+                        discarded_packet_ids.add(packet_id)
+                    elif isinstance(exc, Exception) and packet.packet.id:
                         with self._lock:
                             self._retryable_failed_packets[packet.packet.id] = packet
                     raise
@@ -267,6 +279,7 @@ class _QueueSendRuntime:
                 self._reconcile_resent_queue(
                     resent_queue=resent_queue,
                     sent_packet_ids=sent_packet_ids,
+                    discarded_packet_ids=discarded_packet_ids,
                 )
             finally:
                 with self._lock:
@@ -279,6 +292,7 @@ class _QueueSendRuntime:
         *,
         send_impl: Callable[[mesh_pb2.ToRadio], None],
         sleep_fn: Callable[[float], None],
+        managed_send: Callable[[], bool] | None = None,
     ) -> None:
         """Run outbound send/resend loop using queue ownership semantics."""
         # Validate the final envelope as well as any typed inner payload. This
@@ -310,6 +324,8 @@ class _QueueSendRuntime:
                 to_radio,
                 uses_capacity=uses_capacity,
             )
+            if managed_send is not None:
+                self._managed_sends[id(to_radio)] = managed_send
             if owns_packet_id:
                 self._claim_active_send_id_locked(incoming_id)
         if not uses_capacity:
@@ -317,6 +333,13 @@ class _QueueSendRuntime:
                 self._send_capacity_exempt_packets(send_impl=send_impl)
             finally:
                 with self._lock:
+                    self._managed_sends.pop(id(to_radio), None)
+                    if (
+                        managed_send is not None
+                        and self._get_queue().get(queued_key) is to_radio
+                    ):
+                        self._get_queue().pop(queued_key, None)
+                        self._forget_capacity_state_locked(queued_key)
                     self._release_active_send_id_locked(incoming_id)
             return
 
@@ -324,12 +347,14 @@ class _QueueSendRuntime:
         sent_packet_ids: set[int] = set()
         popped_send_ids: list[int] = []
         wait_deadline: float | None = None
+        discarded_packet_ids: set[int] = set()
 
         def _drop_unsent_incoming() -> None:
             with self._lock:
                 # An external caller may have replaced a compatibility queue
                 # entry. Never discard another owner's packet on timeout.
                 queued = self._get_queue().get(queued_key)
+                self._managed_sends.pop(id(to_radio), None)
                 if queued is to_radio:
                     self._get_queue().pop(queued_key, None)
                     self._forget_capacity_state_locked(queued_key)
@@ -348,10 +373,12 @@ class _QueueSendRuntime:
                     # nested MeshInterface lock acquisition, so the loop uses
                     # the _locked pop variant while already holding _lock.
                     to_resend = self._pop_for_send_locked()
+                    managed = None
                     if to_resend is not None and isinstance(
                         to_resend[1], mesh_pb2.ToRadio
                     ):
                         self._claim_active_send_id_locked(to_resend[1].packet.id)
+                        managed = self._managed_sends.pop(id(to_resend[1]), None)
                 if to_resend is None:
                     with self._lock:
                         queue_has_items = bool(self._get_queue())
@@ -397,9 +424,15 @@ class _QueueSendRuntime:
                 if packet is not to_radio:
                     logger.debug("Resending packet ID %08x %s", packet_id, packet)
                 try:
-                    send_impl(packet)
-                except Exception:
-                    if packet.packet.id:
+                    if managed is None:
+                        send_impl(packet)
+                    elif not managed():
+                        discarded_packet_ids.add(packet_id)
+                        continue
+                except BaseException as exc:
+                    if managed is not None:
+                        discarded_packet_ids.add(packet_id)
+                    elif isinstance(exc, Exception) and packet.packet.id:
                         with self._lock:
                             self._retryable_failed_packets[packet.packet.id] = packet
                     raise
@@ -409,10 +442,13 @@ class _QueueSendRuntime:
                 _drop_unsent_incoming()
             raise
         finally:
+            if managed_send is not None:
+                _drop_unsent_incoming()
             try:
                 self._reconcile_resent_queue(
                     resent_queue=resent_queue,
                     sent_packet_ids=sent_packet_ids,
+                    discarded_packet_ids=discarded_packet_ids,
                 )
             finally:
                 with self._lock:
@@ -461,6 +497,7 @@ class _QueueSendRuntime:
         *,
         resent_queue: OrderedDict[int, mesh_pb2.ToRadio | bool],
         sent_packet_ids: set[int],
+        discarded_packet_ids: set[int] | None = None,
     ) -> None:
         """Reconcile resent packets against ACK-under-us and requeue semantics."""
         missing = object()
@@ -482,6 +519,18 @@ class _QueueSendRuntime:
             if acked:
                 logger.debug("packet %08x got acked under us", packet_id)
                 with self._lock:
+                    self._forget_capacity_state_locked(packet_id)
+                continue
+
+            if (
+                discarded_packet_ids is not None
+                and packet_id in discarded_packet_ids
+                and (queued_value is missing or queued_value is packet)
+            ):
+                with self._lock:
+                    claimed = self._claimed_queue_status_by_id.get(packet_id)
+                    if claimed is not None and claimed is self._get_queue_status():
+                        claimed.free = min(claimed.maxlen, claimed.free + 1)
                     self._forget_capacity_state_locked(packet_id)
                 continue
 
@@ -606,6 +655,8 @@ class _QueueSendRuntime:
             queue = self._get_queue()
             queue_snapshot = tuple(queue.keys()) if debug_enabled else ()
             just_queued = queue.pop(packet_id, None)
+            if isinstance(just_queued, mesh_pb2.ToRadio):
+                self._managed_sends.pop(id(just_queued), None)
             self._unexpected_ack_tombstones.pop(packet_id, None)
             was_awaiting = packet_id in self._awaiting_queue_status_ids
             if packet_id != 0:

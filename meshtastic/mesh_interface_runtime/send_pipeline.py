@@ -13,7 +13,7 @@ from google.protobuf.message import Message
 from meshtastic._command_scope import _get_command_scope
 from meshtastic._core_constants import BROADCAST_ADDR, BROADCAST_NUM, LOCAL_ADDR
 from meshtastic._deadline import _DeadlineExpired, _remaining_timeout
-from meshtastic.delivery import DeliveryOutcome, _PendingDelivery
+from meshtastic.delivery import DeliveryOutcome, DeliveryStatus, _PendingDelivery
 from meshtastic.mesh_interface_runtime.flows import (
     DEFAULT_TELEMETRY_TYPE,
     TelemetryType,
@@ -350,12 +350,37 @@ class SendPipeline:
             )
             pending.done.wait(_remaining_timeout(timeout))
         except _DeadlineExpired:
-            if pending.packet is None:
+            started, submitted, _, send_error = runtime._submission_state(pending)
+            if not submitted and (
+                not started or isinstance(send_error, _DeadlineExpired)
+            ):
+                raise
+        except (OSError, self._port.error_type):
+            started, submitted, status, _ = runtime._submission_state(pending)
+            if (
+                not started
+                or status is None
+                or (not submitted and status is not DeliveryStatus.CONNECTION_LOST)
+            ):
                 raise
         finally:
             outcome = runtime._finish(pending)
             if outcome is not None:
                 self._retire_wait_request(_DELIVERY_WAIT, request_id=outcome.packet_id)
+        started, submitted, status, send_error = runtime._submission_state(pending)
+        if send_error is not None and not (
+            submitted
+            and status is not None
+            or started
+            and status is DeliveryStatus.CONNECTION_LOST
+        ):
+            raise send_error
+        if not started:
+            if status is DeliveryStatus.TIMED_OUT:
+                raise _DeadlineExpired(
+                    "Operation deadline expired before packet submission"
+                )
+            raise self._port.error_type("Connection lost before packet submission")
         assert outcome is not None
         return outcome
 
@@ -528,16 +553,16 @@ class SendPipeline:
                     f"Packet id {meshPacket.id} is already used by a live response handler or quarantined request"
                 )
         try:
+            if delivery is not None and not self._port.delivery_runtime._register(
+                delivery, meshPacket
+            ):
+                raise self._port.error_type("Delivery registration is no longer valid")
             if command_scope is not None:
                 command_scope._track(
                     meshPacket.id, response_wait_attr, packet=meshPacket
                 )
             if response_wait_attr is not None and not wait_request_registered:
                 self._clear_wait_error(response_wait_attr, request_id=meshPacket.id)
-            if delivery is not None and not self._port.delivery_runtime._register(
-                delivery, meshPacket
-            ):
-                raise self._port.error_type("Delivery registration is no longer valid")
             return self._port.send_packet(
                 meshPacket,
                 destinationId,
@@ -546,7 +571,7 @@ class SendPipeline:
                 pki_encrypted=pkiEncrypted,
                 public_key=publicKey,
             )
-        except Exception:
+        except BaseException:
             if response_wait_attr is not None:
                 self._retire_wait_request(
                     response_wait_attr,

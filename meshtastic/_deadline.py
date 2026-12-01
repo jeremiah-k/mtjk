@@ -34,10 +34,17 @@ def _operation_deadline(timeout: float) -> Iterator[float]:
     outer = _DEADLINE.get()
     if outer is not None:
         deadline = min(deadline, outer)
-    token = _DEADLINE.set(deadline)
-    try:
+    with _use_deadline(deadline):
         _remaining_timeout(timeout)
         yield deadline
+
+
+@contextmanager
+def _use_deadline(deadline: float | None) -> Iterator[None]:
+    """Run work under the absolute budget of its owner."""
+    token = _DEADLINE.set(deadline)
+    try:
+        yield
     finally:
         _DEADLINE.reset(token)
 
