@@ -36,6 +36,7 @@ from meshtastic.configuration import (
     _copy_value,
     _preference_path,
 )
+from meshtastic.contacts import RemoteContactResult
 from meshtastic.errors import (
     RequestError,
     RequestRejectedError,
@@ -1151,6 +1152,18 @@ class Node:  # pylint: disable=too-many-instance-attributes
         return self._contact_runtime.add_contact_url(
             url, max_payload=_MAX_CONTACT_URL_PAYLOAD
         )
+
+    def addContactAndFavorite(
+        self, url: str, *, timeout: float = ADMIN_RESPONSE_WAIT_SECONDS
+    ) -> RemoteContactResult:
+        """Import a keyed contact on this remote node and mark it as a favorite.
+
+        The target must acknowledge the import before the favorite is sent.
+        Import failures raise RequestError. A failed favorite is reported in
+        the result with the confirmed import packet ID and its own error.
+        The timeout covers both writes and admin session preparation.
+        """
+        return self._contact_runtime.add_and_favorite(url, timeout=timeout)
 
     def onResponseRequestRingtone(self, p: dict[str, Any]) -> None:
         """Process an admin response containing a ringtone fragment and cache it on the Node.
