@@ -424,9 +424,8 @@ def _receive_info_update(iface: _Any, as_dict: dict[str, _Any]) -> None:
         Parsed packet dictionary; if it contains an integer "from" key, the
         node identified by that value will have these fields set:
         - lastReceived: packet dictionary copy with admin session passkey redacted
-        - lastHeard: value of `rxTime` from the packet (or None)
-        - snr: value of `rxSnr` from the packet (or None)
-        - hopLimit: value of `hopLimit` from the packet (or None)
+        - lastHeard, snr, and hopLimit: observations from the packet when
+          available and at least as recent as the cached reception
     """
     sender = as_dict.get("from")
     if not _is_valid_node_num(sender):
@@ -440,9 +439,23 @@ def _receive_info_update(iface: _Any, as_dict: dict[str, _Any]) -> None:
     sanitized_last_received = _sanitize_last_received(as_dict)
     with iface._node_db_lock:
         node["lastReceived"] = sanitized_last_received
-        node["lastHeard"] = as_dict.get("rxTime")
-        node["snr"] = as_dict.get("rxSnr")
-        node["hopLimit"] = as_dict.get("hopLimit")
+        rx_time = as_dict.get("rxTime")
+        last_heard = node.get("lastHeard")
+        if isinstance(last_heard, int) and last_heard > 0:
+            if isinstance(rx_time, int) and rx_time < last_heard:
+                return
+            if rx_time is None and as_dict.get("rxRssi") is None:
+                return
+        for field, packet_field in (
+            ("lastHeard", "rxTime"),
+            ("snr", "rxSnr"),
+            ("hopLimit", "hopLimit"),
+        ):
+            observation = as_dict.get(packet_field)
+            if observation is None:
+                node.setdefault(field, None)
+            else:
+                node[field] = observation
 
 
 def _on_node_status_receive(iface: _Any, as_dict: dict[str, _Any]) -> None:

@@ -54,3 +54,10 @@ by firmware), LoRa radio settings and airtime, a mesh overview with the most
 recently heard nodes, and the active channel list. It is a read-only local
 action; like `--info`, it is not supported for remote destinations.
 `MeshInterface.showSummary()` returns the same text from Python.
+
+
+## Reception observations
+
+Node queries hold onto the latest reported reception time, SNR and hop limit
+when later packets omit those observations. A packet with an older reception
+time can deliver telemetry without replacing a more recent link observation.
