@@ -156,7 +156,30 @@ def _send_position_message(
     channelIndex: int,
     hopLimit: int | None,
 ) -> mesh_pb2.MeshPacket:
-    """Send a position message with its wire presence intact."""
+    """Send a position message with its wire presence intact.
+
+    Parameters
+    ----------
+    interface : MeshInterface
+        Interface owning the send and response wait.
+    position : mesh_pb2.Position
+        Position message to serialize without losing field presence.
+    destinationId : int | str
+        Target node or broadcast address.
+    wantAck : bool
+        Request a routing acknowledgment.
+    wantResponse : bool
+        Request and wait for a position reply.
+    channelIndex : int
+        Channel used for transmission.
+    hopLimit : int | None
+        Optional hop limit override.
+
+    Returns
+    -------
+    mesh_pb2.MeshPacket
+        Packet sent to the radio.
+    """
     onResponse: Callable[[dict[str, Any]], None] | None
     response_wait_attr: str | None
     if wantResponse:

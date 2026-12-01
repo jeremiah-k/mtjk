@@ -1178,6 +1178,26 @@ class MeshInterface:  # pylint: disable=R0902
         Use a Position fix when zero coordinates or altitude are meaningful or
         when the fix includes fields such as satellites in view and PDOP.
         With wantResponse enabled, wait for the correlated position reply.
+
+        Parameters
+        ----------
+        position : mesh_pb2.Position
+            Position fix, including explicitly present zero-valued fields.
+        destinationId : int | str
+            Target node or broadcast address.
+        wantAck : bool
+            Request a routing acknowledgment.
+        wantResponse : bool
+            Request and wait for a position reply.
+        channelIndex : int
+            Channel used for transmission.
+        hopLimit : int | None
+            Optional hop limit override.
+
+        Returns
+        -------
+        mesh_pb2.MeshPacket
+            Packet sent to the radio.
         """
         return _send_position_message(
             self,

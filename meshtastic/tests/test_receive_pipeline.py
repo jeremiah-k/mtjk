@@ -1805,30 +1805,33 @@ class TestTelemetrySubviewRetention:
 def test_telemetry_replay_retains_the_newer_link_observation() -> None:
     """Store telemetry snapshots independently of reception metadata."""
 
-    def deliver(iface: MeshInterface, **observations: Any) -> None:
+    def deliver(iface: MeshInterface, temperature: float, **observations: Any) -> None:
         packet = mesh_pb2.MeshPacket(**observations)
         setattr(packet, "from", 42)
         packet.decoded.portnum = portnums_pb2.TELEMETRY_APP
         metrics = telemetry_pb2.Telemetry()
-        metrics.environment_metrics.temperature = 18
+        metrics.environment_metrics.temperature = temperature
         packet.decoded.payload = metrics.SerializeToString()
         iface._handle_from_radio(mesh_pb2.FromRadio(packet=packet).SerializeToString())
 
     with MeshInterface(noProto=True) as iface:
         iface._start_config()
-        deliver(iface, rx_time=1720000000, rx_snr=4.5, hop_limit=2)
-        deliver(iface, rx_time=1710000000, rx_snr=7.0, hop_limit=1)
-        deliver(iface)
+        deliver(iface, 18, rx_time=1720000000, rx_snr=4.5, hop_limit=2)
+        deliver(iface, 19, rx_time=1710000000, rx_snr=7.0, hop_limit=1)
+        assert (
+            iface._get_or_create_by_num(42)["environmentMetrics"]["temperature"] == 19
+        )
+        deliver(iface, 20)
         node = iface._get_or_create_by_num(42)
         assert node["lastHeard"] == 1720000000
         assert node["snr"] == 4.5
         assert node["hopLimit"] == 2
-        assert node["environmentMetrics"]["temperature"] == 18
-        deliver(iface, rx_time=1720000001, rx_rssi=0, rx_snr=0)
+        assert node["environmentMetrics"]["temperature"] == 20
+        deliver(iface, 21, rx_time=1720000001, rx_rssi=0, rx_snr=0)
         assert node["lastHeard"] == 1720000001
         assert node["snr"] == 0
         assert node["hopLimit"] == 0
-        deliver(iface, rx_rssi=0, rx_snr=2.5, hop_limit=1)
+        deliver(iface, 22, rx_rssi=0, rx_snr=2.5, hop_limit=1)
         assert node["lastHeard"] == 1720000001
         assert node["snr"] == 2.5
         assert node["hopLimit"] == 1
