@@ -1,7 +1,6 @@
 """Receive pipeline for processing inbound packets from the radio."""
 
 import copy
-import hashlib
 import logging
 import threading
 from collections.abc import Callable
@@ -205,12 +204,7 @@ class ReceivePipeline:
         """Parse raw FromRadio bytes into protobuf form."""
         from_radio = mesh_pb2.FromRadio()
         frame_length = len(from_radio_bytes)
-        frame_checksum = hashlib.sha256(from_radio_bytes).hexdigest()[:12]
-        logger.debug(
-            "Received FromRadio frame len=%d sha256=%s",
-            frame_length,
-            frame_checksum,
-        )
+        logger.debug("Received FromRadio frame len=%d", frame_length)
         try:
             from_radio.ParseFromString(from_radio_bytes)
         except protobuf_message.DecodeError:
@@ -218,23 +212,20 @@ class ReceivePipeline:
             if bootstrap_error_count:
                 logger.warning(
                     "Discarding malformed FromRadio frame during connection bootstrap "
-                    "(count=%d, len=%d, sha256=%s)",
+                    "(count=%d, len=%d)",
                     bootstrap_error_count,
                     frame_length,
-                    frame_checksum,
                 )
             else:
                 logger.exception(
-                    "Error while parsing FromRadio frame len=%d sha256=%s",
+                    "Error while parsing FromRadio frame len=%d",
                     frame_length,
-                    frame_checksum,
                 )
             raise
         except Exception:
             logger.exception(
-                "Error while parsing FromRadio frame len=%d sha256=%s",
+                "Error while parsing FromRadio frame len=%d",
                 frame_length,
-                frame_checksum,
             )
             raise
         return from_radio
