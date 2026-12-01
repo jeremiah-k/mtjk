@@ -28,16 +28,27 @@ def _matches_admin_write_feedback(
 ) -> bool:
     """Match a destination ACK or a rejection from the destination or local radio."""
     decoded = packet.get("decoded")
-    if not isinstance(decoded, dict):
+    source = packet.get("from")
+    if (
+        not isinstance(decoded, dict)
+        or not isinstance(source, int)
+        or isinstance(source, bool)
+    ):
         return False
     routing = decoded.get("routing")
-    if not isinstance(routing, dict) or DECODE_ERROR_KEY in routing:
+    admin = decoded.get("admin")
+    if isinstance(admin, dict) and DECODE_ERROR_KEY in admin:
+        return source == destination
+    if not isinstance(routing, dict):
         return False
-
-    source = packet.get("from")
-    if not isinstance(source, int) or isinstance(source, bool):
+    # Keep legacy feedback compatible while honoring the radio's verdict.
+    raw = packet.get("raw")
+    if (
+        isinstance(raw, mesh_pb2.MeshPacket)
+        and raw.ack_proof_status == mesh_pb2.MeshPacket.ACK_PROOF_INVALID
+    ):
         return False
-    if _routing_rejection_reason(decoded) is not None:
+    if DECODE_ERROR_KEY in routing or _routing_rejection_reason(decoded) is not None:
         return source in (destination, local_node_num)
     reason = routing.get("errorReason")
     return source == destination and (

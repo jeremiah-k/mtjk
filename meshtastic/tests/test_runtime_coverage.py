@@ -268,7 +268,7 @@ class TestAckNakRuntimeErrorReasonEdgeCases:
     def test_handle_ack_nak_error_reason_none_explicit(
         self, ack_runtime: _NodeAckNakRuntime, caplog: pytest.LogCaptureFixture
     ) -> None:
-        """Test handling ACK when error reason is explicitly None (should continue)."""
+        """Treat an absent error reason as a clean acknowledgment."""
         # Setup localNode for this test path
         ack_runtime._node.iface.localNode = MagicMock()
         ack_runtime._node.iface.localNode.nodeNum = 99999
@@ -282,9 +282,11 @@ class TestAckNakRuntimeErrorReasonEdgeCases:
         with caplog.at_level(logging.INFO):
             ack_runtime._handle_ack_nak(packet)
 
-        # Since errorReason is None (not string "NONE"), it will be treated as error
-        # This tests the edge case where errorReason is explicitly None vs "NONE"
-        assert ack_runtime._node.iface._acknowledgment.receivedNak is True
+        # An omitted error reason (None) carries no refusal, matching the
+        # numeric-zero and "NONE" spellings of a clean routing reply.
+        assert ack_runtime._node.iface._acknowledgment.receivedAck is True
+        assert ack_runtime._node.iface._acknowledgment.receivedNak is False
+        assert "Received an ACK." in caplog.text
 
 
 class TestAckNakRuntimeFromFieldEdgeCases:

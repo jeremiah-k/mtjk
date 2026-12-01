@@ -360,3 +360,8 @@ The most focused regression coverage lives in:
 
 Changes to response correlation should be reviewed as concurrency and compatibility
 changes, not only as protobuf plumbing.
+
+Scoped remote writes correlate routing feedback by request ID and expected
+source number. This is not cryptographic authentication or configuration
+readback. A success with an explicitly invalid ACK proof is ignored, while
+absent or unchecked proofs remain compatible with older firmware.

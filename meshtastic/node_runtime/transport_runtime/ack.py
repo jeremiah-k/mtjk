@@ -82,7 +82,15 @@ class _NodeAckNakRuntime:
             return
 
         error_reason = routing.get("errorReason", ERROR_REASON_NONE)
-        if error_reason != ERROR_REASON_NONE:
+        if not (
+            error_reason is None
+            or error_reason == ERROR_REASON_NONE
+            or (
+                isinstance(error_reason, int)
+                and not isinstance(error_reason, bool)
+                and error_reason == 0
+            )
+        ):
             logger.warning("Received a NAK, error reason: %s", error_reason)
             ack_state.receivedNak = True
             self._set_wait_nak_error(

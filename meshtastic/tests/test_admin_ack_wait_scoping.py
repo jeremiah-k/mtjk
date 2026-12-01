@@ -867,6 +867,7 @@ def test_interrupted_admin_submission_retires_handler(
         ) -> mesh_pb2.MeshPacket:
             request_ids.append(packet.id)
             assert packet.id in iface.responseHandlers
+            assert iface._has_active_wait_request(WAIT_ATTR_NAK, packet.id)
             raise interrupt()
 
         monkeypatch.setattr(iface, "_send_packet", send_packet)
@@ -881,3 +882,99 @@ def test_interrupted_admin_submission_retires_handler(
         assert len(request_ids) == 1
         assert request_ids[0] not in iface.responseHandlers
         assert not iface._has_active_wait_request(WAIT_ATTR_NAK, request_ids[0])
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("reason", [0, None, "NONE"])
+def test_numeric_and_default_ack_reach_the_scoped_wait(reason: object) -> None:
+    with MeshInterface(noProto=True) as iface:
+        iface.localNode.nodeNum = 1
+        remote = Node(iface, 2, noProto=False)
+        request_id = 731
+        assert iface._send_pipeline._try_activate_wait_request(
+            WAIT_ATTR_NAK, request_id
+        )
+        remote.onAckNak(
+            {
+                "from": 2,
+                "decoded": {
+                    "requestId": request_id,
+                    "routing": {"errorReason": reason},
+                },
+            }
+        )
+        assert iface._wait_for_request_ack(
+            WAIT_ATTR_NAK, request_id, timeout_seconds=0.1
+        )
+        iface._raise_wait_error_if_present(WAIT_ATTR_NAK, request_id=request_id)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("reason", ["NONE", "NOT_AUTHORIZED"])
+def test_invalid_recipient_proof_does_not_complete_admin_write(reason: str) -> None:
+    from meshtastic.node_runtime.transport_runtime.admin import (
+        _matches_admin_write_feedback,
+    )
+
+    packet = {
+        "from": 2,
+        "decoded": {"routing": {"errorReason": reason}},
+        "raw": mesh_pb2.MeshPacket(
+            ack_proof_status=mesh_pb2.MeshPacket.ACK_PROOF_INVALID
+        ),
+    }
+    assert not _matches_admin_write_feedback(packet, destination=2, local_node_num=1)
+    packet["raw"] = mesh_pb2.MeshPacket(
+        ack_proof_status=mesh_pb2.MeshPacket.ACK_PROOF_ABSENT
+    )
+    assert _matches_admin_write_feedback(packet, destination=2, local_node_num=1)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("payload_name", ["admin", "routing"])
+def test_correlated_decode_failure_retires_scoped_admin_handler(
+    payload_name: str,
+) -> None:
+    from functools import partial
+
+    from meshtastic._core_constants import DECODE_ERROR_KEY
+    from meshtastic.node_runtime.transport_runtime.admin import (
+        _matches_admin_write_feedback,
+    )
+
+    with MeshInterface(noProto=True) as iface:
+        iface.localNode.nodeNum = 1
+        remote = Node(iface, 2, noProto=False)
+        request_id = 731
+        assert iface._send_pipeline._add_response_handler(
+            request_id,
+            remote.onAckNak,
+            ackPermitted=True,
+            matcher=lambda _packet: False,
+            feedbackMatcher=partial(
+                _matches_admin_write_feedback, destination=2, local_node_num=1
+            ),
+            rejectIfRegistered=True,
+            waitAttribute=WAIT_ATTR_NAK,
+        )
+        assert iface._has_active_wait_request(WAIT_ATTR_NAK, request_id)
+        iface._request_wait_runtime.correlate_inbound_response(
+            packet_dict={
+                "from": 2,
+                "decoded": {
+                    "requestId": request_id,
+                    payload_name: {
+                        DECODE_ERROR_KEY: "malformed",
+                        "errorReason": "malformed",
+                    },
+                },
+            },
+            skip_response_callback_for_decode_failure=payload_name == "admin",
+            extract_request_id=iface._extract_request_id_from_packet,
+        )
+        assert request_id not in iface.responseHandlers
+        assert iface._wait_for_request_ack(
+            WAIT_ATTR_NAK, request_id, timeout_seconds=0.1
+        )
+        with pytest.raises(iface.MeshInterfaceError):
+            iface._raise_wait_error_if_present(WAIT_ATTR_NAK, request_id=request_id)
