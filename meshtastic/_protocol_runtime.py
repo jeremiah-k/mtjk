@@ -440,9 +440,11 @@ def _receive_info_update(iface: _Any, as_dict: dict[str, _Any]) -> None:
     with iface._node_db_lock:
         node["lastReceived"] = sanitized_last_received
         rx_time = as_dict.get("rxTime")
+        if not isinstance(rx_time, int) or isinstance(rx_time, bool) or rx_time < 0:
+            rx_time = None
         last_heard = node.get("lastHeard")
         if isinstance(last_heard, int) and last_heard > 0:
-            if isinstance(rx_time, int) and rx_time < last_heard:
+            if rx_time is not None and rx_time < last_heard:
                 return
             if rx_time is None and as_dict.get("rxRssi") is None:
                 return
@@ -451,7 +453,16 @@ def _receive_info_update(iface: _Any, as_dict: dict[str, _Any]) -> None:
             ("snr", "rxSnr"),
             ("hopLimit", "hopLimit"),
         ):
-            observation = as_dict.get(packet_field)
+            observation = rx_time if field == "lastHeard" else as_dict.get(packet_field)
+            # An explicit RSSI identifies a reception rather than a history
+            # replay. Proto3 omits the default-valued SNR and hop limit from
+            # JSON, even when those zero values describe this reception.
+            if (
+                observation is None
+                and field != "lastHeard"
+                and as_dict.get("rxRssi") is not None
+            ):
+                observation = 0
             if observation is None:
                 node.setdefault(field, None)
             else:

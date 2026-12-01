@@ -1826,3 +1826,9 @@ def test_telemetry_replay_retains_the_newer_link_observation() -> None:
         assert node["environmentMetrics"]["temperature"] == 18
         deliver(iface, rx_time=1720000001, rx_rssi=0, rx_snr=0)
         assert node["lastHeard"] == 1720000001
+        assert node["snr"] == 0
+        assert node["hopLimit"] == 0
+        deliver(iface, rx_rssi=0, rx_snr=2.5, hop_limit=1)
+        assert node["lastHeard"] == 1720000001
+        assert node["snr"] == 2.5
+        assert node["hopLimit"] == 1

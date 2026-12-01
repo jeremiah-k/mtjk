@@ -55,12 +55,13 @@ recently heard nodes, and the active channel list. It is a read-only local
 action; like `--info`, it is not supported for remote destinations.
 `MeshInterface.showSummary()` returns the same text from Python.
 
-
 ## Reception observations and position fixes
 
 Node queries hold onto the latest reported reception time, SNR and hop limit
 when later packets omit those observations. A packet with an older reception
 time can deliver telemetry without replacing a more recent link observation.
+When an explicit RSSI identifies a reception, default-valued SNR and hop limit
+are interpreted as zero rather than carried forward from a different packet.
 
 For a position fix with zero coordinates or altitude, pass a typed
 `meshtastic.protobuf.mesh_pb2.Position` to `MeshInterface.sendPositionFix()`.
