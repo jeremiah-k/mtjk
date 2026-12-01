@@ -5,7 +5,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from meshtastic.errors import RequestRejectedError
+from meshtastic.errors import RequestError, RequestRejectedError
 from meshtastic.mesh_interface import MeshInterface
 from meshtastic.node import Node
 from meshtastic.protobuf import admin_pb2, mesh_pb2, portnums_pb2
@@ -126,3 +126,46 @@ def test_remote_contact_validates_before_transmission(
 ) -> None:
     with pytest.raises(ValueError, match=message):
         remote_node.addContactAndFavorite(_contact_url(node_num, key), timeout=1)
+
+
+def test_missing_remote_session_key_refuses_import(
+    remote_node: Node, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent = _install_replies(remote_node, monkeypatch)
+    assert remote_node.iface.nodesByNum is not None
+    remote_node.iface.nodesByNum[_REMOTE].pop("adminSessionPassKey")
+    with pytest.raises(RequestError, match="session key is unavailable"):
+        remote_node.addContactAndFavorite(_contact_url(), timeout=1)
+    assert sent == []
+
+
+def test_connection_change_after_import_returns_partial_outcome(
+    remote_node: Node, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = remote_node._contact_runtime
+
+    def send(message: admin_pb2.AdminMessage, generation: int, timeout: float) -> int:
+        assert message.HasField("add_contact")
+        # Reboot on the same stream, then complete a new configuration.
+        remote_node.iface._handle_from_radio(
+            mesh_pb2.FromRadio(rebooted=True).SerializeToString()
+        )
+        remote_node.iface.isConnected.set()
+        return 17
+
+    # A real second send must fail its generation check before transmitting.
+    original = runtime._send_confirmed_contact_write
+
+    def first_then_real(
+        message: admin_pb2.AdminMessage, generation: int, timeout: float
+    ) -> int:
+        if message.HasField("add_contact"):
+            return send(message, generation, timeout)
+        return original(message, generation, timeout)
+
+    monkeypatch.setattr(runtime, "_send_confirmed_contact_write", first_then_real)
+    result = remote_node.addContactAndFavorite(_contact_url(), timeout=1)
+    assert result.import_request_id == 17
+    assert not result.favoriteConfirmed
+    assert isinstance(result.favorite_error, RequestError)
+    assert "Connection changed" in str(result.favorite_error)

@@ -241,7 +241,7 @@ class _NodeContactRuntime:
         contact = self._decode_contact(url, max_payload=MAX_CONTACT_URL_PAYLOAD)
         node = self._node
         iface = node.iface
-        if node.noProto or node.nodeNum == iface.localNode.nodeNum:
+        if node.noProto or iface.noProto or node.nodeNum == iface.localNode.nodeNum:
             raise ValueError("A connected remote admin target is required")
         if contact.node_num == node.nodeNum:
             raise ValueError("A remote node cannot add itself as a contact")
@@ -302,12 +302,19 @@ class _NodeContactRuntime:
             if not isinstance(routing, dict) or DECODE_ERROR_KEY in routing:
                 return False
             source = packet.get("from")
+            if not isinstance(source, int) or isinstance(source, bool):
+                return False
             if _routing_rejection_reason(decoded) is not None:
                 return source in (node_num, local_node_num)
-            return source == node_num and routing.get("errorReason") in (
-                None,
-                0,
-                "NONE",
+            reason = routing.get("errorReason")
+            return source == node_num and (
+                reason is None
+                or reason == "NONE"
+                or (
+                    isinstance(reason, int)
+                    and not isinstance(reason, bool)
+                    and reason == 0
+                )
             )
 
         def on_feedback(packet: dict[str, Any]) -> None:
@@ -327,8 +334,15 @@ class _NodeContactRuntime:
             with iface._node_db_lock:
                 node_record = (iface.nodesByNum or {}).get(node_num, {})
                 session_key = node_record.get("adminSessionPassKey")
-            if isinstance(session_key, bytes):
-                message.session_passkey = session_key
+            if not isinstance(session_key, bytes) or not session_key:
+                raise RequestError(
+                    "Remote admin session key is unavailable",
+                    nodeNum=node_num,
+                    requestId=request_id,
+                    operation=operation,
+                )
+            message.session_passkey = session_key
+            require_session()
             request = iface._send_data_with_wait(
                 message,
                 node_num,

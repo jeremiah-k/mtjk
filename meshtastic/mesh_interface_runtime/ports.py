@@ -222,6 +222,9 @@ class _ReceivePipelinePort(_InterfacePortBase):
 
     def restart_config_after_reboot(self) -> None:
         """Run the facade's disconnect and configuration-restart sequence."""
+        # A radio reboot starts a new protocol lifetime even when the native
+        # stream remains open. Multi-step admin operations must not span it.
+        self._interface._bump_connection_generation()  # noqa: SLF001
         self._interface._disconnected()  # noqa: SLF001
         self._interface._start_config()  # noqa: SLF001
 
