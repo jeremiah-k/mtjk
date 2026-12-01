@@ -79,11 +79,11 @@ def _on_response_position(interface: "MeshInterface", p: dict[str, Any]) -> None
             return
 
         ret = "Position received: "
-        if position.latitude_i != 0 and position.longitude_i != 0:
+        if position.HasField("latitude_i") and position.HasField("longitude_i"):
             ret += f"({position.latitude_i * 10**-7}, {position.longitude_i * 10**-7})"
         else:
             ret += "(unknown)"
-        if position.altitude != 0:
+        if position.HasField("altitude"):
             ret += f" {position.altitude}m"
 
         if position.precision_bits not in (0, 32):
@@ -135,6 +135,28 @@ def send_position(
         p.altitude = int(altitude)
         logger.debug("p.altitude:%s", p.altitude)
 
+    return _send_position_message(
+        interface,
+        p,
+        destinationId,
+        wantAck=wantAck,
+        wantResponse=wantResponse,
+        channelIndex=channelIndex,
+        hopLimit=hopLimit,
+    )
+
+
+def _send_position_message(
+    interface: "MeshInterface",
+    position: mesh_pb2.Position,
+    destinationId: int | str,
+    *,
+    wantAck: bool,
+    wantResponse: bool,
+    channelIndex: int,
+    hopLimit: int | None,
+) -> mesh_pb2.MeshPacket:
+    """Send a position message with its wire presence intact."""
     onResponse: Callable[[dict[str, Any]], None] | None
     response_wait_attr: str | None
     if wantResponse:
@@ -149,7 +171,7 @@ def send_position(
         response_wait_attr = None
 
     d = interface._send_data_with_wait(
-        p,
+        position,
         destinationId,
         portNum=portnums_pb2.PortNum.POSITION_APP,
         wantAck=wantAck,
