@@ -584,6 +584,7 @@ class ReceivePipeline:
     ) -> None:
         """Update internal transmit-queue state from a received QueueStatus message."""
         self._queue_send_runtime._handle_queue_status_from_radio(queueStatus)
+        self._port.delivery_runtime._record_queue_result(queueStatus)
 
     def _handle_packet_from_radio(
         self,
@@ -805,6 +806,11 @@ class ReceivePipeline:
         """Correlate requestId responses with registered response handlers."""
         if packet_context.decoded is None:
             return
+        request_id = self._port.extract_request_id(packet_context.packet_dict)
+        if request_id is not None:
+            self._port.delivery_runtime._record_routing(
+                request_id, packet_context.packet_dict
+            )
         self._request_wait_runtime.correlate_inbound_response(
             packet_dict=packet_context.packet_dict,
             skip_response_callback_for_decode_failure=(

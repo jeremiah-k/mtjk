@@ -26,11 +26,12 @@ from meshtastic._core_constants import (
     LAST_DISCONNECT_SOURCE_TYPE_ERROR,
     NODELESS_WANT_CONFIG_ID,
 )
-from meshtastic._deadline import _remaining_timeout
+from meshtastic._deadline import _operation_deadline, _remaining_timeout
 from meshtastic._interface_errors import MeshInterfaceError as _MeshInterfaceError
 from meshtastic._publishing import publishing_thread as publishingThread
 from meshtastic._response_types import ResponseHandler
 from meshtastic.cancellation import _cancellable_init, _check_cancelled
+from meshtastic.delivery import DeliveryOutcome, _DeliveryRuntime, _PendingDelivery
 from meshtastic.mesh_interface_runtime.connection_fence import (
     _connection_fence_begin,
     _connection_fence_end,
@@ -401,6 +402,7 @@ class MeshInterface:  # pylint: disable=R0902
         self._connection_generation = 0
         self._heartbeat_idle_condition = threading.Condition(self._heartbeat_lock)
         self._packet_id_lock = threading.Lock()
+        self._delivery_runtime = _DeliveryRuntime()
         self._queue_lock = threading.RLock()
         # Guard node DB plus configuration state updated by the receive thread:
         # nodes/nodesByNum/_localChannels and myInfo/metadata/configId/localNode config copies.
@@ -659,6 +661,8 @@ class MeshInterface:  # pylint: disable=R0902
                         "Failed to send disconnect during interpreter finalization; continuing shutdown.",
                         exc_info=True,
                     )
+        if hasattr(self, "_delivery_runtime"):
+            self._delivery_runtime._disconnect()
         request_wait_runtime = getattr(self, "_request_wait_runtime", None)
         if request_wait_runtime is not None:
             request_wait_runtime.clear_response_handlers()
@@ -1015,6 +1019,58 @@ class MeshInterface:  # pylint: disable=R0902
             publicKey=publicKey,
             priority=priority,
             replyId=replyId,
+        )
+
+    def sendDataWithOutcome(
+        self,
+        data: PayloadData,
+        destinationId: int | str = BROADCAST_ADDR,
+        portNum: portnums_pb2.PortNum.ValueType = portnums_pb2.PortNum.PRIVATE_APP,
+        *,
+        timeout: float = 30.0,
+        channelIndex: int = 0,
+        hopLimit: int | None = None,
+    ) -> DeliveryOutcome:
+        """Send a reliable mesh packet and report its queue and routing observations.
+
+        Directed sends wait for the destination, even when a relay is heard.
+        Broadcasts can report a relay observation. A timeout may retain an
+        observed queue result or relay ACK. Device replies and configuration
+        readback remain separate application operations.
+        """
+        if self.noProto:
+            raise self.MeshInterfaceError("A protocol connection is required")
+        with _operation_deadline(timeout):
+            self._wait_connected()
+            with self._node_db_lock:
+                origin = self.localNode.nodeNum
+            return self._send_pipeline._send_for_outcome(
+                _PendingDelivery(origin),
+                data,
+                destinationId,
+                portNum,
+                timeout=timeout,
+                channel_index=channelIndex,
+                hop_limit=hopLimit,
+            )
+
+    def sendTextWithOutcome(
+        self,
+        text: str,
+        destinationId: int | str = BROADCAST_ADDR,
+        *,
+        timeout: float = 30.0,
+        channelIndex: int = 0,
+        hopLimit: int | None = None,
+    ) -> DeliveryOutcome:
+        """Send UTF-8 text and report queue, relay, and destination feedback."""
+        return self.sendDataWithOutcome(
+            text.encode("utf-8"),
+            destinationId,
+            portnums_pb2.PortNum.TEXT_MESSAGE_APP,
+            timeout=timeout,
+            channelIndex=channelIndex,
+            hopLimit=hopLimit,
         )
 
     # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -1815,6 +1871,7 @@ class MeshInterface:  # pylint: disable=R0902
         with self._heartbeat_lock:
             was_connected = self.isConnected.is_set()
             self.isConnected.clear()
+        self._delivery_runtime._disconnect()
         if was_connected:
             publishingThread.queueWork(
                 lambda: pub.sendMessage("meshtastic.connection.lost", interface=self)

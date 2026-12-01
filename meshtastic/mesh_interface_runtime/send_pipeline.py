@@ -12,6 +12,8 @@ from google.protobuf.message import Message
 
 from meshtastic._command_scope import _get_command_scope
 from meshtastic._core_constants import BROADCAST_ADDR, BROADCAST_NUM, LOCAL_ADDR
+from meshtastic._deadline import _DeadlineExpired, _remaining_timeout
+from meshtastic.delivery import DeliveryOutcome, _PendingDelivery
 from meshtastic.mesh_interface_runtime.flows import (
     DEFAULT_TELEMETRY_TYPE,
     TelemetryType,
@@ -46,6 +48,7 @@ if TYPE_CHECKING:
     from meshtastic.node import Node
 
 logger = logging.getLogger(__name__)
+_DELIVERY_WAIT = "packetDelivery"
 
 PACKET_ID_MASK = 0xFFFFFFFF
 PACKET_ID_COUNTER_MASK = 0x3FF
@@ -322,6 +325,40 @@ class SendPipeline:
             response_wait_attr=None,
         )
 
+    def _send_for_outcome(
+        self,
+        pending: _PendingDelivery,
+        data: PayloadData,
+        destination: int | str,
+        port_num: portnums_pb2.PortNum.ValueType,
+        *,
+        timeout: float,
+        channel_index: int,
+        hop_limit: int | None,
+    ) -> DeliveryOutcome:
+        runtime = self._port.delivery_runtime
+        try:
+            self._send_data_with_wait(
+                data,
+                destination,
+                port_num,
+                wantAck=True,
+                channelIndex=channel_index,
+                hopLimit=hop_limit,
+                response_wait_attr=_DELIVERY_WAIT,
+                delivery=pending,
+            )
+            pending.done.wait(_remaining_timeout(timeout))
+        except _DeadlineExpired:
+            if pending.packet is None:
+                raise
+        finally:
+            outcome = runtime._finish(pending)
+            if outcome is not None:
+                self._retire_wait_request(_DELIVERY_WAIT, request_id=outcome.packet_id)
+        assert outcome is not None
+        return outcome
+
     # pylint: disable=too-many-arguments
     def _send_data_with_wait(
         self,
@@ -342,6 +379,7 @@ class SendPipeline:
         priority: mesh_pb2.MeshPacket.Priority.ValueType = mesh_pb2.MeshPacket.Priority.RELIABLE,
         replyId: int | None = None,
         response_wait_attr: str | None = None,
+        delivery: _PendingDelivery | None = None,
     ) -> mesh_pb2.MeshPacket:
         """Send payload data while optionally pre-registering request-scoped wait bookkeeping."""
         command_scope = _get_command_scope(self._port.facade)
@@ -496,6 +534,8 @@ class SendPipeline:
                 )
             if response_wait_attr is not None and not wait_request_registered:
                 self._clear_wait_error(response_wait_attr, request_id=meshPacket.id)
+            if delivery is not None:
+                self._port.delivery_runtime._register(delivery, meshPacket)
             return self._port.send_packet(
                 meshPacket,
                 destinationId,
