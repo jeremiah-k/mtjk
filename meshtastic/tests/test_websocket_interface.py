@@ -17,10 +17,13 @@ from pathlib import Path
 
 import pytest
 
-from meshtastic.__main__ import main
 from meshtastic.cancellation import ConnectionCancelledError
 from meshtastic.protobuf import channel_pb2, mesh_pb2
-from meshtastic.websocket_interface import WebSocketInterface, _phone_api_url
+from meshtastic.websocket_interface import (
+    WebSocketInterface,
+    _phone_api_url,
+    _WebSocketSession,
+)
 
 pytest.importorskip("websockets")
 
@@ -123,6 +126,8 @@ def _wait_for_disconnect(connection: ServerConnection) -> None:
 def test_cli_connects_to_websocket_for_node_info(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from meshtastic.__main__ import main
+
     with _server(_wait_for_disconnect) as url:
         monkeypatch.setattr(
             sys,
@@ -253,3 +258,58 @@ def test_websocket_url_normalization(source: str, expected: str) -> None:
 def test_websocket_rejects_unsupported_url_forms(url: str) -> None:
     with pytest.raises(ValueError, match="ws://|WebSocket host or port"):
         _phone_api_url(url)
+
+
+def test_session_close_releases_a_blocked_receive(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+    from concurrent.futures import CancelledError
+    from typing import Any
+
+    submitted = threading.Event()
+    original = asyncio.run_coroutine_threadsafe
+
+    def submit(operation: Any, loop: asyncio.AbstractEventLoop) -> Any:
+        result = original(operation, loop)
+        submitted.set()
+        return result
+
+    monkeypatch.setattr(asyncio, "run_coroutine_threadsafe", submit)
+
+    peer_ready = threading.Event()
+
+    def hold_open(connection: ServerConnection) -> None:
+        peer_ready.set()
+        for _message in connection:
+            pass
+
+    with _server(hold_open) as url, ThreadPoolExecutor(max_workers=1) as worker:
+        session = _WebSocketSession(_phone_api_url(url), None, _TIMEOUT)
+        try:
+            assert peer_ready.wait(_TIMEOUT)
+            future = worker.submit(session._receive)
+            assert submitted.wait(_TIMEOUT)
+            session._close()
+            with pytest.raises((CancelledError, ConnectionError)):
+                future.result(timeout=_TIMEOUT)
+            assert not session._thread.is_alive()
+        finally:
+            session._close()
+
+
+def test_session_thread_start_failure_closes_event_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    loop = asyncio.new_event_loop()
+    monkeypatch.setattr(asyncio, "new_event_loop", lambda: loop)
+
+    def fail_start(_thread: threading.Thread) -> None:
+        raise RuntimeError("thread startup failed")
+
+    monkeypatch.setattr(threading.Thread, "start", fail_start)
+    with pytest.raises(RuntimeError, match="thread startup failed"):
+        _WebSocketSession("ws://127.0.0.1:1/api/v1/ws", None, _TIMEOUT)
+    assert loop.is_closed()

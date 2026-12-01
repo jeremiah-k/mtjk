@@ -69,12 +69,23 @@ class _WebSocketSession:
         self._ready: Future[ClientConnection] = Future()
         self._submission_lock = threading.Lock()
         self._closing = False
+        self._operations: set[Future[Any]] = set()
         self._loop = asyncio.new_event_loop()
         self._task = self._loop.create_task(self._open())
         self._thread = threading.Thread(
             target=self._run_loop, daemon=True, name="websocket I/O"
         )
-        self._thread.start()
+        try:
+            self._thread.start()
+        except BaseException:
+            if self._thread.ident is None:
+                self._task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    self._loop.run_until_complete(self._task)
+                self._loop.close()
+            else:
+                self._close()
+            raise
         try:
             self.connection = _wait_future(self._ready, timeout)
         except BaseException:
@@ -86,7 +97,7 @@ class _WebSocketSession:
         # pylint: disable=import-outside-toplevel
         try:
             from websockets.asyncio.client import connect
-            from websockets.exceptions import InvalidStatus
+            from websockets.exceptions import InvalidStatus, WebSocketException
         except ImportError:
             self._fail(
                 StreamInterface.StreamInterfaceError(
@@ -120,6 +131,13 @@ class _WebSocketSession:
             if status in (404, 405):
                 message += ". Check the web listener port and PhoneAPI route."
             self._fail(StreamInterface.StreamInterfaceError(message))
+        except WebSocketException as exc:
+            # Handshake exceptions can contain response headers or a URI.
+            self._fail(
+                StreamInterface.StreamInterfaceError(
+                    f"WebSocket protocol failure ({type(exc).__name__})"
+                )
+            )
         except Exception as exc:  # pylint: disable=broad-exception-caught
             self._fail(exc)
 
@@ -132,6 +150,16 @@ class _WebSocketSession:
         try:
             self._loop.run_until_complete(self._task)
         finally:
+            # Stop admission before draining the loop. A submission posted
+            # after all_tasks() would otherwise leave its waiter stranded.
+            with self._submission_lock:
+                self._closing = True
+                operations = tuple(self._operations)
+            for operation in operations:
+                operation.cancel()
+            # Run callbacks accepted before admission closed, so their tasks
+            # are included in the cancellation sweep.
+            self._loop.run_until_complete(asyncio.sleep(0))
             tasks = asyncio.all_tasks(self._loop)
             for task in tasks:
                 task.cancel()
@@ -150,14 +178,18 @@ class _WebSocketSession:
                 raise ConnectionError("WebSocket session is closed")
             try:
                 future = asyncio.run_coroutine_threadsafe(operation, self._loop)
+                self._operations.add(future)
             except RuntimeError as exc:
                 operation.close()
                 raise ConnectionError("WebSocket session is closed") from exc
         try:
             return future.result(timeout)
-        except TimeoutError:
+        except BaseException:
             future.cancel()
             raise
+        finally:
+            with self._submission_lock:
+                self._operations.discard(future)
 
     def _send(self, payload: bytes) -> None:
         timeout = _remaining_timeout(_WRITE_TIMEOUT)
@@ -171,9 +203,13 @@ class _WebSocketSession:
             if self._closing:
                 return
             self._closing = True
+            operations = tuple(self._operations)
             with contextlib.suppress(RuntimeError):
                 self._loop.call_soon_threadsafe(self._task.cancel)
-        self._thread.join(timeout=2 * _CLOSE_TIMEOUT)
+        for operation in operations:
+            operation.cancel()
+        if self._thread is not threading.current_thread():
+            self._thread.join(timeout=2 * _CLOSE_TIMEOUT)
 
 
 class WebSocketInterface(StreamInterface):
