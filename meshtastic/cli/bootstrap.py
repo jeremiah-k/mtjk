@@ -15,6 +15,7 @@ import getpass
 import logging
 import os
 import platform
+import ssl
 import sys
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager, ExitStack
@@ -36,6 +37,7 @@ from meshtastic.cli.context import _terminate_cli as _terminate_cli_with_exit
 from meshtastic.cli.messaging_service_actions import _node_json_error, _node_query_error
 from meshtastic.cli.session_resources import CliSessionResources
 from meshtastic.mesh_interface import MeshInterface
+from meshtastic.websocket_interface import WebSocketInterface
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +98,7 @@ class BootstrapHooks:  # pylint: disable=too-many-instance-attributes
     serial_interface: Any
     mesh_interface_error: type[Exception]
     test_module: Any
+    websocket_interface: Callable[..., MeshInterface] = WebSocketInterface
 
 
 def _terminate_cli(
@@ -308,6 +311,7 @@ def _validate_and_normalize_args(
             ("set", "--set"),
             ("configure", "--configure"),
             ("host", "--host"),
+            ("websocket", "--websocket"),
             ("ble", "--ble"),
             ("port", "--port"),
             ("ble_adapter", "--ble-adapter"),
@@ -334,6 +338,11 @@ def _validate_and_normalize_args(
         parser.error("--ble-adapter requires --ble or --ble-scan")
     if tcp_interface is not None and not args.host:
         parser.error("--tcp-interface requires --host")
+    websocket = getattr(args, "websocket", None)
+    if getattr(args, "websocket_ca", None) and not websocket:
+        parser.error("--websocket-ca requires --websocket")
+    if websocket and (args.noproto or args.ble_scan):
+        parser.error("--websocket cannot be combined with --noproto or --ble-scan")
     if error := _node_query_error(args) or _node_json_error(args):
         parser.error(error)
     if args.quiet and (args.debug or args.listen or args.debuglib):
@@ -529,7 +538,25 @@ def _open_transport(
     session: CliSessionResources,
     logfile: IO[str] | None,
 ) -> MeshInterface:
-    """Open the selected BLE, TCP, or serial transport under invocation ownership."""
+    """Open the selected transport under invocation ownership."""
+    if websocket := getattr(args, "websocket", None):
+        try:
+            ca_path = getattr(args, "websocket_ca", None)
+            tls_context = (
+                ssl.create_default_context(cafile=ca_path) if ca_path else None
+            )
+            return _enter_transport(
+                session,
+                lambda: hooks.websocket_interface(
+                    websocket,
+                    debugOut=logfile,
+                    noNodes=args.no_nodes,
+                    timeout=args.timeout,
+                    tlsContext=tls_context,
+                ),
+            )
+        except (hooks.mesh_interface_error, OSError, ValueError) as exc:
+            _terminate_cli(hooks, f"[WebSocket] {exc}", 1)
     if args.ble:
         try:
             ble: MeshInterface = _enter_transport(
@@ -658,6 +685,11 @@ def _run_connected_session(
             return
         try:
             while True:
+                if (
+                    isinstance(client, WebSocketInterface)
+                    and client.failure is not None
+                ):
+                    _terminate_cli(hooks, f"[WebSocket] {client.failure}", 1)
                 # Return value is intentionally ignored: False means "sleep
                 # already handled, continue normally"; True means "reconnect
                 # timing was self-contained". Both values iterate again.
@@ -699,6 +731,7 @@ def run_common(
         for attribute, label in (
             ("ble", "--ble"),
             ("host", "--host"),
+            ("websocket", "--websocket"),
             ("port", "--port"),
         ):
             if _action_requested(getattr(args, attribute, None)):

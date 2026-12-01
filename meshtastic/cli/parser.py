@@ -242,6 +242,18 @@ def addConnectionArgs(parser: argparse.ArgumentParser) -> argparse.ArgumentParse
         const="any",
     )
 
+    group.add_argument(
+        "--websocket",
+        metavar="URL",
+        help="Connect to the binary PhoneAPI on a ws:// or wss:// web listener.",
+    )
+
+    outer.add_argument(
+        "--websocket-ca",
+        metavar="PEM",
+        help="Trust a PEM certificate authority for a wss:// radio connection.",
+    )
+
     outer.add_argument(
         "--ble-scan",
         help="Scan for Meshtastic BLE devices that may be available to connect to",

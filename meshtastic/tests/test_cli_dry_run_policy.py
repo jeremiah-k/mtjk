@@ -231,6 +231,8 @@ _DRY_RUN_INERT_DESTS = frozenset(
         "dry_run",
         "dest",
         "host",
+        "websocket",
+        "websocket_ca",
         "port",
         "ble",
         "ble_adapter",
