@@ -31,7 +31,7 @@ from meshtastic._interface_errors import MeshInterfaceError as _MeshInterfaceErr
 from meshtastic._publishing import publishing_thread as publishingThread
 from meshtastic._response_types import ResponseHandler
 from meshtastic.cancellation import _cancellable_init, _check_cancelled
-from meshtastic.delivery import DeliveryOutcome, _DeliveryRuntime, _PendingDelivery
+from meshtastic.delivery import DeliveryOutcome, _DeliveryRuntime
 from meshtastic.mesh_interface_runtime.connection_fence import (
     _connection_fence_begin,
     _connection_fence_end,
@@ -1044,8 +1044,13 @@ class MeshInterface:  # pylint: disable=R0902
             self._wait_connected()
             with self._node_db_lock:
                 origin = self.localNode.nodeNum
+            pending = self._delivery_runtime._begin(origin)
+            if not self.isConnected.is_set():
+                raise self.MeshInterfaceError(
+                    "Connection lost before packet submission"
+                )
             return self._send_pipeline._send_for_outcome(
-                _PendingDelivery(origin),
+                pending,
                 data,
                 destinationId,
                 portNum,

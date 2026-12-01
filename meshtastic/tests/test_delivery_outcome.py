@@ -134,3 +134,46 @@ def test_queue_rejection_and_connection_loss_are_distinct(
     _program_send(radio, monkeypatch, queue_result=None, after=radio._disconnected)
     interrupted = radio.sendTextWithOutcome("hello", _REMOTE, timeout=0.1)
     assert interrupted.status is DeliveryStatus.CONNECTION_LOST
+
+
+def test_late_queue_rejection_cannot_rewrite_recipient_ack() -> None:
+    from meshtastic.delivery import _DeliveryRuntime, _PendingDelivery
+
+    runtime = _DeliveryRuntime()
+    pending = _PendingDelivery(_LOCAL)
+    runtime._register(pending, mesh_pb2.MeshPacket(id=1, to=_REMOTE))
+    runtime._record_routing(1, {"from": _REMOTE, "decoded": {"routing": {}}})
+    runtime._record_queue_result(mesh_pb2.QueueStatus(mesh_packet_id=1, res=-1))
+    result = runtime._finish(pending)
+    assert result is not None
+    assert result.status is DeliveryStatus.RECIPIENT_ACK
+    assert result.queue_result is None
+
+
+@pytest.mark.parametrize("reason", [False, 0.0, "UNKNOWN_REASON"])
+def test_malformed_routing_does_not_confirm_delivery(reason: object) -> None:
+    from meshtastic.delivery import _DeliveryRuntime, _PendingDelivery
+
+    runtime = _DeliveryRuntime()
+    pending = _PendingDelivery(_LOCAL)
+    runtime._register(pending, mesh_pb2.MeshPacket(id=1, to=_REMOTE))
+    runtime._record_routing(
+        1, {"from": _REMOTE, "decoded": {"routing": {"errorReason": reason}}}
+    )
+    assert not pending.done.is_set()
+
+
+def test_disconnect_rejects_registration_from_previous_epoch() -> None:
+    from meshtastic.delivery import _DeliveryRuntime
+
+    runtime = _DeliveryRuntime()
+    previous = runtime._begin(_LOCAL)
+    runtime._disconnect()
+    packet = mesh_pb2.MeshPacket(id=1, to=_REMOTE)
+    assert not runtime._register(previous, packet)
+    assert runtime._finish(previous) is None
+    current = runtime._begin(_LOCAL)
+    assert runtime._register(current, packet)
+    runtime._record_routing(1, {"from": _REMOTE, "decoded": {"routing": {}}})
+    result = runtime._finish(current)
+    assert result is not None and result.status is DeliveryStatus.RECIPIENT_ACK

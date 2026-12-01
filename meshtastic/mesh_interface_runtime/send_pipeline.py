@@ -534,8 +534,10 @@ class SendPipeline:
                 )
             if response_wait_attr is not None and not wait_request_registered:
                 self._clear_wait_error(response_wait_attr, request_id=meshPacket.id)
-            if delivery is not None:
-                self._port.delivery_runtime._register(delivery, meshPacket)
+            if delivery is not None and not self._port.delivery_runtime._register(
+                delivery, meshPacket
+            ):
+                raise self._port.error_type("Delivery registration is no longer valid")
             return self._port.send_packet(
                 meshPacket,
                 destinationId,

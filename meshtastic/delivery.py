@@ -44,8 +44,9 @@ class DeliveryOutcome:
 
 
 class _PendingDelivery:  # pylint: disable=too-many-instance-attributes
-    def __init__(self, origin: int) -> None:
+    def __init__(self, origin: int, epoch: int = 0) -> None:
         self.origin = origin
+        self.epoch = epoch
         self.packet: mesh_pb2.MeshPacket | None = None
         self.done = threading.Event()
         self.status: DeliveryStatus | None = None
@@ -63,20 +64,29 @@ class _DeliveryRuntime:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._pending: dict[int, _PendingDelivery] = {}
+        self._epoch = 0
 
-    def _register(self, pending: _PendingDelivery, packet: mesh_pb2.MeshPacket) -> None:
+    def _begin(self, origin: int) -> _PendingDelivery:
         with self._lock:
+            return _PendingDelivery(origin, self._epoch)
+
+    def _register(self, pending: _PendingDelivery, packet: mesh_pb2.MeshPacket) -> bool:
+        with self._lock:
+            if pending.epoch != self._epoch or packet.id in self._pending:
+                return False
             pending.packet = packet
             self._pending[packet.id] = pending
+            return True
 
     def _record_queue_result(self, status: mesh_pb2.QueueStatus) -> None:
         with self._lock:
             pending = self._pending.get(status.mesh_packet_id)
             if pending is None:
                 return
-            if pending.queue_result is None or pending.status is None:
-                pending.queue_result = status.res
-            if pending.status is None and status.res:
+            if pending.status is not None:
+                return
+            pending.queue_result = status.res
+            if status.res:
                 pending.status = DeliveryStatus.QUEUE_REJECTED
                 pending.done.set()
 
@@ -95,13 +105,21 @@ class _DeliveryRuntime:
             if pending is None or pending.status is not None or pending.packet is None:
                 return
             destination = pending.packet.to
-            if sender not in (pending.origin, destination):
+            if not destination or sender not in (pending.origin, destination):
                 return
             error = _routing_rejection_reason(decoded)
             if error is not None:
                 pending.routing_error = error
                 pending.status = DeliveryStatus.ROUTING_REJECTED
-            elif routing.get("errorReason") not in (None, 0, "NONE"):
+            elif not (
+                routing.get("errorReason") is None
+                or routing.get("errorReason") == "NONE"
+                or (
+                    isinstance(routing.get("errorReason"), int)
+                    and not isinstance(routing.get("errorReason"), bool)
+                    and routing["errorReason"] == 0
+                )
+            ):
                 return
             elif sender == destination and destination != BROADCAST_NUM:
                 pending.status = DeliveryStatus.RECIPIENT_ACK
@@ -117,6 +135,7 @@ class _DeliveryRuntime:
 
     def _disconnect(self) -> None:
         with self._lock:
+            self._epoch += 1
             for pending in self._pending.values():
                 if pending.status is None:
                     pending.status = DeliveryStatus.CONNECTION_LOST
@@ -127,7 +146,8 @@ class _DeliveryRuntime:
             packet = pending.packet
             if packet is None:
                 return None
-            self._pending.pop(packet.id, None)
+            if self._pending.get(packet.id) is pending:
+                del self._pending[packet.id]
             return DeliveryOutcome(
                 packet_id=packet.id,
                 destination=packet.to,
