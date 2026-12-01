@@ -138,3 +138,15 @@ def test_listen_loop_poll_once_reconnects_serial(
 
     assert runtime._listen_loop_poll_once(client)
     poll.assert_called_once_with(client)
+
+
+@pytest.mark.unit
+def test_websocket_listen_poll_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    from meshtastic.websocket_interface import WebSocketInterface
+
+    sleep = MagicMock()
+    monkeypatch.setattr(time, "sleep", sleep)
+    with WebSocketInterface("ws://radio.example", connectNow=False) as client:
+        assert not runtime._listen_loop_poll_once(client)
+        sleep.assert_called_once_with(runtime._WEBSOCKET_LISTEN_POLL_SECONDS)
+        assert runtime._WEBSOCKET_LISTEN_POLL_SECONDS <= 1.0

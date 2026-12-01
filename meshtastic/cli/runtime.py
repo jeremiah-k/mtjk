@@ -8,11 +8,15 @@ import time
 import meshtastic.serial_interface
 from meshtastic._deadline import _remaining_timeout
 from meshtastic.mesh_interface import MeshInterface
+from meshtastic.websocket_interface import WebSocketInterface
 
 logger = logging.getLogger(__name__)
 
 # Sleep interval for persistent non-serial listen sessions.
 MAIN_LOOP_IDLE_SLEEP_SECONDS = 1000
+
+# Check persistent WebSocket sessions promptly without reconnecting them.
+_WEBSOCKET_LISTEN_POLL_SECONDS = 0.25
 
 # Delay before retrying a failed serial reconnect attempt.
 SERIAL_RECONNECT_RETRY_SECONDS = 0.5
@@ -126,6 +130,8 @@ def _listen_loop_poll_once(client: MeshInterface) -> bool:
             _poll_serial_reconnect(client)
             return True  # reconnect timing is self-contained, skip main sleep
         time.sleep(SERIAL_LISTEN_CONNECTED_SLEEP_SECONDS)
+    elif isinstance(client, WebSocketInterface):
+        time.sleep(_WEBSOCKET_LISTEN_POLL_SECONDS)
     else:
         time.sleep(MAIN_LOOP_IDLE_SLEEP_SECONDS)
     return False
