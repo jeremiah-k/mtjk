@@ -619,7 +619,7 @@ def _on_receive_with_sink(
     args = _current_invocation_args()
     try:
         d = packet.get("decoded")
-        logger.debug("in onReceive() d:%s", d)
+        logger.debug("CLI received packet id=%s", packet.get("id"))
 
         is_text_reply = (
             args

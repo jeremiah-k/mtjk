@@ -25,7 +25,7 @@ from meshtastic.mesh_interface_runtime.connection_fence import (
 )
 from meshtastic.protobuf import mesh_pb2
 from meshtastic.transport_retry import _linear_retry_delay
-from meshtastic.util import is_windows11, stripnl
+from meshtastic.util import is_windows11
 
 START1 = 0x94
 START2 = 0xC3
@@ -736,7 +736,6 @@ class StreamInterface(MeshInterface):
         toRadio : mesh_pb2.ToRadio
             The protobuf message to transmit.
         """
-        logger.debug("Sending: %s", stripnl(toRadio))
         b: bytes = toRadio.SerializeToString()
         buf_len: int = len(b)
         if buf_len > MAX_TO_FROM_RADIO_SIZE:
@@ -746,7 +745,11 @@ class StreamInterface(MeshInterface):
             )
         # We convert into a string, because the TCP code doesn't work with byte arrays
         header: bytes = bytes([START1, START2, (buf_len >> 8) & 0xFF, buf_len & 0xFF])
-        logger.debug("sending header:%r b:%r", header, b)
+        logger.debug(
+            "Writing stream ToRadio frame type=%s len=%d",
+            toRadio.WhichOneof("payload_variant"),
+            buf_len,
+        )
         self._write_bytes(header + b)
 
     def close(self) -> None:

@@ -3483,7 +3483,9 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
             )
             return
 
-        logger.debug("TORADIO write: %s", b.hex())
+        logger.debug(
+            "TORADIO write type=%s len=%d", toRadio.WhichOneof("payload_variant"), len(b)
+        )
         try:
             # Intentional synchronous write-with-response: preserve in-order send
             # semantics and apply backpressure to callers when the device stalls.

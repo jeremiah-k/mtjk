@@ -220,29 +220,24 @@ def onGPIOReceive(packet: Any, interface: "MeshInterface") -> None:
     """
     if not isinstance(packet, dict):
         logger.warning(
-            "Malformed remote hardware packet: packet is not a dict (packet=%r)",
-            packet,
+            "Malformed remote hardware packet: packet is not a dict",
         )
         interface.gotResponse = True
         return
 
-    logger.debug("packet:%s interface:%s", packet, interface)
+    logger.debug("Remote hardware packet id=%s", packet.get("id"))
     gpioValue = 0
     decoded = packet.get("decoded", {})
     if not isinstance(decoded, dict):
         logger.warning(
-            "Malformed remote hardware packet: decoded is not a dict (decoded=%r packet=%r)",
-            decoded,
-            packet,
+            "Malformed remote hardware packet: decoded is not a dict",
         )
         interface.gotResponse = True
         return
     hw = decoded.get("remotehw", {})
     if not isinstance(hw, dict):
         logger.warning(
-            "Malformed remote hardware packet: remotehw is not a dict (remotehw=%r packet=%r)",
-            hw,
-            packet,
+            "Malformed remote hardware packet: remotehw is not a dict",
         )
         interface.gotResponse = True
         return

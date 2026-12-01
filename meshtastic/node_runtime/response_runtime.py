@@ -58,10 +58,7 @@ class _NodeMetadataResponseRuntime:
             return False
         routing = decoded.get("routing")
         if not isinstance(routing, dict):
-            logger.warning(
-                "Received malformed metadata response (missing routing): %s",
-                decoded,
-            )
+            logger.warning("Received malformed metadata response (missing routing)")
             self._node.iface._acknowledgment.receivedNak = True
             if packet is not None:
                 _record_admin_wait_error_for_packet(
@@ -73,10 +70,7 @@ class _NodeMetadataResponseRuntime:
             return True
         error_reason = routing.get("errorReason")
         if not isinstance(error_reason, str):
-            logger.warning(
-                "Received malformed metadata response (invalid routing.errorReason): %s",
-                decoded,
-            )
+            logger.warning("Received malformed metadata response (invalid routing.errorReason)")
             self._node.iface._acknowledgment.receivedNak = True
             if packet is not None:
                 _record_admin_wait_error_for_packet(
@@ -112,10 +106,7 @@ class _NodeMetadataResponseRuntime:
             return False
         error_reason = routing.get("errorReason")
         if not isinstance(error_reason, str):
-            logger.warning(
-                "Received malformed metadata response (invalid routing.errorReason): %s",
-                decoded,
-            )
+            logger.warning("Received malformed metadata response (invalid routing.errorReason)")
             self._node.iface._acknowledgment.receivedNak = True
             if packet is not None:
                 _record_admin_wait_error_for_packet(
@@ -176,13 +167,10 @@ class _NodeMetadataResponseRuntime:
 
     def handle_metadata_response(self, packet: dict[str, Any]) -> None:
         """Process metadata response packet and preserve historical ACK/timeout semantics."""
-        logger.debug("onRequestGetMetadata() p:%s", packet)
+        logger.debug("onRequestGetMetadata() response received")
         decoded = packet.get("decoded")
         if not isinstance(decoded, dict):
-            logger.warning(
-                "Received malformed metadata response (missing decoded): %s",
-                packet,
-            )
+            logger.warning("Received malformed metadata response (missing decoded)")
             self._node.iface._acknowledgment.receivedNak = True
             _record_admin_wait_error_for_packet(
                 self._node,
@@ -198,10 +186,7 @@ class _NodeMetadataResponseRuntime:
 
         admin_message = decoded.get("admin")
         if not isinstance(admin_message, dict):
-            logger.warning(
-                "Received malformed metadata response (missing admin): %s",
-                packet,
-            )
+            logger.warning("Received malformed metadata response (missing admin)")
             self._node.iface._acknowledgment.receivedNak = True
             _record_admin_wait_error_for_packet(
                 self._node,
@@ -214,10 +199,7 @@ class _NodeMetadataResponseRuntime:
         if raw_admin is None or not _has_protobuf_field(
             raw_admin, "get_device_metadata_response"
         ):
-            logger.warning(
-                "Received malformed metadata response (missing admin.raw): %s",
-                packet,
-            )
+            logger.warning("Received malformed metadata response (missing admin.raw)")
             self._node.iface._acknowledgment.receivedNak = True
             _record_admin_wait_error_for_packet(
                 self._node,
@@ -336,18 +318,13 @@ class _NodeChannelResponseRuntime:
 
         routing = decoded.get("routing")
         if not isinstance(routing, dict):
-            logger.warning(
-                "Received malformed channel response (missing routing): %s", decoded
-            )
+            logger.warning("Received malformed channel response (missing routing)")
             self._channel_request_failed = True
             self._port.timeout.reset()
         else:
             error_reason = routing.get("errorReason")
             if not isinstance(error_reason, str):
-                logger.warning(
-                    "Received malformed channel response (invalid routing.errorReason): %s",
-                    decoded,
-                )
+                logger.warning("Received malformed channel response (invalid routing.errorReason)")
                 self._channel_request_failed = True
                 self._port.timeout.reset()
             elif error_reason != ERROR_REASON_NONE:

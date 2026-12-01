@@ -1,10 +1,12 @@
 """Meshtastic unit tests for stream_interface.py."""
 
+import logging
 from unittest.mock import MagicMock, patch
 
 import pytest
 import serial  # type: ignore[import-untyped]
 
+from ..protobuf import admin_pb2, mesh_pb2, portnums_pb2
 from ..stream_interface import MAX_TO_FROM_RADIO_SIZE, START1, START2, StreamInterface
 
 
@@ -43,15 +45,21 @@ def test_stream_interface_with_no_proto() -> None:
 
 @pytest.mark.unit
 @pytest.mark.usefixtures("reset_mt_config")
-def test_send_to_radio_impl_frames_payload() -> None:
-    """Test that _send_to_radio_impl writes a properly framed payload."""
+def test_send_to_radio_impl_frames_payload(caplog: pytest.LogCaptureFixture) -> None:
+    """Write the complete frame while logging only its type and length."""
     iface = StreamInterface(noProto=True, connectNow=False)
+    secret = b"synthetic-admin-key"
     try:
-        payload = b"hello"
-        to_radio = MagicMock()
-        to_radio.SerializeToString.return_value = payload
+        admin = admin_pb2.AdminMessage(session_passkey=secret)
+        to_radio = mesh_pb2.ToRadio()
+        to_radio.packet.decoded.portnum = portnums_pb2.ADMIN_APP
+        to_radio.packet.decoded.payload = admin.SerializeToString()
+        payload = to_radio.SerializeToString()
 
-        with patch.object(iface, "_write_bytes") as write_bytes:
+        with (
+            patch.object(iface, "_write_bytes") as write_bytes,
+            caplog.at_level(logging.DEBUG),
+        ):
             iface._send_to_radio_impl(to_radio)
 
             length_high = (len(payload) >> 8) & 0xFF
@@ -60,6 +68,9 @@ def test_send_to_radio_impl_frames_payload() -> None:
             write_bytes.assert_called_once_with(expected)
     finally:
         iface.close()
+    assert "Writing stream ToRadio frame type=packet" in caplog.text
+    assert secret.decode("ascii") not in caplog.text
+    assert secret.hex() not in caplog.text
 
 
 @pytest.mark.unit

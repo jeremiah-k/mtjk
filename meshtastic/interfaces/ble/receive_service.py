@@ -791,7 +791,7 @@ class BLEReceiveRecoveryController:
         if not payload:
             self._session._reset_read_retry_count()
             return False
-        logger.debug("FROMRADIO read: %s", payload.hex())
+        logger.debug("FROMRADIO read len=%d", len(payload))
         try:
             iface._handle_from_radio(payload)
         except DecodeError as exc:

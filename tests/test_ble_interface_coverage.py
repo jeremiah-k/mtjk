@@ -754,7 +754,7 @@ def test_send_to_radio_logs_slow_write(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """send_to_radio_impl should log slow writes."""
+    """Report slow writes and frame length without dumping the GATT payload."""
     iface = _build_minimal_interface()
     client = DummyClient()
 
@@ -777,6 +777,8 @@ def test_send_to_radio_logs_slow_write(
         iface._send_to_radio_impl(to_radio)
 
     assert "Slow TORADIO write completed" in caplog.text
+    assert "TORADIO write type=packet len=9" in caplog.text
+    assert b"test-data".hex() not in caplog.text
 
 
 def test_send_to_radio_allows_disconnect_message_when_closing(
