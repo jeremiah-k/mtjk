@@ -504,7 +504,7 @@ class SendPipeline:
                 pki_encrypted=pkiEncrypted,
                 public_key=publicKey,
             )
-        except Exception:
+        except BaseException:
             if response_wait_attr is not None:
                 self._retire_wait_request(
                     response_wait_attr,
