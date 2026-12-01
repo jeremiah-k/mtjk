@@ -377,8 +377,10 @@ class SendPipeline:
                     # identifiers before transmitting this packet.
                     return packet.get("from") in {meshPacket.to, local_num}
 
-                responseMatcher = _reject_data
-                responseFeedbackMatcher = _matches_ack_source
+                if responseMatcher is None:
+                    responseMatcher = _reject_data
+                if responseFeedbackMatcher is None:
+                    responseFeedbackMatcher = _matches_ack_source
         serializer = getattr(data, "SerializeToString", None)
         payload: bytes | bytearray | memoryview
         if callable(serializer):

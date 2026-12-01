@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, call
 
 import pytest
 
+from meshtastic._command_scope import _command_scope
 from meshtastic.mesh_interface import MeshInterface
 from meshtastic.node import Node
 from meshtastic.node_runtime.admin_wait import (
@@ -652,13 +653,26 @@ def test_overlapping_remote_admin_commands_correlate_ack_and_nak_by_request(
 
         request_a = request_ids_by_seconds[1]
         request_b = request_ids_by_seconds[2]
+        for sender, reason in ((1, "NONE"), (3, "NONE"), (3, "NOT_AUTHORIZED")):
+            iface._request_wait_runtime.correlate_inbound_response(
+                packet_dict={
+                    "decoded": {
+                        "requestId": request_a,
+                        "routing": {"errorReason": reason},
+                    },
+                    "from": sender,
+                },
+                skip_response_callback_for_decode_failure=False,
+                extract_request_id=iface._extract_request_id_from_packet,
+            )
+            assert request_a in iface.responseHandlers
         iface._request_wait_runtime.correlate_inbound_response(  # noqa: SLF001
             packet_dict={
                 "decoded": {
                     "requestId": request_b,
-                    "routing": {"errorReason": "NO_RESPONSE"},
+                    "routing": {"errorReason": "RATE_LIMIT_EXCEEDED"},
                 },
-                "from": remote.nodeNum,
+                "from": iface.localNode.nodeNum,
             },
             skip_response_callback_for_decode_failure=False,
             extract_request_id=iface._extract_request_id_from_packet,  # noqa: SLF001
@@ -686,8 +700,46 @@ def test_overlapping_remote_admin_commands_correlate_ack_and_nak_by_request(
         assert not thread_b.is_alive()
         assert results == {1: "ack"}
         assert set(errors) == {2}
-        assert "NO_RESPONSE" in str(errors[2])
+        assert "RATE_LIMIT_EXCEEDED" in str(errors[2])
         assert iface._active_wait_request_ids.get(WAIT_ATTR_NAK) is None  # noqa: SLF001
+
+
+@pytest.mark.unit
+def test_embedded_admin_write_preserves_destination_ack_contract(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A relay ACK leaves an embedded write pending for the destination."""
+    with MeshInterface(noProto=True) as iface:
+        iface.myInfo = mesh_pb2.MyNodeInfo(my_node_num=1)
+        iface.localNode.nodeNum = 1
+        iface.nodes, iface.nodesByNum = {}, {}
+        remote = Node(iface, 2, noProto=False)
+
+        def deliver_ack(packet: mesh_pb2.MeshPacket, sender: int) -> None:
+            iface._request_wait_runtime.correlate_inbound_response(
+                packet_dict={
+                    "from": sender,
+                    "decoded": {"requestId": packet.id, "routing": {}},
+                },
+                skip_response_callback_for_decode_failure=False,
+                extract_request_id=iface._extract_request_id_from_packet,
+            )
+
+        def send_packet(
+            packet: mesh_pb2.MeshPacket,
+            *_args: object,
+            **_kwargs: object,
+        ) -> mesh_pb2.MeshPacket:
+            deliver_ack(packet, iface.localNode.nodeNum)
+            assert packet.id in iface.responseHandlers
+            deliver_ack(packet, remote.nodeNum)
+            assert packet.id not in iface.responseHandlers
+            return packet
+
+        monkeypatch.setattr(iface, "_send_packet", send_packet)
+        monkeypatch.setattr(remote, "ensureSessionKey", lambda: None)
+        with _command_scope(iface, lambda _message: None):
+            assert remote.setFavorite(42) is not None
 
 
 @pytest.mark.unit

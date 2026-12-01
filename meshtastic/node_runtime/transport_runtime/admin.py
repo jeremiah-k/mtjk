@@ -2,15 +2,49 @@
 
 import logging
 from collections.abc import Callable
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
-from meshtastic.admin_response import contract_for_admin_request
+from meshtastic._core_constants import DECODE_ERROR_KEY
+from meshtastic.admin_response import (
+    _routing_rejection_reason,
+    contract_for_admin_request,
+)
 from meshtastic.protobuf import admin_pb2, mesh_pb2, portnums_pb2
 
 if TYPE_CHECKING:
     from meshtastic.node import Node
 
 logger = logging.getLogger(__name__)
+
+
+def _reject_admin_write_data(_packet: dict[str, object]) -> bool:
+    """Keep an ACK-only write pending when an unrelated payload arrives."""
+    return False
+
+
+def _matches_admin_write_feedback(
+    packet: dict[str, object], *, destination: int, local_node_num: int | None
+) -> bool:
+    """Match a destination ACK or a rejection from the destination or local radio."""
+    decoded = packet.get("decoded")
+    if not isinstance(decoded, dict):
+        return False
+    routing = decoded.get("routing")
+    if not isinstance(routing, dict) or DECODE_ERROR_KEY in routing:
+        return False
+
+    source = packet.get("from")
+    if not isinstance(source, int) or isinstance(source, bool):
+        return False
+    if _routing_rejection_reason(decoded) is not None:
+        return source in (destination, local_node_num)
+    reason = routing.get("errorReason")
+    return (
+        source == destination
+        and reason in (None, 0, "NONE")
+        and not isinstance(reason, bool)
+    )
 
 
 class _NodeAdminTransportRuntime:
@@ -78,8 +112,8 @@ class _NodeAdminTransportRuntime:
                 type(passkey).__name__,
             )
 
-        response_matcher = None
-        response_feedback_matcher = None
+        response_matcher: Callable[[dict[str, object]], bool] | None = None
+        response_feedback_matcher: Callable[[dict[str, object]], bool] | None = None
         if on_response is not None and want_response:
             local_node_num = getattr(self._node.iface.localNode, "nodeNum", None)
             contract = contract_for_admin_request(
@@ -92,6 +126,19 @@ class _NodeAdminTransportRuntime:
             if contract is not None:
                 response_matcher = contract.matches
                 response_feedback_matcher = contract.matches_feedback
+        scoped_write = (
+            not want_response
+            and response_wait_attr is not None
+            and on_response is not None
+        )
+        if scoped_write:
+            local_node_num = getattr(self._node.iface.localNode, "nodeNum", None)
+            response_matcher = _reject_admin_write_data
+            response_feedback_matcher = partial(
+                _matches_admin_write_feedback,
+                destination=self._node.nodeNum,
+                local_node_num=local_node_num if isinstance(local_node_num, int) else None,
+            )
 
         send_kwargs: dict[str, Any] = {
             "portNum": portnums_pb2.PortNum.ADMIN_APP,
@@ -102,6 +149,8 @@ class _NodeAdminTransportRuntime:
             "pkiEncrypted": True,
         }
         if response_wait_attr is not None or response_matcher is not None:
+            if scoped_write:
+                send_kwargs["onResponseAckPermitted"] = True
             send_kwargs["responseMatcher"] = response_matcher
             if response_feedback_matcher is not None:
                 send_kwargs["responseFeedbackMatcher"] = response_feedback_matcher
