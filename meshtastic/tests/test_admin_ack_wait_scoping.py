@@ -836,3 +836,48 @@ def test_settings_response_missing_expected_field_records_scoped_failure() -> No
         ),
     ]
     iface._mark_wait_acknowledged.assert_not_called()
+
+
+@pytest.mark.parametrize("reason", [False, 0.0, "UNKNOWN_REASON", {}])
+def test_remote_admin_write_rejects_malformed_success_feedback(reason: object) -> None:
+    from meshtastic.node_runtime.transport_runtime.admin import (
+        _matches_admin_write_feedback,
+    )
+
+    assert not _matches_admin_write_feedback(
+        {"from": 2, "decoded": {"routing": {"errorReason": reason}}},
+        destination=2,
+        local_node_num=1,
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("interrupt", [KeyboardInterrupt, SystemExit])
+def test_interrupted_admin_submission_retires_handler(
+    monkeypatch: pytest.MonkeyPatch, interrupt: type[BaseException]
+) -> None:
+    with MeshInterface(noProto=True) as iface:
+        iface.myInfo = mesh_pb2.MyNodeInfo(my_node_num=1)
+        iface.localNode.nodeNum = 1
+        iface.nodes, iface.nodesByNum = {}, {}
+        request_ids: list[int] = []
+
+        def send_packet(
+            packet: mesh_pb2.MeshPacket, *_args: object, **_kwargs: object
+        ) -> mesh_pb2.MeshPacket:
+            request_ids.append(packet.id)
+            assert packet.id in iface.responseHandlers
+            raise interrupt()
+
+        monkeypatch.setattr(iface, "_send_packet", send_packet)
+        with pytest.raises(interrupt):
+            iface._send_data_with_wait(
+                mesh_pb2.Routing(),
+                2,
+                wantAck=True,
+                onResponse=lambda _packet: None,
+                response_wait_attr=WAIT_ATTR_NAK,
+            )
+        assert len(request_ids) == 1
+        assert request_ids[0] not in iface.responseHandlers
+        assert not iface._has_active_wait_request(WAIT_ATTR_NAK, request_ids[0])

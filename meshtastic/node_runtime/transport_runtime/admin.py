@@ -40,10 +40,10 @@ def _matches_admin_write_feedback(
     if _routing_rejection_reason(decoded) is not None:
         return source in (destination, local_node_num)
     reason = routing.get("errorReason")
-    return (
-        source == destination
-        and reason in (None, 0, "NONE")
-        and not isinstance(reason, bool)
+    return source == destination and (
+        reason is None
+        or reason == "NONE"
+        or (isinstance(reason, int) and not isinstance(reason, bool) and reason == 0)
     )
 
 
@@ -137,7 +137,9 @@ class _NodeAdminTransportRuntime:
             response_feedback_matcher = partial(
                 _matches_admin_write_feedback,
                 destination=self._node.nodeNum,
-                local_node_num=local_node_num if isinstance(local_node_num, int) else None,
+                local_node_num=(
+                    local_node_num if isinstance(local_node_num, int) else None
+                ),
             )
 
         send_kwargs: dict[str, Any] = {
