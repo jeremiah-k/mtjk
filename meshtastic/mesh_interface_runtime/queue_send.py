@@ -422,7 +422,7 @@ class _QueueSendRuntime:
                 if not isinstance(packet, mesh_pb2.ToRadio):
                     continue
                 if packet is not to_radio:
-                    logger.debug("Resending packet ID %08x %s", packet_id, packet)
+                    logger.debug("Resending packet ID %08x", packet_id)
                 try:
                     if managed is None:
                         send_impl(packet)

@@ -440,7 +440,7 @@ class TestReceivePipelineParseErrors:
     def test_parse_from_radio_bytes_logs_debug_info(
         self, receive_pipeline: ReceivePipeline, caplog: pytest.LogCaptureFixture
     ) -> None:
-        """Test that parsing logs debug info about frame length and checksum."""
+        """Test that parsing logs debug info about frame length without a payload fingerprint."""
         from_radio = mesh_pb2.FromRadio()
         from_radio.id = 12345
         serialized = from_radio.SerializeToString()
@@ -451,7 +451,7 @@ class TestReceivePipelineParseErrors:
         assert result.id == 12345
         assert "Received FromRadio frame" in caplog.text
         assert "len=" in caplog.text
-        assert "sha256=" in caplog.text
+        assert "sha256=" not in caplog.text
 
     @pytest.mark.unit
     def test_parse_from_radio_bytes_exception_logging(
@@ -466,7 +466,7 @@ class TestReceivePipelineParseErrors:
 
         assert "Error while parsing FromRadio" in caplog.text
         assert "len=" in caplog.text
-        assert "sha256=" in caplog.text
+        assert "sha256=" not in caplog.text
 
 
 class TestReceivePipelineDispatchEdgeCases:

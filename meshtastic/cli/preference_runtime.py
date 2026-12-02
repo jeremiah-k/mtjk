@@ -33,6 +33,7 @@ from meshtastic.schema_metadata import (
     _format_numeric_bound,
     _get_field_limits,
     _get_field_metadata,
+    getFieldMetadata,
 )
 
 # Preserve the historical CLI logger name even though implementation moved here.
@@ -133,7 +134,10 @@ def is_secret_pref(name: str) -> bool:
     """Return whether a preference path is classified as secret-bearing."""
     normalized = normalize_pref_name(name)
     field_name = normalized.rsplit(".", maxsplit=1)[-1]
-    return normalized in SECRET_PREF_PATHS or field_name in SECRET_PREF_FIELDS
+    if normalized in SECRET_PREF_PATHS or field_name in SECRET_PREF_FIELDS:
+        return True
+    metadata = getFieldMetadata(normalized)
+    return metadata is not None and metadata.sensitive is True
 
 
 def redact_pref_value(name: str, value: str) -> str:

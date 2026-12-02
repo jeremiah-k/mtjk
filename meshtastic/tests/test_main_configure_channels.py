@@ -1016,7 +1016,7 @@ def test_main_onReceive_empty(
     packet: dict[str, Any] = {"decoded": {}}
     with caplog.at_level(logging.DEBUG):
         onReceive(packet, iface)
-    assert re.search(r"in onReceive", caplog.text, re.MULTILINE)
+    assert "CLI received packet id=None" in caplog.text
     out, err = capsys.readouterr()
     # Should not print any warnings - packet.get("to") returns None gracefully
     assert out == ""
@@ -1067,7 +1067,7 @@ def test_main_onReceive_with_sendtext(
         with caplog.at_level(logging.DEBUG):
             main()
             onReceive(packet, iface)
-        assert re.search(r"in onReceive", caplog.text, re.MULTILINE)
+        assert "CLI received packet id=334776977" in caplog.text
         mo.assert_called()
         out, err = capsys.readouterr()
         assert re.search(r"Sending text message hello to", out, re.MULTILINE)
@@ -1109,7 +1109,9 @@ def test_main_onReceive_with_text(
     with patch("meshtastic.serial_interface.SerialInterface", return_value=iface):
         with caplog.at_level(logging.DEBUG):
             onReceive(packet, iface)
-        assert re.search(r"in onReceive", caplog.text, re.MULTILINE)
+        assert "CLI received packet id=334776977" in caplog.text
+        assert "faked" not in caplog.text
+        assert "hello" not in caplog.text
         out, err = capsys.readouterr()
         assert re.search(r"Sending reply", out, re.MULTILINE)
         assert err == ""

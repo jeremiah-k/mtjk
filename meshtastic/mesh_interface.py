@@ -2303,7 +2303,10 @@ class MeshInterface:  # pylint: disable=R0902
         toRadio : mesh_pb2.ToRadio
             Protobuf describing the action or packet to send to the radio.
         """
-        logger.error("Subclass must provide toradio: %s", toRadio)
+        logger.error(
+            "Subclass must provide ToRadio transport for %s",
+            toRadio.WhichOneof("payload_variant"),
+        )
 
     def _handle_config_complete(self) -> None:
         """Finalize initial configuration by applying collected local channels and marking the interface as connected.

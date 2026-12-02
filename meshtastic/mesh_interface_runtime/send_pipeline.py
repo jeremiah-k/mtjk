@@ -42,7 +42,7 @@ from meshtastic.mesh_interface_runtime.request_wait import (
 from meshtastic.payload_limits import _validate_firmware_payload_limits
 from meshtastic.protobuf import mesh_pb2, portnums_pb2
 from meshtastic.traceroute import TraceRouteResult
-from meshtastic.util import Acknowledgment, Timeout, stripnl
+from meshtastic.util import Acknowledgment, Timeout
 
 if TYPE_CHECKING:
     from meshtastic.node import Node
@@ -447,7 +447,6 @@ class SendPipeline:
         serializer = getattr(data, "SerializeToString", None)
         payload: bytes | bytearray | memoryview
         if callable(serializer):
-            logger.debug("Serializing protobuf as data: %s", stripnl(data))
             if isinstance(data, Message):
                 # Device firmware drops whole ToRadio frames whose nested
                 # messages overflow a nanopb buffer, with no feedback on
@@ -936,7 +935,12 @@ class SendPipeline:
                 "Not sending packet because protocol use is disabled by noProto"
             )
         else:
-            logger.debug("Sending packet: %s", stripnl(meshPacket))
+            logger.debug(
+                "Sending packet id=%08x to=%08x port=%d",
+                meshPacket.id,
+                meshPacket.to,
+                meshPacket.decoded.portnum,
+            )
             self._port.send_to_radio(toRadio)
         return meshPacket
 

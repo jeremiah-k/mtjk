@@ -1,7 +1,6 @@
 """Receive pipeline for processing inbound packets from the radio."""
 
 import copy
-import hashlib
 import logging
 import threading
 from collections.abc import Callable
@@ -207,12 +206,7 @@ class ReceivePipeline:
         """Parse raw FromRadio bytes into protobuf form."""
         from_radio = mesh_pb2.FromRadio()
         frame_length = len(from_radio_bytes)
-        frame_checksum = hashlib.sha256(from_radio_bytes).hexdigest()[:12]
-        logger.debug(
-            "Received FromRadio frame len=%d sha256=%s",
-            frame_length,
-            frame_checksum,
-        )
+        logger.debug("Received FromRadio frame len=%d", frame_length)
         try:
             from_radio.ParseFromString(from_radio_bytes)
         except protobuf_message.DecodeError:
@@ -220,23 +214,20 @@ class ReceivePipeline:
             if bootstrap_error_count:
                 logger.warning(
                     "Discarding malformed FromRadio frame during connection bootstrap "
-                    "(count=%d, len=%d, sha256=%s)",
+                    "(count=%d, len=%d)",
                     bootstrap_error_count,
                     frame_length,
-                    frame_checksum,
                 )
             else:
                 logger.exception(
-                    "Error while parsing FromRadio frame len=%d sha256=%s",
+                    "Error while parsing FromRadio frame len=%d",
                     frame_length,
-                    frame_checksum,
                 )
             raise
         except Exception:
             logger.exception(
-                "Error while parsing FromRadio frame len=%d sha256=%s",
+                "Error while parsing FromRadio frame len=%d",
                 frame_length,
-                frame_checksum,
             )
             raise
         return from_radio
@@ -245,7 +236,9 @@ class ReceivePipeline:
         self, from_radio: mesh_pb2.FromRadio
     ) -> _FromRadioContext:
         """Normalize parsed FromRadio data for dispatch and mutation handlers."""
-        logger.debug("Received from radio: %s", from_radio)
+        logger.debug(
+            "Received from radio: %s", from_radio.WhichOneof("payload_variant")
+        )
         with self._node_db_lock:
             config_id = self.config_id
         return _FromRadioContext(
@@ -308,7 +301,7 @@ class ReceivePipeline:
             my_info = mesh_pb2.MyNodeInfo()
             my_info.CopyFrom(from_radio.my_info)
             self._port.set_my_info(my_info)
-        logger.debug("Received myinfo: %s", stripnl(from_radio.my_info))
+        logger.debug("Received myinfo for node %d", from_radio.my_info.my_node_num)
         return []
 
     def _handle_from_radio_metadata(
@@ -363,7 +356,7 @@ class ReceivePipeline:
             logger.warning("Received node_info without nodeInfo payload")
             return []
         node_info = message_dict["nodeInfo"]
-        logger.debug("Received nodeinfo: %s", node_info)
+        logger.debug("Received nodeinfo for node %d", context.message.node_info.num)
 
         node = self._get_or_create_by_num(node_info["num"])
         with self._node_db_lock:
@@ -639,9 +632,9 @@ class ReceivePipeline:
             )
         ]
         logger.debug(
-            "Publishing %s: packet=%s",
+            "Publishing %s for packet id=%08x",
             packet_context.topic,
-            stripnl(published_packet),
+            meshPacket.id,
         )
         if emit_publication:
             self._emit_publication_intents(publication_intents)
@@ -661,10 +654,9 @@ class ReceivePipeline:
             If True, process packets with from==0 (normally filtered as echoed sends).
         """
         if not allow_zero_source and getattr(meshPacket, "from") == 0:
-            packet_dict = {"raw": meshPacket, "from": 0}
             logger.error(
-                "Device returned a packet we sent, ignoring: %s",
-                stripnl(packet_dict),
+                "Device returned a packet we sent, ignoring packet id=%08x",
+                meshPacket.id,
             )
             return None
 

@@ -365,3 +365,14 @@ def test_remote_hardware_state_migration_filters_invalid_legacy_masks(
     state = _get_remote_hardware_state(iface)
 
     assert state.watch_masks == {"num:16": 7}
+
+
+@pytest.mark.unit
+def test_hardware_diagnostics_omit_packet_payload(
+    caplog: pytest.LogCaptureFixture, mock_gpio_iface: MagicMock
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    secret = "synthetic-hardware-payload"
+    onGPIOreceive({"id": 123, "decoded": {"remotehw": secret}}, mock_gpio_iface)
+    assert "Remote hardware packet id=123" in caplog.text
+    assert secret not in caplog.text

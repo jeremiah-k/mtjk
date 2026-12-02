@@ -1074,8 +1074,8 @@ def test_handleFromRadio_with_my_info(caplog: pytest.LogCaptureFixture) -> None:
     with MeshInterface(noProto=True) as iface:
         with caplog.at_level(logging.DEBUG):
             iface._handle_from_radio(from_radio_bytes)
-    assert re.search(r"Received from radio: my_info {", caplog.text, re.MULTILINE)
-    assert re.search(r"my_node_num: 682584012", caplog.text, re.MULTILINE)
+    assert re.search(r"Received from radio: my_info", caplog.text, re.MULTILINE)
+    assert re.search(r"Received myinfo for node 682584012", caplog.text, re.MULTILINE)
 
 
 @pytest.mark.unit
@@ -1106,7 +1106,7 @@ def test_handleFromRadio_with_node_info(
             iface._start_config()
             iface._handle_from_radio(from_radio_bytes)
             assert re.search(
-                r"Received from radio: node_info {", caplog.text, re.MULTILINE
+                r"Received from radio: node_info", caplog.text, re.MULTILINE
             )
             assert re.search(r"682584012", caplog.text, re.MULTILINE)
             # validate some of showNodes() output
@@ -1135,9 +1135,7 @@ def test_handleFromRadio_with_node_info_tbeam1(
         with caplog.at_level(logging.DEBUG):
             iface._start_config()
             iface._handle_from_radio(from_radio_bytes)
-            assert re.search(r"Received nodeinfo", caplog.text, re.MULTILINE)
-            assert re.search(r"TBeam 1", caplog.text, re.MULTILINE)
-            assert re.search(r"2127707136", caplog.text, re.MULTILINE)
+            assert "Received nodeinfo for node 2127707136" in caplog.text
             # validate some of showNodes() output
             iface.showNodes(showFields=["user.longName", "user.id"])
             out, err = capsys.readouterr()
@@ -1166,13 +1164,13 @@ def test_handleFromRadio_with_node_info_tbeam_with_bad_data(
 def test_MeshInterface_sendToRadio_no_proto(caplog: pytest.LogCaptureFixture) -> None:
     """Verify the default MeshInterface._send_to_radio_impl logs that subclasses must implement radio sending.
 
-    Asserts that invoking the base implementation produces a log message containing "Subclass must provide toradio".
+    Asserts that invoking the base implementation identifies the missing transport.
 
     """
     with MeshInterface(noProto=True) as iface:
         with caplog.at_level(logging.DEBUG):
             iface._send_to_radio_impl(mesh_pb2.ToRadio())
-    assert re.search(r"Subclass must provide toradio", caplog.text, re.MULTILINE)
+    assert "Subclass must provide ToRadio transport" in caplog.text
 
 
 @pytest.mark.unit

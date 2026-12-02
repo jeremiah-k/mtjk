@@ -2,6 +2,7 @@
 
 import base64
 import copy
+import logging
 import threading
 from typing import Any
 from unittest.mock import Mock
@@ -11,6 +12,7 @@ from google.protobuf.json_format import MessageToDict
 from pubsub import pub
 
 from meshtastic import DECODE_ERROR_KEY, ResponseHandler
+from meshtastic.__main__ import onReceive
 from meshtastic._protocol_runtime import (
     REDACTED_BYTES,
     REDACTED_TEXT,
@@ -36,6 +38,7 @@ def _admin_packet(payload: bytes) -> mesh_pb2.MeshPacket:
 
 def test_admin_receive_redacts_every_cached_representation(
     mock_interface: MeshInterface,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Only the cache copy changes; request handlers and publication keep the wire packet."""
     admin = admin_pb2.AdminMessage(session_passkey=_KEY)
@@ -57,8 +60,10 @@ def test_admin_receive_redacts_every_cached_representation(
     iface.responseHandlers[17] = ResponseHandler(callback)
     pub.subscribe(receive, "meshtastic.receive.admin")
     try:
-        iface._handle_packet_from_radio(packet)
-        assert published.wait(5)
+        with caplog.at_level(logging.DEBUG):
+            frame = mesh_pb2.FromRadio(packet=packet)
+            iface._handle_from_radio(frame.SerializeToString())
+            assert published.wait(5)
     finally:
         pub.unsubscribe(receive, "meshtastic.receive.admin")
     node = iface._get_or_create_by_num(_SENDER)
@@ -106,6 +111,28 @@ def test_admin_receive_redacts_every_cached_representation(
         assert delivered["decoded"]["payload"] == original.decoded.payload
         assert delivered["raw"] == original
     assert packet == original
+    with caplog.at_level(logging.DEBUG):
+        onReceive(callback_packet, iface)
+    assert _KEY.decode("ascii") not in caplog.text
+    assert base64.b64encode(_KEY).decode("ascii") not in caplog.text
+    assert "Publishing meshtastic.receive.admin for packet id=0000002a" in caplog.text
+
+
+def test_config_receive_logs_variant_and_retains_credentials(
+    mock_interface: MeshInterface,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Diagnostics identify config updates while the settings cache keeps values."""
+    message = mesh_pb2.FromRadio()
+    secret = "synthetic-wifi-password"
+    message.config.network.wifi_psk = secret
+
+    with caplog.at_level(logging.DEBUG):
+        mock_interface._handle_from_radio(message.SerializeToString())
+
+    assert "Received from radio: config" in caplog.text
+    assert secret not in caplog.text
+    assert mock_interface.localNode.localConfig.network.wifi_psk == secret
 
 
 def test_malformed_admin_wire_payload_is_not_cached(
