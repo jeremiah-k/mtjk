@@ -24,14 +24,23 @@ import meshtastic.node
 from meshtastic import _deadline, delivery
 from meshtastic._core_constants import (
     BROADCAST_ADDR,
+    DECODE_ERROR_KEY,
     LAST_DISCONNECT_SOURCE_TYPE_ERROR,
     NODELESS_WANT_CONFIG_ID,
 )
-from meshtastic._deadline import _remaining_timeout
+from meshtastic._deadline import (
+    _current_deadline,
+    _DeadlineExpired,
+    _operation_deadline,
+    _remaining_timeout,
+)
 from meshtastic._interface_errors import MeshInterfaceError as _MeshInterfaceError
 from meshtastic._publishing import publishing_thread as publishingThread
 from meshtastic._response_types import ResponseHandler
+from meshtastic.admin_response import _routing_rejection_reason
 from meshtastic.cancellation import _cancellable_init, _check_cancelled
+from meshtastic.display import DisplaySnapshot, _assemble_palette, _DisplayCapture
+from meshtastic.errors import RequestRejectedError, RequestTimeoutError
 from meshtastic.mesh_interface_runtime.connection_fence import (
     _connection_fence_begin,
     _connection_fence_end,
@@ -60,6 +69,7 @@ from meshtastic.mesh_interface_runtime.receive_pipeline import (
 )
 from meshtastic.mesh_interface_runtime.request_wait import (
     RETIRED_WAIT_REQUEST_ID_TTL_SECONDS,
+    WAIT_ATTR_NAK,
     _RequestWaitRuntime,
 )
 from meshtastic.mesh_interface_runtime.send_pipeline import (
@@ -74,6 +84,7 @@ from meshtastic.mesh_interface_runtime.send_pipeline import (
 )
 from meshtastic.nodes import NodeQueryResult
 from meshtastic.protobuf import (
+    admin_pb2,
     channel_pb2,
     config_pb2,
     mesh_pb2,
@@ -405,6 +416,9 @@ class MeshInterface:  # pylint: disable=R0902
         self._packet_id_lock = threading.Lock()
         self._delivery_runtime = delivery._DeliveryRuntime()
         self._queue_lock = threading.RLock()
+        self._display_capture_lock = threading.Lock()
+        self._display_capture: _DisplayCapture | None = None
+        self._display_palette: mesh_pb2.DisplayPalette | None = None
         # Guard node DB plus configuration state updated by the receive thread:
         # nodes/nodesByNum/_localChannels and myInfo/metadata/configId/localNode config copies.
         self._node_db_lock = threading.RLock()
@@ -665,6 +679,8 @@ class MeshInterface:  # pylint: disable=R0902
                         "Failed to send disconnect during interpreter finalization; continuing shutdown.",
                         exc_info=True,
                     )
+        if hasattr(self, "_display_capture_lock"):
+            self._cancel_display_capture()
         request_wait_runtime = getattr(self, "_request_wait_runtime", None)
         if request_wait_runtime is not None:
             request_wait_runtime.clear_response_handlers()
@@ -1938,9 +1954,150 @@ class MeshInterface:  # pylint: disable=R0902
         if retired_generation is not None:
             self._delivery_runtime._disconnect(retired_generation)
         if was_connected:
+            self._cancel_display_capture()
             publishingThread.queueWork(
                 lambda: pub.sendMessage("meshtastic.connection.lost", interface=self)
             )
+
+    def requestDisplaySnapshot(self, *, timeout: float = 10.0) -> DisplaySnapshot:
+        """Fetch one complete framebuffer from the connected local radio.
+
+        The radio must advertise a display in its metadata. Only one capture
+        can run on a connection at a time. The timeout covers submission and
+        reception, including every chunk of the framebuffer.
+        """
+        with _operation_deadline(timeout):
+            return self._request_display_snapshot(timeout)
+
+    def _request_display_snapshot(self, timeout: float) -> DisplaySnapshot:
+        if self.noProto:
+            raise self.MeshInterfaceError("A protocol connection is required")
+        self._wait_connected()
+        with self._node_db_lock:
+            metadata = self.metadata
+            node_num = self.localNode.nodeNum
+            has_display = metadata is not None and metadata.HasField("display")
+        if not has_display:
+            raise self.MeshInterfaceError(
+                "The connected radio did not report a display"
+            )
+        channel = self.localNode._get_admin_channel_index()
+        with self._display_capture_lock:
+            if self._display_capture is not None:
+                raise self.MeshInterfaceError(
+                    "A display snapshot is already in progress"
+                )
+            capture = _DisplayCapture(deadline=_current_deadline())
+            self._display_capture = capture
+        operation = "get_display_frame_request"
+
+        def on_feedback(packet: dict[str, Any]) -> None:
+            decoded = packet["decoded"]
+            rejection = _routing_rejection_reason(decoded)
+            with self._display_capture_lock:
+                if capture.done.is_set() or capture._expired():
+                    return
+                if rejection is None:
+                    capture.acknowledged = True
+                    if capture.result is not None:
+                        capture.done.set()
+                else:
+                    capture.error = RequestRejectedError(
+                        rejection,
+                        nodeNum=node_num,
+                        requestId=self._extract_request_id_from_packet(packet),
+                        operation=operation,
+                    )
+                    capture.done.set()
+
+        def matches_feedback(packet: dict[str, Any]) -> bool:
+            decoded = packet.get("decoded")
+            if not isinstance(decoded, dict):
+                return False
+            routing = decoded.get("routing")
+            source = packet.get("from")
+            if (
+                not isinstance(routing, dict)
+                or DECODE_ERROR_KEY in routing
+                or not isinstance(source, int)
+                or isinstance(source, bool)
+                or source != node_num
+            ):
+                return False
+            reason = routing.get("errorReason")
+            return (
+                _routing_rejection_reason(decoded) is not None
+                or reason is None
+                or reason == "NONE"
+                or (
+                    isinstance(reason, int)
+                    and not isinstance(reason, bool)
+                    and reason == 0
+                )
+            )
+
+        request: mesh_pb2.MeshPacket | None = None
+        try:
+            request = self._send_data_with_wait(
+                admin_pb2.AdminMessage(get_display_frame_request=True),
+                node_num,
+                portNum=portnums_pb2.PortNum.ADMIN_APP,
+                wantAck=True,
+                onResponse=on_feedback,
+                onResponseAckPermitted=True,
+                responseMatcher=lambda _packet: False,
+                responseFeedbackMatcher=matches_feedback,
+                channelIndex=channel,
+            )
+            if capture.done.is_set() or capture.done.wait(_remaining_timeout(timeout)):
+                if capture.error is not None:
+                    raise capture.error
+                if capture.result is not None:
+                    return capture.result
+            raise _DeadlineExpired("Display snapshot incomplete")
+        except _DeadlineExpired as exc:
+            raise RequestTimeoutError(
+                "Timed out waiting for a complete display snapshot",
+                nodeNum=node_num,
+                requestId=request.id if request is not None else None,
+                operation=operation,
+            ) from exc
+        finally:
+            if request is not None:
+                self._request_wait_runtime.retire_wait_request(
+                    WAIT_ATTR_NAK, request_id=request.id
+                )
+            with self._display_capture_lock:
+                self._display_capture = None
+
+    def _cancel_display_capture(self) -> None:
+        with self._display_capture_lock:
+            self._display_palette = None
+            capture = self._display_capture
+            if capture is not None:
+                if not capture.done.is_set():
+                    capture.error = self.MeshInterfaceError(
+                        "Connection closed during display capture"
+                    )
+                    capture.done.set()
+
+    def _receive_display_chunk(
+        self, chunk: mesh_pb2.DisplayFrame | mesh_pb2.DisplayPalette
+    ) -> None:
+        with self._display_capture_lock:
+            if not self.isConnected.is_set() or self._closing:
+                return
+            if isinstance(chunk, mesh_pb2.DisplayPalette):
+                self._display_palette = _assemble_palette(self._display_palette, chunk)
+                return
+            capture = self._display_capture
+            if (
+                capture is not None
+                and capture.result is None
+                and not capture.done.is_set()
+                and not capture._expired()
+            ):
+                capture._feed_frame(chunk, self._display_palette)
 
     def sendHeartbeat(self) -> None:
         """Send a heartbeat message to the radio to indicate the interface is alive."""
