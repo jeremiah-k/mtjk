@@ -4,18 +4,31 @@ from __future__ import annotations
 
 import base64
 import binascii
+import threading
+import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
 import google.protobuf.message
 
+from meshtastic._core_constants import DECODE_ERROR_KEY
+from meshtastic._deadline import (
+    _current_deadline,
+    _operation_deadline,
+    _remaining_timeout,
+)
+from meshtastic._interface_errors import MeshInterfaceError
+from meshtastic.admin_response import _routing_rejection_reason
+from meshtastic.contacts import RemoteContactResult
+from meshtastic.errors import RequestError, RequestRejectedError, RequestTimeoutError
 from meshtastic.node_runtime.admin_wait import (
+    WAIT_ATTR_NAK,
     _send_admin_with_ack_scope,
     _wait_for_admin_ack,
 )
 from meshtastic.node_runtime.ports import _NodePort
-from meshtastic.protobuf import admin_pb2, config_pb2, mesh_pb2
+from meshtastic.protobuf import admin_pb2, config_pb2, mesh_pb2, portnums_pb2
 from meshtastic.util import toNodeNum
 
 if TYPE_CHECKING:
@@ -227,3 +240,167 @@ class _NodeContactRuntime:
         if on_response is not None and request is not None:
             _wait_for_admin_ack(self._node, request)
         return request
+
+    def add_and_favorite(
+        self, url: str, *, timeout: float, manually_verified: bool
+    ) -> RemoteContactResult:
+        """Import a contact, then separately confirm the favorite command."""
+        contact = self._decode_contact(url, max_payload=MAX_CONTACT_URL_PAYLOAD)
+        node = self._node
+        iface = node.iface
+        if node.noProto or iface.noProto or node.nodeNum == iface.localNode.nodeNum:
+            raise ValueError("A connected remote admin target is required")
+        if contact.node_num == node.nodeNum:
+            raise ValueError("A remote node cannot add itself as a contact")
+        if len(contact.user.public_key) != 32 or not any(contact.user.public_key):
+            raise ValueError("A contact with a valid public key is required")
+
+        with _operation_deadline(timeout):
+            iface._wait_connected()
+            generation = iface._connection_generation
+            node.ensureSessionKey()
+
+            add = admin_pb2.AdminMessage()
+            add.add_contact.CopyFrom(contact)
+            # Favoriting an ignored contact would produce incompatible state.
+            add.add_contact.should_ignore = False
+            add.add_contact.manually_verified = manually_verified
+            imported = self._send_confirmed_contact_write(add, generation, timeout)
+            try:
+                favorited = self._send_confirmed_contact_write(
+                    admin_pb2.AdminMessage(set_favorite_node=contact.node_num),
+                    generation,
+                    timeout,
+                )
+            except RequestError as error:
+                return RemoteContactResult(
+                    contact.node_num, imported, error.requestId, error
+                )
+        return RemoteContactResult(contact.node_num, imported, favorited)
+
+    def _send_confirmed_contact_write(
+        self, message: admin_pb2.AdminMessage, generation: int, timeout: float
+    ) -> int:
+        node = self._node
+        iface = node.iface
+        node_num = node.nodeNum
+        local_node_num = iface.localNode.nodeNum
+        operation = message.WhichOneof("payload_variant") or ""
+        request_id: int | None = None
+        received = threading.Event()
+        response_error: RequestRejectedError | None = None
+        deadline = _current_deadline()
+
+        def session_is_current() -> bool:
+            return (
+                iface._connection_generation == generation
+                and iface.isConnected.is_set()
+                and not iface._closing
+            )
+
+        def require_session() -> None:
+            if not session_is_current():
+                raise RequestError(
+                    "Connection changed during remote contact operation",
+                    nodeNum=node_num,
+                    requestId=request_id,
+                    operation=operation,
+                )
+
+        def matches_feedback(packet: dict[str, Any]) -> bool:
+            decoded = packet.get("decoded")
+            if not isinstance(decoded, dict):
+                return False
+            routing = decoded.get("routing")
+            if not isinstance(routing, dict) or DECODE_ERROR_KEY in routing:
+                return False
+            source = packet.get("from")
+            if not isinstance(source, int) or isinstance(source, bool):
+                return False
+            raw = packet.get("raw")
+            if (
+                isinstance(raw, mesh_pb2.MeshPacket)
+                and raw.ack_proof_status == mesh_pb2.MeshPacket.ACK_PROOF_INVALID
+            ):
+                return False
+            if _routing_rejection_reason(decoded) is not None:
+                return source in (node_num, local_node_num)
+            reason = routing.get("errorReason")
+            return source == node_num and (
+                reason is None
+                or reason == "NONE"
+                or (
+                    isinstance(reason, int)
+                    and not isinstance(reason, bool)
+                    and reason == 0
+                )
+            )
+
+        def on_feedback(packet: dict[str, Any]) -> None:
+            nonlocal response_error
+            if not session_is_current() or (
+                deadline is not None and time.monotonic() >= deadline
+            ):
+                return
+            reason = _routing_rejection_reason(packet["decoded"])
+            if reason is not None:
+                response_error = RequestRejectedError(
+                    reason,
+                    nodeNum=node_num,
+                    requestId=iface._extract_request_id_from_packet(packet),
+                    operation=operation,
+                )
+            received.set()
+
+        try:
+            require_session()
+            with iface._node_db_lock:
+                node_record = (iface.nodesByNum or {}).get(node_num, {})
+                session_key = node_record.get("adminSessionPassKey")
+            if not isinstance(session_key, bytes) or not session_key:
+                raise RequestError(
+                    "Remote admin session key is unavailable",
+                    nodeNum=node_num,
+                    requestId=request_id,
+                    operation=operation,
+                )
+            message.session_passkey = session_key
+            require_session()
+            request = iface._send_data_with_wait(
+                message,
+                node_num,
+                portNum=portnums_pb2.PortNum.ADMIN_APP,
+                wantAck=True,
+                onResponse=on_feedback,
+                onResponseAckPermitted=True,
+                responseMatcher=lambda _packet: False,
+                responseFeedbackMatcher=matches_feedback,
+                channelIndex=iface.localNode._get_admin_channel_index(),
+                pkiEncrypted=True,
+            )
+            request_id = request.id
+            while not received.is_set():
+                require_session()
+                received.wait(min(0.1, _remaining_timeout(timeout)))
+            if response_error is not None:
+                raise response_error
+            return request_id
+        except RequestError:
+            raise
+        except TimeoutError as exc:
+            raise RequestTimeoutError(
+                "Timed out waiting for the destination to acknowledge the contact operation",
+                nodeNum=node_num,
+                requestId=request_id,
+                operation=operation,
+            ) from exc
+        except (MeshInterfaceError, OSError) as exc:
+            raise RequestError(
+                str(exc),
+                nodeNum=node_num,
+                requestId=request_id,
+                operation=operation,
+            ) from exc
+        finally:
+            if request_id is not None:
+                iface._retire_wait_request(WAIT_ATTR_NAK, request_id=request_id)

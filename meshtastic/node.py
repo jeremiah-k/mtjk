@@ -36,6 +36,7 @@ from meshtastic.configuration import (
     _copy_value,
     _preference_path,
 )
+from meshtastic.contacts import RemoteContactResult
 from meshtastic.errors import (
     RequestError,
     RequestRejectedError,
@@ -1150,6 +1151,38 @@ class Node:  # pylint: disable=too-many-instance-attributes
         """
         return self._contact_runtime.add_contact_url(
             url, max_payload=_MAX_CONTACT_URL_PAYLOAD
+        )
+
+    def addContactAndFavorite(
+        self,
+        url: str,
+        *,
+        timeout: float = ADMIN_RESPONSE_WAIT_SECONDS,
+        manuallyVerified: bool = False,
+    ) -> RemoteContactResult:
+        """Send an import and a favorite command to this remote node.
+
+        Parameters
+        ----------
+        url : str
+            Contact URL carrying the destination contact's public key.
+        timeout : float
+            Shared budget for admin session preparation and both writes.
+        manuallyVerified : bool
+            Assert that the caller independently verified the contact's key.
+
+        Returns
+        -------
+        RemoteContactResult
+            Routing acknowledgment of the import and feedback from the favorite
+            command. A refusal or timeout during import raises RequestError.
+
+        Notes
+        -----
+        A routing acknowledgment cannot confirm the target's saved NodeDB.
+        """
+        return self._contact_runtime.add_and_favorite(
+            url, timeout=timeout, manually_verified=manuallyVerified
         )
 
     def onResponseRequestRingtone(self, p: dict[str, Any]) -> None:

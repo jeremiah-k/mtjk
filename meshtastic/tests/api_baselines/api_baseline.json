@@ -46,6 +46,7 @@
     "waitForWaypoint": "(self, request_id:int | None=None)"
   },
   "node_methods": {
+    "addContactAndFavorite": "(self, url:str, *, timeout:float=ADMIN_RESPONSE_WAIT_SECONDS, manuallyVerified:bool=False)",
     "addContactURL": "(self, url:str)",
     "backupPreferences": "(self, location:str='flash')",
     "beginSettingsTransaction": "(self)",
