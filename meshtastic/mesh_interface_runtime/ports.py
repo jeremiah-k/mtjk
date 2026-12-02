@@ -6,6 +6,7 @@ import threading
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
+from meshtastic.delivery import _DeliveryRuntime
 from meshtastic.mesh_interface_runtime.queue_send import _QueueSendRuntime
 from meshtastic.mesh_interface_runtime.request_wait import _RequestWaitRuntime
 from meshtastic.protobuf import mesh_pb2
@@ -65,6 +66,11 @@ class _InterfacePortBase:
     def node_db_lock(self) -> threading.RLock:
         """Return the lock protecting the node database."""
         return self._interface._node_db_lock  # noqa: SLF001
+
+    @property
+    def delivery_runtime(self) -> _DeliveryRuntime:
+        """Expose local packet delivery observations to the protocol paths."""
+        return self._interface._delivery_runtime
 
     @property
     def local_node(self) -> "Node":

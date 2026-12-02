@@ -21,6 +21,7 @@ except ImportError:
 from pubsub import pub
 
 import meshtastic.node
+from meshtastic import _deadline, delivery
 from meshtastic._core_constants import (
     BROADCAST_ADDR,
     LAST_DISCONNECT_SOURCE_TYPE_ERROR,
@@ -402,6 +403,7 @@ class MeshInterface:  # pylint: disable=R0902
         self._connection_generation = 0
         self._heartbeat_idle_condition = threading.Condition(self._heartbeat_lock)
         self._packet_id_lock = threading.Lock()
+        self._delivery_runtime = delivery._DeliveryRuntime()
         self._queue_lock = threading.RLock()
         # Guard node DB plus configuration state updated by the receive thread:
         # nodes/nodesByNum/_localChannels and myInfo/metadata/configId/localNode config copies.
@@ -619,9 +621,12 @@ class MeshInterface:  # pylint: disable=R0902
                 # still parked in the previous lifetime is fenced off from the
                 # transports bound from here on, including a replacement
                 # transport bound by a later reconnect.
+                retired_generation = self._connection_generation
                 self._connection_generation += 1
                 timer = self.heartbeatTimer
                 self.heartbeatTimer = None
+            if hasattr(self, "_delivery_runtime"):
+                self._delivery_runtime._disconnect(retired_generation)
             if timer:
                 timer.cancel()
             # Extra complexity is intentional: a callback can pass the _closing
@@ -1016,6 +1021,70 @@ class MeshInterface:  # pylint: disable=R0902
             publicKey=publicKey,
             priority=priority,
             replyId=replyId,
+        )
+
+    def sendDataWithOutcome(
+        self,
+        data: PayloadData,
+        destinationId: int | str = BROADCAST_ADDR,
+        portNum: portnums_pb2.PortNum.ValueType = portnums_pb2.PortNum.PRIVATE_APP,
+        *,
+        timeout: float = 30.0,
+        channelIndex: int = 0,
+        hopLimit: int | None = None,
+    ) -> delivery.DeliveryOutcome:
+        """Send a reliable mesh packet and report its queue and routing observations.
+
+        Directed sends wait for the destination, even when a relay is heard.
+        Broadcasts can report a relay observation. A timeout may retain an
+        observed queue result or relay ACK. Device replies and configuration
+        readback remain separate application operations.
+        """
+        if self.noProto:
+            raise self.MeshInterfaceError("A protocol connection is required")
+        with _deadline._operation_deadline(timeout) as deadline:
+            self._wait_connected()
+            with self._heartbeat_lock:
+                generation = self._connection_generation
+                connected = self.isConnected.is_set() and not self._closing
+            with self._node_db_lock:
+                origin = self.localNode.nodeNum
+            pending = self._delivery_runtime._begin(origin, deadline, generation)
+            if (
+                not connected
+                or not self.isConnected.is_set()
+                or generation != self._connection_generation
+            ):
+                raise self.MeshInterfaceError(
+                    "Connection lost before packet submission"
+                )
+            return self._send_pipeline._send_for_outcome(
+                pending,
+                data,
+                destinationId,
+                portNum,
+                timeout=timeout,
+                channel_index=channelIndex,
+                hop_limit=hopLimit,
+            )
+
+    def sendTextWithOutcome(
+        self,
+        text: str,
+        destinationId: int | str = BROADCAST_ADDR,
+        *,
+        timeout: float = 30.0,
+        channelIndex: int = 0,
+        hopLimit: int | None = None,
+    ) -> delivery.DeliveryOutcome:
+        """Send UTF-8 text and report queue, relay, and destination feedback."""
+        return self.sendDataWithOutcome(
+            text.encode("utf-8"),
+            destinationId,
+            portnums_pb2.PortNum.TEXT_MESSAGE_APP,
+            timeout=timeout,
+            channelIndex=channelIndex,
+            hopLimit=hopLimit,
         )
 
     # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -1859,9 +1928,15 @@ class MeshInterface:  # pylint: disable=R0902
         notification only if the interface was previously connected. This keeps
         shutdown/retry paths from publishing duplicate "lost" events.
         """
+        retired_generation = None
         with self._heartbeat_lock:
             was_connected = self.isConnected.is_set()
             self.isConnected.clear()
+            if was_connected:
+                retired_generation = self._connection_generation
+                self._connection_generation += 1
+        if retired_generation is not None:
+            self._delivery_runtime._disconnect(retired_generation)
         if was_connected:
             publishingThread.queueWork(
                 lambda: pub.sendMessage("meshtastic.connection.lost", interface=self)
@@ -2043,11 +2118,20 @@ class MeshInterface:  # pylint: disable=R0902
             return
 
         try:
-            self._queue_send_runtime._send_to_radio(
-                toRadio,
-                send_impl=self._send_to_radio_impl,
-                sleep_fn=time.sleep,
+            managed_send = self._delivery_runtime._managed_send(
+                toRadio, self._send_to_radio_impl, lambda: self._connection_generation
             )
+            if managed_send is None:
+                self._queue_send_runtime._send_to_radio(
+                    toRadio, send_impl=self._send_to_radio_impl, sleep_fn=time.sleep
+                )
+            else:
+                self._queue_send_runtime._send_to_radio(
+                    toRadio,
+                    send_impl=self._send_to_radio_impl,
+                    sleep_fn=time.sleep,
+                    managed_send=managed_send,
+                )
         except QueueWaitError as exc:
             raise MeshInterface.MeshInterfaceError(str(exc)) from exc
 
