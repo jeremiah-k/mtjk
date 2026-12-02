@@ -313,3 +313,24 @@ def test_session_thread_start_failure_closes_event_loop(
     with pytest.raises(RuntimeError, match="thread startup failed"):
         _WebSocketSession("ws://127.0.0.1:1/api/v1/ws", None, _TIMEOUT)
     assert loop.is_closed()
+
+
+def test_websocket_rejects_redirects_to_another_endpoint() -> None:
+    redirected = threading.Event()
+
+    def receive_redirected_connection(_connection: ServerConnection) -> None:
+        redirected.set()
+
+    with _server(receive_redirected_connection) as destination:
+
+        def redirect(connection: ServerConnection, _request: Request) -> Response:
+            response = connection.respond(HTTPStatus.TEMPORARY_REDIRECT, "Redirect")
+            response.headers["Location"] = _phone_api_url(destination)
+            return response
+
+        with (
+            _server(_wait_for_disconnect, process_request=redirect) as url,
+            pytest.raises(WebSocketInterface.StreamInterfaceError, match="HTTP 307"),
+        ):
+            WebSocketInterface(url, connectTimeout=_TIMEOUT)
+    assert not redirected.is_set()

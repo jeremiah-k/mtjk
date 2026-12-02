@@ -111,11 +111,18 @@ class _WebSocketSession:
                 )
             )
             return
+
+        class _DirectConnect(connect):  # pylint: disable=too-few-public-methods
+            """Keep PhoneAPI traffic on the configured endpoint."""
+
+            def process_redirect(self, exc: Exception) -> Exception:
+                return exc
+
         try:
             tls_context = self._tls_context
             if tls_context is None and self._url.startswith("wss://"):
                 tls_context = ssl.create_default_context()
-            async with connect(
+            async with _DirectConnect(
                 self._url,
                 ssl=tls_context,
                 open_timeout=self._timeout,
@@ -136,6 +143,8 @@ class _WebSocketSession:
             message = f"WebSocket upgrade rejected (HTTP {status})"
             if status in (404, 405):
                 message += ". Check the web listener port and PhoneAPI route."
+            elif 300 <= status < 400:
+                message += ". Use the radio's direct WebSocket URL."
             self._fail(StreamInterface.StreamInterfaceError(message))
         except WebSocketException as exc:
             # Handshake exceptions can contain response headers or a URI.

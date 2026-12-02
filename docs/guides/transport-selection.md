@@ -46,7 +46,8 @@ mtjk --websocket ws://127.0.0.1:9080 --info
 
 Python callers can use `meshtastic.websocket_interface.WebSocketInterface`
 with the same URL. Pass an SSL context through `tlsContext` to trust a local
-CA. Certificate and hostname verification are enabled by default for secure
+CA. Use the direct listener URL because the transport rejects redirects.
+Certificate and hostname verification are enabled by default for secure
 connections. Use a cleartext listener only where its exposure is appropriate.
 The underlying WebSocket API takes one client per endpoint. When another client
 takes the slot, the interface ends its session. Call `connect()` explicitly to
