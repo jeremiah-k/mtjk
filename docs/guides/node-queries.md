@@ -68,3 +68,6 @@ For a position fix with zero coordinates or altitude, pass a typed
 The method also accepts fixes with fields such as `sats_in_view` and `PDOP`.
 `sendPosition()` continues to treat zero-valued coordinate and altitude
 arguments as omissions.
+
+When reception timestamps tie, a packet without RSSI can fill missing link
+fields. Known observations take precedence.

@@ -442,12 +442,16 @@ def _receive_info_update(iface: _Any, as_dict: dict[str, _Any]) -> None:
         rx_time = as_dict.get("rxTime")
         if not isinstance(rx_time, int) or isinstance(rx_time, bool) or rx_time < 0:
             rx_time = None
+        has_rssi = as_dict.get("rxRssi") is not None
         last_heard = node.get("lastHeard")
         if isinstance(last_heard, int) and last_heard > 0:
             if rx_time is not None and rx_time < last_heard:
                 return
-            if rx_time is None and as_dict.get("rxRssi") is None:
+            if rx_time is None and not has_rssi:
                 return
+        # A history packet can share the live packet's last-heard second.
+        # Preserve known link fields at equal or unknown time without RSSI.
+        fill_missing_only = not has_rssi and (rx_time is None or rx_time == last_heard)
         for field, packet_field in (
             ("lastHeard", "rxTime"),
             ("snr", "rxSnr"),
@@ -457,15 +461,11 @@ def _receive_info_update(iface: _Any, as_dict: dict[str, _Any]) -> None:
             # An explicit RSSI identifies a reception rather than a history
             # replay. Proto3 omits the default-valued SNR and hop limit from
             # JSON, even when those zero values describe this reception.
-            if (
-                observation is None
-                and field != "lastHeard"
-                and as_dict.get("rxRssi") is not None
-            ):
+            if observation is None and field != "lastHeard" and has_rssi:
                 observation = 0
             if observation is None:
                 node.setdefault(field, None)
-            else:
+            elif not fill_missing_only or node.get(field) is None:
                 node[field] = observation
 
 
