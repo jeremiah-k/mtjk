@@ -31,24 +31,43 @@ class DisplaySnapshot:
     palette: mesh_pb2.DisplayPalette | None = None
 
 
+def _assemble_palette(
+    palette: mesh_pb2.DisplayPalette | None, chunk: mesh_pb2.DisplayPalette
+) -> mesh_pb2.DisplayPalette | None:
+    """Accumulate connection-scoped palette chunks in paint order."""
+    end = chunk.region_offset + len(chunk.regions)
+    if (
+        not chunk.signature
+        or chunk.region_total > _MAX_PALETTE_REGIONS
+        or end > chunk.region_total
+    ):
+        return None
+    if chunk.region_offset == 0:
+        palette = mesh_pb2.DisplayPalette()
+        palette.CopyFrom(chunk)
+    elif (
+        palette is None
+        or chunk.signature != palette.signature
+        or chunk.region_total != palette.region_total
+        or chunk.region_offset != len(palette.regions)
+    ):
+        return None
+    else:
+        palette.regions.extend(chunk.regions)
+    return palette
+
+
 class _DisplayCapture:  # pylint: disable=too-many-instance-attributes
     """Assemble one image from the ordered chunks on a local PhoneAPI session."""
 
-    def __init__(
-        self,
-        palette: mesh_pb2.DisplayPalette | None = None,
-        *,
-        deadline: float | None = None,
-    ) -> None:
+    def __init__(self, *, deadline: float | None = None) -> None:
         self._deadline = deadline
         self.done = threading.Event()
         self.result: DisplaySnapshot | None = None
         self.error: Exception | None = None
         self.acknowledged = False
-        self.connection_lost = False
         self._chunk_header: tuple[int, ...] = ()
         self._chunk_data = bytearray()
-        self._palette = palette
         self._rect_dimensions: tuple[int, int] = (0, 0)
         self._rect_id: int | None = None
         self._pixels = bytearray()
@@ -58,44 +77,26 @@ class _DisplayCapture:  # pylint: disable=too-many-instance-attributes
     def _expired(self) -> bool:
         return self._deadline is not None and time.monotonic() >= self._deadline
 
-    def _feed_palette(self, chunk: mesh_pb2.DisplayPalette) -> None:
-        end = chunk.region_offset + len(chunk.regions)
+    def _finish(
+        self,
+        frame: mesh_pb2.DisplayFrame,
+        pixels: bytes,
+        palette: mesh_pb2.DisplayPalette | None,
+    ) -> None:
+        detached_palette = None
         if (
-            not chunk.signature
-            or chunk.region_total > _MAX_PALETTE_REGIONS
-            or end > chunk.region_total
+            palette is not None
+            and palette.signature == frame.palette_signature
+            and len(palette.regions) == palette.region_total
         ):
-            self._palette = None
-            return
-        if chunk.region_offset == 0:
-            self._palette = mesh_pb2.DisplayPalette()
-            self._palette.CopyFrom(chunk)
-            return
-        palette = self._palette
-        if (
-            palette is None
-            or chunk.signature != palette.signature
-            or chunk.region_total != palette.region_total
-            or chunk.region_offset != len(palette.regions)
-        ):
-            self._palette = None
-            return
-        palette.regions.extend(chunk.regions)
-
-    def _finish(self, frame: mesh_pb2.DisplayFrame, pixels: bytes) -> None:
-        palette = self._palette
-        if (
-            palette is None
-            or palette.signature != frame.palette_signature
-            or len(palette.regions) != palette.region_total
-        ):
-            palette = None
+            detached_palette = mesh_pb2.DisplayPalette()
+            detached_palette.CopyFrom(palette)
         self.result = DisplaySnapshot(
             width=frame.width,
             height=frame.height,
             format=frame.format,
             pixels=pixels,
-            palette=palette,
+            palette=detached_palette,
         )
         if self.acknowledged:
             self.done.set()
@@ -115,6 +116,7 @@ class _DisplayCapture:  # pylint: disable=too-many-instance-attributes
         self,
         frame: mesh_pb2.DisplayFrame,
         rect: tuple[int, int, int, int],
+        palette: mesh_pb2.DisplayPalette | None,
     ) -> None:
         dimensions = (frame.width, frame.height)
         pixel_count = frame.width * frame.height
@@ -139,9 +141,13 @@ class _DisplayCapture:  # pylint: disable=too-many-instance-attributes
                 row * stride : (row + 1) * stride
             ]
         if self._covered_pixels == pixel_count:
-            self._finish(frame, bytes(self._pixels))
+            self._finish(frame, bytes(self._pixels), palette)
 
-    def _feed_frame(self, frame: mesh_pb2.DisplayFrame) -> None:
+    def _feed_frame(
+        self,
+        frame: mesh_pb2.DisplayFrame,
+        palette: mesh_pb2.DisplayPalette | None = None,
+    ) -> None:
         if (
             not frame.width
             or not frame.height
@@ -194,7 +200,7 @@ class _DisplayCapture:  # pylint: disable=too-many-instance-attributes
             return
 
         if frame.format == mesh_pb2.DisplayFrame.MONO_VLSB:
-            self._finish(frame, bytes(self._chunk_data))
+            self._finish(frame, bytes(self._chunk_data), palette)
         elif rect is not None:
-            self._complete_rgb565(frame, rect)
+            self._complete_rgb565(frame, rect, palette)
         self._chunk_header = ()

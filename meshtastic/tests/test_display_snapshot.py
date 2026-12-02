@@ -317,3 +317,40 @@ def test_display_completion_respects_capture_deadline(
     else:
         assert display_interface.requestDisplaySnapshot(timeout=0.05).pixels == b"x"
     assert not display_interface.responseHandlers
+
+
+def test_snapshot_reuses_palette_from_timed_out_capture(
+    display_interface: MeshInterface, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The firmware sends a palette signature once per connection."""
+    palette = mesh_pb2.DisplayPalette(signature=5, default_on_color=123)
+
+    def send_palette_only(message: mesh_pb2.ToRadio) -> None:
+        if message.HasField("packet"):
+            _receive(display_interface, mesh_pb2.FromRadio(display_palette=palette))
+
+    monkeypatch.setattr(display_interface, "_send_to_radio_impl", send_palette_only)
+    with pytest.raises(RequestTimeoutError):
+        display_interface.requestDisplaySnapshot(timeout=0.05)
+
+    def deliver_frame() -> None:
+        _receive(
+            display_interface,
+            mesh_pb2.FromRadio(
+                display_frame=mesh_pb2.DisplayFrame(
+                    width=1,
+                    height=8,
+                    format=mesh_pb2.DisplayFrame.MONO_VLSB,
+                    total_size=1,
+                    data=b"x",
+                    palette_signature=palette.signature,
+                )
+            ),
+        )
+
+    monkeypatch.setattr(
+        display_interface,
+        "_send_to_radio_impl",
+        _response(display_interface, mesh_pb2.Routing.NONE, deliver_frame),
+    )
+    assert display_interface.requestDisplaySnapshot(timeout=1).palette == palette

@@ -10,6 +10,8 @@ The result carries `width`, `height`, `format`, and `pixels`. Monochrome images
 use vertical pages with the least-significant bit first. RGB565 images use
 tightly packed little-endian rows assembled from the device's rectangles.
 Some monochrome streams carry an optional RGB565 palette for color rendering.
+The client keeps palette data for the connection, including palettes received
+during a capture that timed out.
 
 Only one snapshot can be in progress per connection. The image comes from the
 directly connected radio. Frame and palette messages do not carry the admin
