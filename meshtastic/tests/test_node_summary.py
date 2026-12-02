@@ -134,6 +134,28 @@ class TestMyNodeSection:
         assert "AA:BB:CC:DD:EE:FF" in section
 
     @pytest.mark.unit
+    def test_reported_bootloader_and_display_are_rendered(self) -> None:
+        """Show capabilities when the radio reports them."""
+        metadata = mesh_pb2.DeviceMetadata(bootloader_version=0x020601)
+        metadata.display.CopyFrom(
+            mesh_pb2.DisplayInfo(
+                width=320,
+                height=240,
+                panel_class=mesh_pb2.DisplayInfo.TFT,
+                has_touch=True,
+            )
+        )
+        section = _format_my_node_section(
+            local_num=12345,
+            long_name=None,
+            short_name=None,
+            my_record=None,
+            metadata=metadata,
+        )
+        assert "Bootloader" in section and "2.6.1" in section
+        assert "TFT 320x240 with touch" in section
+
+    @pytest.mark.unit
     def test_ble_row_omitted_when_empty(self) -> None:
         """An empty ble_address omits the row entirely."""
         section = _format_my_node_section(
@@ -188,6 +210,7 @@ class TestRadioSection:
         config.lora.modem_preset = config_pb2.Config.LoRaConfig.ModemPreset.LONG_FAST
         config.lora.hop_limit = 3
         config.lora.tx_power = 30
+        config.lora.transparent_mode = True
         node = _FakeLocalNode(local_config=config)
         record = _local_record()
         record["deviceMetrics"] = {
@@ -201,6 +224,7 @@ class TestRadioSection:
         assert "LONG_FAST" in section
         assert "3" in section
         assert "30 dBm" in section
+        assert "Transparent mode" in section and "Enabled" in section
         assert "21.40%" in section
         assert "4.10%" in section
 

@@ -424,9 +424,8 @@ def _receive_info_update(iface: _Any, as_dict: dict[str, _Any]) -> None:
         Parsed packet dictionary; if it contains an integer "from" key, the
         node identified by that value will have these fields set:
         - lastReceived: packet dictionary copy with admin session passkey redacted
-        - lastHeard: value of `rxTime` from the packet (or None)
-        - snr: value of `rxSnr` from the packet (or None)
-        - hopLimit: value of `hopLimit` from the packet (or None)
+        - lastHeard, snr, and hopLimit: observations from the packet when
+          available and at least as recent as the cached reception
     """
     sender = as_dict.get("from")
     if not _is_valid_node_num(sender):
@@ -440,9 +439,34 @@ def _receive_info_update(iface: _Any, as_dict: dict[str, _Any]) -> None:
     sanitized_last_received = _sanitize_last_received(as_dict)
     with iface._node_db_lock:
         node["lastReceived"] = sanitized_last_received
-        node["lastHeard"] = as_dict.get("rxTime")
-        node["snr"] = as_dict.get("rxSnr")
-        node["hopLimit"] = as_dict.get("hopLimit")
+        rx_time = as_dict.get("rxTime")
+        if not isinstance(rx_time, int) or isinstance(rx_time, bool) or rx_time < 0:
+            rx_time = None
+        has_rssi = as_dict.get("rxRssi") is not None
+        last_heard = node.get("lastHeard")
+        if isinstance(last_heard, int) and last_heard > 0:
+            if rx_time is not None and rx_time < last_heard:
+                return
+            if rx_time is None and not has_rssi:
+                return
+        # A history packet can share the live packet's last-heard second.
+        # Preserve known link fields at equal or unknown time without RSSI.
+        fill_missing_only = not has_rssi and (rx_time is None or rx_time == last_heard)
+        for field, packet_field in (
+            ("lastHeard", "rxTime"),
+            ("snr", "rxSnr"),
+            ("hopLimit", "hopLimit"),
+        ):
+            observation = rx_time if field == "lastHeard" else as_dict.get(packet_field)
+            # An explicit RSSI identifies a reception rather than a history
+            # replay. Proto3 omits the default-valued SNR and hop limit from
+            # JSON, even when those zero values describe this reception.
+            if observation is None and field != "lastHeard" and has_rssi:
+                observation = 0
+            if observation is None:
+                node.setdefault(field, None)
+            elif not fill_missing_only or node.get(field) is None:
+                node[field] = observation
 
 
 def _on_node_status_receive(iface: _Any, as_dict: dict[str, _Any]) -> None:

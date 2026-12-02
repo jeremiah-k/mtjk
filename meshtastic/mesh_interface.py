@@ -38,6 +38,7 @@ from meshtastic.mesh_interface_runtime.connection_fence import (
 from meshtastic.mesh_interface_runtime.flows import (
     DEFAULT_TELEMETRY_TYPE,
     TelemetryType,
+    _send_position_message,
 )
 from meshtastic.mesh_interface_runtime.node_view import NodeView
 from meshtastic.mesh_interface_runtime.ports import (
@@ -1156,6 +1157,52 @@ class MeshInterface:  # pylint: disable=R0902
             longitude=longitude,
             altitude=altitude,
             destinationId=destinationId,
+            wantAck=wantAck,
+            wantResponse=wantResponse,
+            channelIndex=channelIndex,
+            hopLimit=hopLimit,
+        )
+
+    def sendPositionFix(
+        self,
+        position: mesh_pb2.Position,
+        destinationId: int | str = BROADCAST_ADDR,
+        *,
+        wantAck: bool = False,
+        wantResponse: bool = False,
+        channelIndex: int = 0,
+        hopLimit: int | None = None,
+    ) -> mesh_pb2.MeshPacket:
+        """Send a Position protobuf with its explicitly present fields.
+
+        Use a Position fix when zero coordinates or altitude are meaningful or
+        when the fix includes fields such as satellites in view and PDOP.
+        With wantResponse enabled, wait for the correlated position reply.
+
+        Parameters
+        ----------
+        position : mesh_pb2.Position
+            Position fix, including explicitly present zero-valued fields.
+        destinationId : int | str
+            Target node or broadcast address.
+        wantAck : bool
+            Request a routing acknowledgment.
+        wantResponse : bool
+            Request and wait for a position reply.
+        channelIndex : int
+            Channel used for transmission.
+        hopLimit : int | None
+            Optional hop limit override.
+
+        Returns
+        -------
+        mesh_pb2.MeshPacket
+            Packet sent to the radio.
+        """
+        return _send_position_message(
+            self,
+            position,
+            destinationId,
             wantAck=wantAck,
             wantResponse=wantResponse,
             channelIndex=channelIndex,

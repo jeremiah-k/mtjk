@@ -411,6 +411,24 @@ def test_sendPosition_default_path_delegates_empty_position_payload() -> None:
 
 
 @pytest.mark.unit
+def test_typed_position_preserves_a_zero_fix_and_satellites() -> None:
+    """The high-level send serializes the Position with its original presence."""
+    with (
+        MeshInterface(noProto=True) as iface,
+        patch.object(
+            iface, "_send_packet", side_effect=lambda packet, *_args, **_kwargs: packet
+        ),
+    ):
+        fix = mesh_pb2.Position(latitude_i=0, longitude_i=0, altitude=0, sats_in_view=5)
+        packet = iface.sendPositionFix(fix, destinationId=42)
+    sent = mesh_pb2.Position.FromString(packet.decoded.payload)
+    assert sent.HasField("latitude_i") and sent.HasField("longitude_i")
+    assert sent.HasField("altitude") and sent.altitude == 0
+    assert sent.sats_in_view == 5
+    assert sent == fix
+
+
+@pytest.mark.unit
 @pytest.mark.usefixtures("reset_mt_config")
 def test_heartbeat_timer_is_daemon_and_cancelled_on_close(
     monkeypatch: pytest.MonkeyPatch,

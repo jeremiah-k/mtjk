@@ -28,6 +28,7 @@
     "sendHeartbeat": "(self)",
     "sendMqttClientProxyMessage": "(self, topic:str, data:bytes)",
     "sendPosition": "(self, latitude:float=0.0, longitude:float=0.0, altitude:int=0, destinationId:int | str=BROADCAST_ADDR, wantAck:bool=False, wantResponse:bool=False, channelIndex:int=0, hopLimit:int | None=None)",
+    "sendPositionFix": "(self, position:mesh_pb2.Position, destinationId:int | str=BROADCAST_ADDR, *, wantAck:bool=False, wantResponse:bool=False, channelIndex:int=0, hopLimit:int | None=None)",
     "sendTelemetry": "(self, destinationId:int | str=BROADCAST_ADDR, wantResponse:bool=False, channelIndex:int=0, telemetryType:TelemetryType | str=DEFAULT_TELEMETRY_TYPE, hopLimit:int | None=None)",
     "sendText": "(self, text:str, destinationId:int | str=BROADCAST_ADDR, wantAck:bool=False, wantResponse:bool=False, onResponse:Callable[[dict[str, Any]], Any] | None=None, channelIndex:int=0, portNum:portnums_pb2.PortNum.ValueType=portnums_pb2.PortNum.TEXT_MESSAGE_APP, replyId:int | None=None, hopLimit:int | None=None)",
     "sendTraceRoute": "(self, dest:int | str, hopLimit:int, channelIndex:int=0)",
