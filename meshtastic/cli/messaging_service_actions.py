@@ -431,6 +431,8 @@ def _node_json_error(args: Any) -> str | None:
         "dest",
         "port",
         "host",
+        "websocket",
+        "websocket_ca",
         "ble",
         "ble_auto_reconnect",
         "timeout",

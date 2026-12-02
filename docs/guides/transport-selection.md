@@ -32,6 +32,27 @@ the destination's IP family. Names and assigned addresses depend on the host;
 use the inventory instead of assuming the example names exist. Source binding
 does not override the operating system's routes or enforce a VPN kill switch.
 
+## WebSocket PhoneAPI
+
+Install the transport with `pip install 'mtjk[websocket]'`. Use the radio's
+web listener and a `ws://` or `wss://` URL. A bare server URL uses
+`/api/v1/ws`.
+
+```bash
+mtjk --websocket wss://radio.example --info
+mtjk --websocket wss://radio.example --websocket-ca ./radio-ca.pem --info
+mtjk --websocket ws://127.0.0.1:9080 --info
+```
+
+Python callers can use `meshtastic.websocket_interface.WebSocketInterface`
+with the same URL. Pass an SSL context through `tlsContext` to trust a local
+CA. Use the direct listener URL because the transport rejects redirects.
+Certificate and hostname verification are enabled by default for secure
+connections. Use a cleartext listener only where its exposure is appropriate.
+The underlying WebSocket API takes one client per endpoint. When another client
+takes the slot, the interface ends its session. Call `connect()` explicitly to
+reopen it.
+
 Proxy input and output can use different interfaces:
 
 ```bash
