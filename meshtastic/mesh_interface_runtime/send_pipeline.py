@@ -440,8 +440,10 @@ class SendPipeline:
                     # identifiers before transmitting this packet.
                     return packet.get("from") in {meshPacket.to, local_num}
 
-                responseMatcher = _reject_data
-                responseFeedbackMatcher = _matches_ack_source
+                if responseMatcher is None:
+                    responseMatcher = _reject_data
+                if responseFeedbackMatcher is None:
+                    responseFeedbackMatcher = _matches_ack_source
         serializer = getattr(data, "SerializeToString", None)
         payload: bytes | bytearray | memoryview
         if callable(serializer):
@@ -492,15 +494,13 @@ class SendPipeline:
             or wantResponse
             or response_wait_attr is not None
         )
-        wait_request_registered = False
         meshPacket.id = self._port.generate_packet_id()
         for _ in range(PACKET_ID_GENERATION_MAX_RETRIES):
             if meshPacket.id != 0:
                 if response_wait_attr is not None and onResponse is None:
-                    wait_request_registered = self._try_activate_wait_request(
+                    if self._try_activate_wait_request(
                         response_wait_attr, meshPacket.id
-                    )
-                    if wait_request_registered:
+                    ):
                         break
                 elif not (
                     expects_correlated_feedback
@@ -512,10 +512,9 @@ class SendPipeline:
             if meshPacket.id == 0:
                 raise self._port.error_type("Failed to generate non-zero packet ID")
             if response_wait_attr is not None and onResponse is None:
-                wait_request_registered = self._try_activate_wait_request(
+                if not self._try_activate_wait_request(
                     response_wait_attr, meshPacket.id
-                )
-                if not wait_request_registered:
+                ):
                     raise self._port.error_type(
                         "Failed to generate packet ID not already used by a live "
                         "response handler or quarantined request"
@@ -533,7 +532,7 @@ class SendPipeline:
                 meshPacket.decoded.reply_id = replyId
             meshPacket.priority = priority
         except (TypeError, ValueError, OverflowError):
-            if wait_request_registered and response_wait_attr is not None:
+            if response_wait_attr is not None and onResponse is None:
                 self._retire_wait_request(response_wait_attr, request_id=meshPacket.id)
             raise
 
@@ -547,6 +546,7 @@ class SendPipeline:
                 matcher=responseMatcher,
                 feedbackMatcher=responseFeedbackMatcher,
                 rejectIfRegistered=True,
+                waitAttribute=response_wait_attr,
             )
             if not handler_registered:
                 raise self._port.error_type(
@@ -561,8 +561,6 @@ class SendPipeline:
                 command_scope._track(
                     meshPacket.id, response_wait_attr, packet=meshPacket
                 )
-            if response_wait_attr is not None and not wait_request_registered:
-                self._clear_wait_error(response_wait_attr, request_id=meshPacket.id)
             return self._port.send_packet(
                 meshPacket,
                 destinationId,
@@ -827,6 +825,7 @@ class SendPipeline:
         matcher: Callable[[dict[str, Any]], bool] | None = None,
         feedbackMatcher: Callable[[dict[str, Any]], bool] | None = None,
         rejectIfRegistered: bool = False,
+        waitAttribute: str | None = None,
     ) -> bool:
         """Register a response callback for a specific request identifier."""
         kwargs: dict[str, Any] = {"ack_permitted": ackPermitted}
@@ -836,6 +835,8 @@ class SendPipeline:
             kwargs["feedback_matcher"] = feedbackMatcher
         if rejectIfRegistered:
             kwargs["reject_if_registered"] = True
+        if waitAttribute is not None:
+            kwargs["wait_attribute"] = waitAttribute
         return self._request_wait_runtime.add_response_handler(
             requestId,
             callback,

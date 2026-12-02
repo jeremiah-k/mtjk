@@ -137,6 +137,7 @@ class _RequestWaitRuntime:
         matcher: Callable[[dict[str, Any]], bool] | None = None,
         feedback_matcher: Callable[[dict[str, Any]], bool] | None = None,
         reject_if_registered: bool = False,
+        wait_attribute: str | None = None,
     ) -> bool:
         """Register a managed response callback for a request id.
 
@@ -156,6 +157,7 @@ class _RequestWaitRuntime:
             matcher=matcher,
             feedback_matcher=feedback_matcher,
             reject_if_registered=reject_if_registered,
+            wait_attribute=wait_attribute,
         )
         if command_scope is not None:
             return command_scope._register_handler(request_id, register)
@@ -171,6 +173,7 @@ class _RequestWaitRuntime:
         matcher: Callable[[dict[str, Any]], bool] | None,
         feedback_matcher: Callable[[dict[str, Any]], bool] | None,
         reject_if_registered: bool,
+        wait_attribute: str | None = None,
     ) -> bool:
         """Register response state under its lock after command admission."""
         now = time.monotonic()
@@ -182,6 +185,8 @@ class _RequestWaitRuntime:
                 and request_id in self._reserved_response_ids_locked()
             ):
                 return False
+            if wait_attribute is not None:
+                self._activate_wait_request_locked(wait_attribute, request_id)
             response_handler = ResponseHandler(
                 callback=callback,
                 ackPermitted=ack_permitted,
@@ -747,6 +752,14 @@ class _RequestWaitRuntime:
                             request_id,
                         )
                         return None, False, False
+                decoded = packet_dict.get("decoded")
+                routing = decoded.get("routing") if isinstance(decoded, dict) else None
+                if (
+                    matcher is not None
+                    and isinstance(routing, dict)
+                    and DECODE_ERROR_KEY in routing
+                ):
+                    skip_response_callback_for_decode_failure = True
                 is_ack_nak_handler = (
                     self._ack_nak_handlers.get(request_id, False)
                     or not candidate.ackPermitted
@@ -840,7 +853,11 @@ class _RequestWaitRuntime:
             )
         else:
             admin_decode_error = f"{DECODE_FAILED_PREFIX}unknown error"
-        message = f"Failed to decode admin payload: {admin_decode_error}"
+        routing = decoded.get("routing") if isinstance(decoded, dict) else None
+        if isinstance(routing, dict) and DECODE_ERROR_KEY in routing:
+            message = "Failed to decode routing feedback"
+        else:
+            message = f"Failed to decode admin payload: {admin_decode_error}"
         if typed_handler:
             self.record_admin_nak_wait_error(request_id=request_id, message=message)
             return

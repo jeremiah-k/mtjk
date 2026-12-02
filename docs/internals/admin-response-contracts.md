@@ -173,8 +173,14 @@ Routing feedback is handled by class, not by matcher:
 - a routing NAK (routing payload with an error reason) consumes the typed handler
   and is delivered to it as a terminal refusal so bounded getters fail fast with
   the routing reason instead of waiting out their timeout; and
-- untyped (generic) handlers keep the historical ACK/NAK delivery behavior used by
-  request-scoped ACK waits on writes.
+- untyped (generic) handlers keep the historical ACK/NAK delivery behavior.
+
+Scoped remote writes wait for a routing ACK from the requested destination. A
+positive ACK from the connected node reports relay progress and leaves the wait
+pending. A routing NAK from either the connected node or the destination
+finishes the request with its error. Responses from other nodes leave the
+request pending. For operations with a readback option, the readback confirms
+the applied values.
 
 Admin decode failures are handled separately by the receive pipeline for typed and
 untyped handlers alike: the handler is dropped and a decode-failure wait error is
@@ -354,3 +360,8 @@ The most focused regression coverage lives in:
 
 Changes to response correlation should be reviewed as concurrency and compatibility
 changes, not only as protobuf plumbing.
+
+Scoped remote writes correlate routing feedback by request ID and expected
+source number. This is not cryptographic authentication or configuration
+readback. A success with an explicitly invalid ACK proof is ignored, while
+absent or unchecked proofs remain compatible with older firmware.
