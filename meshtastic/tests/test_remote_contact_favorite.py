@@ -18,7 +18,9 @@ _TEST_SESSION_KEY = b"test-key"
 
 
 def _contact_url(number: int = _CONTACT, key: bytes = bytes(range(32))) -> str:
-    contact = admin_pb2.SharedContact(node_num=number, should_ignore=True)
+    contact = admin_pb2.SharedContact(
+        node_num=number, should_ignore=True, manually_verified=True
+    )
     contact.user.id = f"!{number:08x}"
     contact.user.public_key = key
     token = base64.urlsafe_b64encode(contact.SerializeToString()).decode("ascii")
@@ -78,17 +80,21 @@ def _install_replies(
     return sent
 
 
+@pytest.mark.parametrize("manually_verified", [False, True])
 def test_remote_contact_import_and_favorite_are_separately_confirmed(
-    remote_node: Node, monkeypatch: pytest.MonkeyPatch
+    remote_node: Node, monkeypatch: pytest.MonkeyPatch, manually_verified: bool
 ) -> None:
     sent = _install_replies(remote_node, monkeypatch)
-    result = remote_node.addContactAndFavorite(_contact_url(), timeout=1)
+    result = remote_node.addContactAndFavorite(
+        _contact_url(), timeout=1, manuallyVerified=manually_verified
+    )
     assert result.contact_node_num == _CONTACT
-    assert result.favoriteConfirmed
+    assert result.favoriteAcknowledged
     assert result.import_request_id != result.favorite_request_id
     assert len(sent) == 2
     assert sent[0].add_contact.node_num == _CONTACT
     assert not sent[0].add_contact.should_ignore
+    assert sent[0].add_contact.manually_verified is manually_verified
     assert sent[1].set_favorite_node == _CONTACT
 
 
@@ -110,7 +116,7 @@ def test_remote_contact_reports_partial_outcome_when_favorite_is_refused(
         remote_node, monkeypatch, favorite_error=mesh_pb2.Routing.ADMIN_BAD_SESSION_KEY
     )
     result = remote_node.addContactAndFavorite(_contact_url(), timeout=1)
-    assert not result.favoriteConfirmed
+    assert not result.favoriteAcknowledged
     assert isinstance(result.favorite_error, RequestRejectedError)
     assert result.favorite_error.reason == "ADMIN_BAD_SESSION_KEY"
     assert result.favorite_request_id == result.favorite_error.requestId
@@ -166,7 +172,7 @@ def test_connection_change_after_import_returns_partial_outcome(
     monkeypatch.setattr(runtime, "_send_confirmed_contact_write", first_then_real)
     result = remote_node.addContactAndFavorite(_contact_url(), timeout=1)
     assert result.import_request_id == 17
-    assert not result.favoriteConfirmed
+    assert not result.favoriteAcknowledged
     assert isinstance(result.favorite_error, RequestError)
     assert "Connection changed" in str(result.favorite_error)
 

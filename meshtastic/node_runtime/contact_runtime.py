@@ -241,7 +241,9 @@ class _NodeContactRuntime:
             _wait_for_admin_ack(self._node, request)
         return request
 
-    def add_and_favorite(self, url: str, *, timeout: float) -> RemoteContactResult:
+    def add_and_favorite(
+        self, url: str, *, timeout: float, manually_verified: bool
+    ) -> RemoteContactResult:
         """Import a contact, then separately confirm the favorite command."""
         contact = self._decode_contact(url, max_payload=MAX_CONTACT_URL_PAYLOAD)
         node = self._node
@@ -262,6 +264,7 @@ class _NodeContactRuntime:
             add.add_contact.CopyFrom(contact)
             # Favoriting an ignored contact would produce incompatible state.
             add.add_contact.should_ignore = False
+            add.add_contact.manually_verified = manually_verified
             imported = self._send_confirmed_contact_write(add, generation, timeout)
             try:
                 favorited = self._send_confirmed_contact_write(
@@ -288,11 +291,15 @@ class _NodeContactRuntime:
         response_error: RequestRejectedError | None = None
         deadline = _current_deadline()
 
+        def session_is_current() -> bool:
+            return (
+                iface._connection_generation == generation
+                and iface.isConnected.is_set()
+                and not iface._closing
+            )
+
         def require_session() -> None:
-            if (
-                iface._connection_generation != generation
-                or not iface.isConnected.is_set()
-            ):
+            if not session_is_current():
                 raise RequestError(
                     "Connection changed during remote contact operation",
                     nodeNum=node_num,
@@ -310,14 +317,14 @@ class _NodeContactRuntime:
             source = packet.get("from")
             if not isinstance(source, int) or isinstance(source, bool):
                 return False
-            if _routing_rejection_reason(decoded) is not None:
-                return source in (node_num, local_node_num)
             raw = packet.get("raw")
             if (
                 isinstance(raw, mesh_pb2.MeshPacket)
                 and raw.ack_proof_status == mesh_pb2.MeshPacket.ACK_PROOF_INVALID
             ):
                 return False
+            if _routing_rejection_reason(decoded) is not None:
+                return source in (node_num, local_node_num)
             reason = routing.get("errorReason")
             return source == node_num and (
                 reason is None
@@ -331,7 +338,9 @@ class _NodeContactRuntime:
 
         def on_feedback(packet: dict[str, Any]) -> None:
             nonlocal response_error
-            if deadline is not None and time.monotonic() >= deadline:
+            if not session_is_current() or (
+                deadline is not None and time.monotonic() >= deadline
+            ):
                 return
             reason = _routing_rejection_reason(packet["decoded"])
             if reason is not None:
@@ -373,7 +382,6 @@ class _NodeContactRuntime:
             while not received.is_set():
                 require_session()
                 received.wait(min(0.1, _remaining_timeout(timeout)))
-            require_session()
             if response_error is not None:
                 raise response_error
             return request_id

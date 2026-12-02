@@ -1154,16 +1154,36 @@ class Node:  # pylint: disable=too-many-instance-attributes
         )
 
     def addContactAndFavorite(
-        self, url: str, *, timeout: float = ADMIN_RESPONSE_WAIT_SECONDS
+        self,
+        url: str,
+        *,
+        timeout: float = ADMIN_RESPONSE_WAIT_SECONDS,
+        manuallyVerified: bool = False,
     ) -> RemoteContactResult:
-        """Import a keyed contact on this remote node and mark it as a favorite.
+        """Send an import and a favorite command to this remote node.
 
-        The target must acknowledge the import before the favorite is sent.
-        Import failures raise RequestError. A failed favorite is reported in
-        the result with the confirmed import packet ID and its own error.
-        The timeout covers both writes and admin session preparation.
+        Parameters
+        ----------
+        url : str
+            Contact URL carrying the destination contact's public key.
+        timeout : float
+            Shared budget for admin session preparation and both writes.
+        manuallyVerified : bool
+            Assert that the caller independently verified the contact's key.
+
+        Returns
+        -------
+        RemoteContactResult
+            Routing acknowledgment of the import and feedback from the favorite
+            command. A refusal or timeout during import raises RequestError.
+
+        Notes
+        -----
+        A routing acknowledgment cannot confirm the target's saved NodeDB.
         """
-        return self._contact_runtime.add_and_favorite(url, timeout=timeout)
+        return self._contact_runtime.add_and_favorite(
+            url, timeout=timeout, manually_verified=manuallyVerified
+        )
 
     def onResponseRequestRingtone(self, p: dict[str, Any]) -> None:
         """Process an admin response containing a ringtone fragment and cache it on the Node.
