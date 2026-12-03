@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import ssl
 import sys
 import threading
 import types
@@ -18,7 +19,7 @@ import pytest
 from meshtastic.cli import bootstrap
 from meshtastic.cli import parser as cli_parser
 from meshtastic.interface_proxy import channels as channels_mod
-from meshtastic.interface_proxy.channels import BLECentralChannel
+from meshtastic.interface_proxy.channels import BLECentralChannel, connect_upstream
 from meshtastic.interface_proxy.endpoints import (
     BLEMailbox,
     BLEPeripheralChannel,
@@ -77,6 +78,8 @@ def test_decoder_resynchronizes_after_invalid_length() -> None:
         ("tcp:localhost:4403", "pty", True),
         ("ble:AB:CD:EF:01:02:03", "ble-peripheral", False),
         ("serial:/dev/ttyUSB0", "tcp:0.0.0.0:4403", False),
+        ("wss://radio.example", "tcp:127.0.0.1:4403", True),
+        ("ws://127.0.0.1:9080", "pty", True),
     ],
 )
 def test_proxy_options(upstream: str, downstream: str, allowed: bool) -> None:
@@ -1736,3 +1739,197 @@ def test_ble_central_cancelled_claim_release_survives_loop_teardown(
     # the registry must still be clear with no loop running anywhere.
     assert surfaced
     assert not gating._is_currently_connected_elsewhere(address)
+
+
+def test_proxy_rejects_websocket_output() -> None:
+    """A websocket spelling on output names the unsupported direction."""
+    for downstream in ("ws://127.0.0.1:4403", "wss:127.0.0.1:4403"):
+        with pytest.raises(ValueError, match="WebSocket proxy output is not supported"):
+            ProxyOptions("serial:/dev/ttyUSB0", downstream).validate()
+
+
+def test_proxy_rejects_bare_ws_input_scheme() -> None:
+    """A ws: URI without the // authority form lists the accepted inputs."""
+    with pytest.raises(ValueError, match="or a ws:// or wss:// URL"):
+        ProxyOptions("ws:127.0.0.1:9080", "pty").validate()
+    with pytest.raises(ValueError, match="or a ws:// or wss:// URL"):
+        asyncio.run(connect_upstream("ws:127.0.0.1:9080"))
+    with pytest.raises(ValueError, match="or a ws:// or wss:// URL"):
+        asyncio.run(connect_upstream("foo:bar"))
+
+
+def test_wss_proxy_input_trusts_local_ca(tmp_path: Any) -> None:
+    """System trust rejects the self-signed listener; a CA flag file accepts it."""
+    pytest.importorskip("websockets")
+    import shutil
+    import subprocess
+
+    from websockets.asyncio.server import serve
+
+    openssl = shutil.which("openssl")
+    if openssl is None:
+        pytest.skip("OpenSSL CLI is unavailable")
+    certificate = tmp_path / "ca.pem"
+    key = tmp_path / "key.pem"
+    subprocess.run(
+        [
+            openssl,
+            "req",
+            "-x509",
+            "-nodes",
+            "-newkey",
+            "rsa:2048",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=localhost",
+            "-addext",
+            "subjectAltName=IP:127.0.0.1",
+            "-keyout",
+            str(key),
+            "-out",
+            str(certificate),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=10,
+    )
+    server_tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_tls.load_cert_chain(str(certificate), str(key))
+
+    async def echo(websocket: Any) -> None:
+        async for message in websocket:
+            await websocket.send(message)
+
+    async def scenario() -> None:
+        async with serve(
+            echo, "127.0.0.1", 0, ssl=server_tls, ping_interval=None
+        ) as server:
+            port = server.sockets[0].getsockname()[1]
+            url = f"wss://127.0.0.1:{port}"
+            with pytest.raises(OSError, match="CERTIFICATE_VERIFY_FAILED"):
+                await connect_upstream(url)
+            channel = await connect_upstream(
+                url,
+                ws_tls_context=ssl.create_default_context(cafile=str(certificate)),
+            )
+            try:
+                await channel.send(b"\x08\x01")
+                assert await asyncio.wait_for(channel.recv(), 2) == b"\x08\x01"
+            finally:
+                await channel.close()
+
+    asyncio.run(scenario())
+
+
+def test_websocket_input_channel_round_trips_whole_frames() -> None:
+    """Binary frames pass through without stream re-framing in either direction."""
+    pytest.importorskip("websockets")
+    from websockets.asyncio.server import serve
+
+    received: list[bytes] = []
+
+    async def echo(websocket: Any) -> None:
+        async for message in websocket:
+            assert isinstance(message, bytes)
+            received.append(message)
+            await websocket.send(message)
+
+    async def scenario() -> None:
+        async with serve(echo, "127.0.0.1", port=0, ping_interval=None) as server:
+            port = server.sockets[0].getsockname()[1]
+            channel = await connect_upstream(f"ws://127.0.0.1:{port}/api/v1/ws")
+            try:
+                for payload in (b"\x08\x01", b"x" * 300):
+                    await channel.send(payload)
+                    assert await asyncio.wait_for(channel.recv(), 2) == payload
+            finally:
+                await channel.close()
+        assert received == [b"\x08\x01", b"x" * 300]
+
+    asyncio.run(scenario())
+
+
+def test_websocket_input_channel_skips_empty_binary_frames() -> None:
+    """An empty binary message carries no packet and does not end the session."""
+    pytest.importorskip("websockets")
+    from websockets.asyncio.server import serve
+
+    async def empty_then_real(websocket: Any) -> None:
+        await websocket.send(b"")
+        await websocket.send(b"\x08\x01")
+        async for _message in websocket:
+            pass
+
+    async def scenario() -> None:
+        async with serve(
+            empty_then_real, "127.0.0.1", port=0, ping_interval=None
+        ) as server:
+            port = server.sockets[0].getsockname()[1]
+            channel = await connect_upstream(f"ws://127.0.0.1:{port}")
+            try:
+                assert await asyncio.wait_for(channel.recv(), 2) == b"\x08\x01"
+            finally:
+                await channel.close()
+
+    asyncio.run(scenario())
+
+
+def test_websocket_input_channel_treats_text_frames_as_protocol_errors() -> None:
+    """A text frame raises instead of being forwarded as a packet."""
+    pytest.importorskip("websockets")
+    from websockets.asyncio.server import serve
+
+    async def text_sender(websocket: Any) -> None:
+        await websocket.send("not protobuf")
+        async for _message in websocket:
+            pass
+
+    async def scenario() -> None:
+        async with serve(
+            text_sender, "127.0.0.1", port=0, ping_interval=None
+        ) as server:
+            port = server.sockets[0].getsockname()[1]
+            channel = await connect_upstream(f"ws://127.0.0.1:{port}")
+            try:
+                with pytest.raises(RuntimeError, match="text frame"):
+                    await asyncio.wait_for(channel.recv(), 2)
+            finally:
+                await channel.close()
+
+    asyncio.run(scenario())
+
+
+def test_websocket_input_channel_reports_takeover_as_clean_eof() -> None:
+    """Another client taking the radio slot ends the bridge without reconnecting."""
+    pytest.importorskip("websockets")
+    from websockets.asyncio.server import serve
+
+    async def replaced(websocket: Any) -> None:
+        await websocket.recv()
+        await websocket.close(code=4001, reason="replaced")
+
+    async def scenario() -> None:
+        async with serve(replaced, "127.0.0.1", port=0, ping_interval=None) as server:
+            port = server.sockets[0].getsockname()[1]
+            channel = await connect_upstream(f"ws://127.0.0.1:{port}")
+            try:
+                await channel.send(b"\x08\x01")
+                assert await asyncio.wait_for(channel.recv(), 2) is None
+            finally:
+                await channel.close()
+
+    asyncio.run(scenario())
+
+
+def test_websocket_input_channel_rejects_tls_context_for_cleartext() -> None:
+    """A TLS context is refused on ws:// before any connection is attempted."""
+    pytest.importorskip("websockets")
+    from meshtastic.interface_proxy.ws_input import WebSocketInputChannel
+
+    with pytest.raises(ValueError, match="wss:// endpoint"):
+        asyncio.run(
+            WebSocketInputChannel.open(
+                "ws://127.0.0.1:1", tls_context=ssl.create_default_context()
+            )
+        )
