@@ -1922,6 +1922,109 @@ def test_websocket_input_channel_reports_takeover_as_clean_eof() -> None:
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("code", [1000, 1001, 4001])
+def test_websocket_input_channel_normal_close_codes_end_session(code: int) -> None:
+    """Peer closes with 1000, 1001, and the 4001 slot takeover report EOF."""
+    pytest.importorskip("websockets")
+    from websockets.asyncio.server import serve
+
+    async def closer(websocket: Any) -> None:
+        await websocket.recv()
+        await websocket.close(code=code)
+
+    async def scenario() -> None:
+        async with serve(closer, "127.0.0.1", port=0, ping_interval=None) as server:
+            port = server.sockets[0].getsockname()[1]
+            channel = await connect_upstream(f"ws://127.0.0.1:{port}")
+            try:
+                await channel.send(b"\x08\x01")
+                assert await asyncio.wait_for(channel.recv(), 2) is None
+            finally:
+                await channel.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("code", [1002, 1009, 1011])
+def test_websocket_input_channel_peer_error_closes_raise(code: int) -> None:
+    """A peer error close code is a failure, not a clean radio EOF."""
+    pytest.importorskip("websockets")
+    from websockets.asyncio.server import serve
+
+    async def error_closer(websocket: Any) -> None:
+        await websocket.recv()
+        await websocket.close(code=code, reason="upstream error")
+
+    async def scenario() -> None:
+        async with serve(
+            error_closer, "127.0.0.1", port=0, ping_interval=None
+        ) as server:
+            port = server.sockets[0].getsockname()[1]
+            channel = await connect_upstream(f"ws://127.0.0.1:{port}")
+            try:
+                await channel.send(b"\x08\x01")
+                with pytest.raises(
+                    RuntimeError, match="WebSocket upstream receive failed"
+                ):
+                    await asyncio.wait_for(channel.recv(), 2)
+            finally:
+                await channel.close()
+
+    asyncio.run(scenario())
+
+
+def test_websocket_input_channel_reports_oversize_frame_as_failure() -> None:
+    """An upstream frame beyond the 512-byte limit raises instead of ending the session."""
+    pytest.importorskip("websockets")
+    from websockets.asyncio.server import serve
+
+    async def oversize_sender(websocket: Any) -> None:
+        await websocket.send(b"x" * 600)
+        async for _message in websocket:
+            pass
+
+    async def scenario() -> None:
+        async with serve(
+            oversize_sender, "127.0.0.1", port=0, ping_interval=None
+        ) as server:
+            port = server.sockets[0].getsockname()[1]
+            channel = await connect_upstream(f"ws://127.0.0.1:{port}")
+            try:
+                with pytest.raises(
+                    RuntimeError, match="WebSocket upstream receive failed"
+                ):
+                    await asyncio.wait_for(channel.recv(), 2)
+            finally:
+                await channel.close()
+
+    asyncio.run(scenario())
+
+
+def test_websocket_input_channel_reports_abrupt_drop_as_failure() -> None:
+    """An upstream drop without a close frame raises instead of posing as EOF."""
+    pytest.importorskip("websockets")
+    from websockets.asyncio.server import serve
+
+    async def aborter(websocket: Any) -> None:
+        await websocket.recv()
+        websocket.transport.abort()
+
+    async def scenario() -> None:
+        async with serve(aborter, "127.0.0.1", port=0, ping_interval=None) as server:
+            port = server.sockets[0].getsockname()[1]
+            channel = await connect_upstream(f"ws://127.0.0.1:{port}")
+            try:
+                await channel.send(b"\x08\x01")
+                with pytest.raises(
+                    RuntimeError, match="WebSocket upstream receive failed"
+                ):
+                    await asyncio.wait_for(channel.recv(), 2)
+            finally:
+                await channel.close()
+
+    asyncio.run(scenario())
+
+
 def test_websocket_input_channel_rejects_tls_context_for_cleartext() -> None:
     """A TLS context is refused on ws:// before any connection is attempted."""
     pytest.importorskip("websockets")

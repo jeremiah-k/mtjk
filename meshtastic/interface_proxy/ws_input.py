@@ -25,6 +25,10 @@ if TYPE_CHECKING:
 
 _LOG = logging.getLogger(__name__)
 _WS_MAX_QUEUE = 16
+# Peer close codes that legitimately mean "session over". Everything else
+# (1002 protocol error, 1009 message too big, 1011 internal error, ...) is a
+# failure the bridge must report rather than pose as radio EOF.
+_CLEAN_CLOSE_CODES = frozenset({1000, 1001, _REPLACED_CLOSE_CODE})
 
 
 class WebSocketInputChannel:
@@ -38,6 +42,10 @@ class WebSocketInputChannel:
 
     def __init__(self, connection: ClientConnection) -> None:
         self._connection = connection
+        # Marks a close initiated by this channel. A received close frame
+        # makes the library echo one back, so a non-None ``exc.sent`` alone
+        # cannot distinguish a local close from a peer-initiated handshake.
+        self._closing = False
 
     @classmethod
     async def open(
@@ -77,7 +85,8 @@ class WebSocketInputChannel:
         """Wait for one binary message, or None after a clean close.
 
         A text frame is a protocol error rather than a deliverable packet.
-        An abnormal transport drop raises instead of posing as radio EOF.
+        A peer error close code, a library-detected protocol violation, or an
+        abnormal transport drop raises instead of posing as radio EOF.
         """
         # The TLS transport is installed through an optional extra.
         # pylint: disable=import-outside-toplevel
@@ -91,15 +100,15 @@ class WebSocketInputChannel:
                 # radio's 4001 slot takeover) still surfaces as
                 # ConnectionClosedError, so classify on the close frame
                 # instead of the exception subclass.
-                if exc.rcvd is not None:
+                if self._closing:
+                    # This channel closed the session while recv was pending.
+                    return None
+                if exc.rcvd is not None and exc.rcvd.code in _CLEAN_CLOSE_CODES:
                     if exc.rcvd.code == _REPLACED_CLOSE_CODE:
                         _LOG.debug(
                             "WebSocket upstream session was replaced by "
                             "another client"
                         )
-                    return None
-                if exc.sent is not None:
-                    # This channel closed the session while recv was pending.
                     return None
                 raise RuntimeError("WebSocket upstream receive failed") from exc
             if isinstance(message, str):
@@ -118,6 +127,7 @@ class WebSocketInputChannel:
 
     async def close(self) -> None:
         """Close the session with the library's bounded close handshake."""
+        self._closing = True
         await self._connection.close()
 
 
