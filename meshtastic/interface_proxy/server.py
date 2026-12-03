@@ -8,7 +8,7 @@ import logging
 import socket
 import ssl
 from dataclasses import dataclass
-from typing import Any
+from typing import TypedDict
 
 from meshtastic._transport_selection import (
     _listener_address,
@@ -343,8 +343,16 @@ async def run_single_endpoint(options: ProxyOptions) -> None:
         await downstream.close()
 
 
+class _UpstreamKwargs(TypedDict, total=False):
+    """Optional keyword arguments forwarded to the upstream connect."""
+
+    ble_adapter: str
+    network_interface: str
+    ws_tls_context: ssl.SSLContext
+
+
 async def _open_upstream(options: ProxyOptions) -> PacketChannel:
-    kwargs: dict[str, Any] = {}
+    kwargs: _UpstreamKwargs = {}
     if options.ble_adapter is not None:
         kwargs["ble_adapter"] = options.ble_adapter
     if options.network_interface is not None:
