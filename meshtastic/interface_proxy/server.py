@@ -275,6 +275,12 @@ async def run_tcp_proxy(options: ProxyOptions) -> None:
                 await upstream.close()
         except (ConnectionResetError, BrokenPipeError) as exc:
             _LOG.info("TCP proxy transport disconnected: %s", exc)
+        except RuntimeError as exc:
+            # Channel-reported upstream failures are expected: one concise
+            # line per session, no traceback to bury operators during
+            # reconnect storms. Messages come from the channel classes and
+            # carry no frame or connection detail.
+            _LOG.error("TCP proxy session failed: %s", exc)
         except Exception:
             _LOG.exception("TCP proxy session failed")
         finally:

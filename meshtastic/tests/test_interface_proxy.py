@@ -1398,6 +1398,67 @@ def test_proxy_cli_reports_transport_failure(
     hooks.cli_exit.assert_called_once_with(f"Interface proxy failed: {error}", 1)
 
 
+def test_tcp_proxy_reports_upstream_failure_concisely(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An expected upstream failure logs one concise line without a traceback."""
+    pytest.importorskip("websockets")
+    import logging
+    import socket
+
+    from websockets.asyncio.server import serve
+
+    async def aborter(websocket: Any) -> None:
+        await websocket.recv()
+        websocket.transport.abort()
+
+    async def scenario() -> None:
+        async with serve(aborter, "127.0.0.1", port=0, ping_interval=None) as server:
+            upstream_port = server.sockets[0].getsockname()[1]
+            with socket.socket() as probe:
+                probe.bind(("127.0.0.1", 0))
+                port = int(probe.getsockname()[1])
+            options = ProxyOptions(
+                f"ws://127.0.0.1:{upstream_port}", f"tcp:127.0.0.1:{port}"
+            )
+            task = asyncio.create_task(run_tcp_proxy(options))
+            try:
+                for _ in range(50):
+                    try:
+                        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+                        break
+                    except ConnectionRefusedError:
+                        await asyncio.sleep(0.01)
+                else:
+                    pytest.fail("TCP listener did not start")
+                writer.write(frame(b"\x08\x03"))
+                await writer.drain()
+                # The failed session frees the downstream client with a clean
+                # close instead of wedging the socket.
+                assert await asyncio.wait_for(reader.read(1), 2) == b""
+                writer.close()
+                await writer.wait_closed()
+            finally:
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+
+    with caplog.at_level(logging.ERROR):
+        asyncio.run(scenario())
+    session_logs = [
+        record
+        for record in caplog.records
+        if record.name == "meshtastic.interface_proxy.server"
+        and record.levelno == logging.ERROR
+    ]
+    assert len(session_logs) == 1
+    record = session_logs[0]
+    assert record.exc_info is None
+    assert record.getMessage() == (
+        "TCP proxy session failed: WebSocket upstream receive failed"
+    )
+
+
 def test_proxy_cli_reports_missing_websocket_extra_cleanly(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
