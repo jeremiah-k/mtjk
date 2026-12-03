@@ -32,10 +32,24 @@ _OPEN_TIMEOUT = 10.0
 _CLOSE_TIMEOUT = 1.0
 _WRITE_TIMEOUT = 5.0
 _REPLACED_CLOSE_CODE = 4001
+_MISSING_WEBSOCKET_EXTRA_MESSAGE = (
+    "WebSocket support requires the mtjk[websocket] extra "
+    "(pip install 'mtjk[websocket]')"
+)
 _T = TypeVar("_T")
 logger = logging.getLogger(__name__)
 # The WebSocket library's DEBUG records can include entire binary messages.
 _wire_logger = logging.Logger("meshtastic.websocket_wire", level=logging.WARNING)
+
+
+class _WebSocketExtraMissingError(ImportError, StreamInterface.StreamInterfaceError):
+    """A connection attempt needs the optional ``websockets`` package.
+
+    Subclasses both ``ImportError`` (so callers detect a missing optional
+    dependency the way they detect a missing ``bleak``) and
+    ``StreamInterfaceError`` (so interface-error and CLI transport handling
+    keeps working).
+    """
 
 
 def _phone_api_url(url: str) -> str:
@@ -105,11 +119,7 @@ class _WebSocketSession:
             from websockets.asyncio.client import connect
             from websockets.exceptions import InvalidStatus, WebSocketException
         except ImportError:
-            self._fail(
-                StreamInterface.StreamInterfaceError(
-                    "WebSocket support requires the websocket extra"
-                )
-            )
+            self._fail(_WebSocketExtraMissingError(_MISSING_WEBSOCKET_EXTRA_MESSAGE))
             return
 
         class _DirectConnect(connect):  # pylint: disable=too-few-public-methods
