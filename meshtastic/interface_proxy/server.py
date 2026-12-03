@@ -6,6 +6,7 @@ import asyncio
 import ipaddress
 import logging
 import socket
+import ssl
 from dataclasses import dataclass
 from typing import Any
 
@@ -141,6 +142,7 @@ class ProxyOptions:
     peripheral_adapter: str | None = None
     network_interface: str | None = None
     bind_interface: str | None = None
+    ws_ca_path: str | None = None
 
     def validate(self) -> None:
         """Reject unsupported endpoints and unsafe defaults before opening I/O."""
@@ -176,6 +178,13 @@ class ProxyOptions:
             raise ValueError("serial upstream path cannot be empty")
         if self.upstream.startswith("ble:") and not self.upstream[4:]:
             raise ValueError("BLE upstream address cannot be empty")
+        if self.ws_ca_path is not None and (
+            not self.ws_ca_path or not self.upstream.startswith("wss://")
+        ):
+            raise ValueError(
+                "--interface-proxy-ws-ca requires a nonempty CA path "
+                "and a wss:// upstream"
+            )
         if self.downstream.startswith(("ws:", "wss:")):
             raise ValueError(
                 "WebSocket proxy output is not supported; --interface-proxy-out "
@@ -334,6 +343,8 @@ async def _open_upstream(options: ProxyOptions) -> PacketChannel:
         kwargs["ble_adapter"] = options.ble_adapter
     if options.network_interface is not None:
         kwargs["network_interface"] = options.network_interface
+    if options.ws_ca_path is not None:
+        kwargs["ws_tls_context"] = ssl.create_default_context(cafile=options.ws_ca_path)
     return await connect_upstream(options.upstream, **kwargs)
 
 

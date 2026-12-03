@@ -774,6 +774,7 @@ def run_common(
             peripheral_adapter=getattr(args, "interface_proxy_ble_adapter", None),
             network_interface=getattr(args, "tcp_interface", None),
             bind_interface=getattr(args, "interface_proxy_bind_interface", None),
+            ws_ca_path=getattr(args, "interface_proxy_ws_ca", None),
         )
         try:
             options.validate()
@@ -801,6 +802,7 @@ def run_common(
         getattr(args, "interface_proxy_allow_public", False)
         or getattr(args, "interface_proxy_ble_adapter", None) is not None
         or getattr(args, "interface_proxy_bind_interface", None) is not None
+        or getattr(args, "interface_proxy_ws_ca", None) is not None
         or getattr(args, "interface_proxy_ble_name", "Meshtastic_0000")
         != "Meshtastic_0000"
     ):

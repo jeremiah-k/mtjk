@@ -1933,3 +1933,123 @@ def test_websocket_input_channel_rejects_tls_context_for_cleartext() -> None:
                 "ws://127.0.0.1:1", tls_context=ssl.create_default_context()
             )
         )
+
+
+def test_proxy_ws_ca_requires_wss_upstream_and_nonempty_path() -> None:
+    """The proxy CA flag validates like the direct transport's --websocket-ca."""
+    for upstream in ("ws://127.0.0.1:9080", "serial:/dev/ttyUSB0"):
+        with pytest.raises(ValueError, match="--interface-proxy-ws-ca requires"):
+            ProxyOptions(upstream, "tcp:127.0.0.1:4403", ws_ca_path="ca.pem").validate()
+    with pytest.raises(ValueError, match="--interface-proxy-ws-ca requires"):
+        ProxyOptions("wss://radio.example", "pty", ws_ca_path="").validate()
+    ProxyOptions("wss://radio.example", "pty", ws_ca_path="ca.pem").validate()
+
+
+def test_open_upstream_omits_ws_tls_context_without_ca(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without a CA flag the WebSocket open receives no TLS context."""
+    from meshtastic.interface_proxy import server as server_mod
+
+    opened: list[dict[str, Any]] = []
+
+    async def fake_connect_upstream(uri: str, **kwargs: Any) -> MemoryChannel:
+        opened.append({"uri": uri, **kwargs})
+        return MemoryChannel()
+
+    monkeypatch.setattr(server_mod, "connect_upstream", fake_connect_upstream)
+    asyncio.run(server_mod._open_upstream(ProxyOptions("serial:/dev/null", "pty")))
+    assert opened[0]["uri"] == "serial:/dev/null"
+    assert "ws_tls_context" not in opened[0]
+
+
+def test_proxy_cli_routes_websocket_input(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A wss:// proxy input routes through proxy mode with its CA flag."""
+    import argparse
+
+    arg_parser = argparse.ArgumentParser(add_help=False)
+    args = cli_parser.parse_cli_args(
+        arg_parser,
+        version="test",
+        argv=[
+            "--interface-proxy-in",
+            "wss://radio.example",
+            "--interface-proxy-out",
+            "tcp:127.0.0.1:4403",
+            "--interface-proxy-ws-ca",
+            "ca.pem",
+        ],
+    )
+    launched: list[ProxyOptions] = []
+
+    async def fake_serve(options: ProxyOptions) -> None:
+        launched.append(options)
+
+    from meshtastic.interface_proxy import server
+
+    monkeypatch.setattr(server, "serve", fake_serve)
+    bootstrap.run_common(
+        args, arg_parser, MagicMock(), argv=["mtjk", "--interface-proxy-in"]
+    )
+    assert len(launched) == 1
+    assert launched[0].upstream == "wss://radio.example"
+    assert launched[0].ws_ca_path == "ca.pem"
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        [
+            "--interface-proxy-in",
+            "ws://127.0.0.1:9080",
+            "--interface-proxy-out",
+            "tcp:127.0.0.1:4403",
+            "--interface-proxy-ws-ca",
+            "ca.pem",
+        ],
+        [
+            "--interface-proxy-in",
+            "wss://radio.example",
+            "--interface-proxy-out",
+            "tcp:127.0.0.1:4403",
+            "--interface-proxy-ws-ca",
+            "",
+        ],
+        [
+            "--interface-proxy-in",
+            "serial:/dev/ttyUSB0",
+            "--interface-proxy-out",
+            "ws://127.0.0.1:4403",
+        ],
+        [
+            "--interface-proxy-in",
+            "ws:127.0.0.1:9080",
+            "--interface-proxy-out",
+            "tcp:127.0.0.1:4403",
+        ],
+    ],
+)
+def test_proxy_cli_rejects_invalid_websocket_options(argv: list[str]) -> None:
+    """Invalid websocket input/output options fail CLI validation with status 2."""
+    import argparse
+
+    parser = argparse.ArgumentParser(add_help=False)
+    args = cli_parser.parse_cli_args(parser, version="test", argv=argv)
+    with pytest.raises(SystemExit) as exc_info:
+        bootstrap.run_common(args, parser, MagicMock())
+    assert exc_info.value.code == 2
+
+
+def test_proxy_cli_rejects_bare_ws_ca_flag() -> None:
+    """The proxy CA flag alone is refused like other proxy-only options."""
+    import argparse
+
+    parser = argparse.ArgumentParser(add_help=False)
+    args = cli_parser.parse_cli_args(
+        parser,
+        version="test",
+        argv=["--interface-proxy-ws-ca", "ca.pem", "--info"],
+    )
+    with pytest.raises(SystemExit) as exc_info:
+        bootstrap.run_common(args, parser, MagicMock())
+    assert exc_info.value.code == 2
