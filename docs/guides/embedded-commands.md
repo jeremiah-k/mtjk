@@ -57,8 +57,10 @@ and traceroute results are captured, including under --quiet. Preference reads
 request fresh device sections. Explicit --get reads include stored secret values
 in both CommandResult.output and output callbacks, including when an entire
 section is requested. Treat that output as sensitive. Preference-formatting
-debug messages redact secrets, but full protocol debug logs can contain raw
-configuration messages and serialized payloads. Terminal control characters in
+debug messages redact secrets, including fields the schema marks sensitive.
+Frame and packet diagnostics record frame length and payload variant rather than
+raw bytes or payload digests. Whole protocol messages can still appear in full
+protocol debug logs. Terminal control characters in
 preference output are escaped.
 
 The default output limit is 64 KiB of UTF-8 text. Set maxOutputBytes to another
