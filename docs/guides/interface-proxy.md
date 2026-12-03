@@ -43,7 +43,6 @@ mtjk --interface-proxy-in ble:12345678-1234-1234-1234-123456789ABC \
      --interface-proxy-out tcp:127.0.0.1:4403
 
 # Bridge a radio's secure WebSocket listener to a local TCP endpoint.
-# Install the websocket extra: pip install 'mtjk[websocket]'
 mtjk --interface-proxy-in wss://radio.example \
      --interface-proxy-ws-ca ./radio-ca.pem \
      --interface-proxy-out tcp:127.0.0.1:4403
@@ -69,9 +68,8 @@ system hostname resolver; use `tcp:[::1]:PORT` for explicit IPv6 loopback.
 
 WebSocket input accepts a `ws://` or `wss://` URL with the same shape as the
 direct `--websocket` transport; a bare server URL uses the radio's PhoneAPI
-path (`/api/v1/ws`). Install the websocket extra
-(`pip install 'mtjk[websocket]'`) for either form. Secure URLs enable
-certificate **and** hostname verification through the system trust store;
+path (`/api/v1/ws`). Secure URLs enable certificate **and** hostname
+verification through the system trust store;
 `--interface-proxy-ws-ca PEM` requires a `wss://` upstream and replaces the
 system trust store with that single local certificate authority, so
 certificates from any other authority fail verification while the flag is
