@@ -1405,7 +1405,6 @@ def test_tcp_proxy_reports_upstream_failure_concisely(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """An expected upstream failure logs one concise line without a traceback."""
-    pytest.importorskip("websockets")
     import logging
     import socket
 
@@ -1464,35 +1463,6 @@ def test_tcp_proxy_reports_upstream_failure_concisely(
     )
 
 
-def test_proxy_cli_reports_missing_websocket_extra_cleanly(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A missing websocket extra exits through the proxy failure seam in pty mode."""
-    import argparse
-
-    parser = argparse.ArgumentParser(add_help=False)
-    args = cli_parser.parse_cli_args(
-        parser,
-        version="test",
-        argv=[
-            "--interface-proxy-in",
-            "ws://127.0.0.1:1",
-            "--interface-proxy-out",
-            "pty",
-        ],
-    )
-    for name in [m for m in sys.modules if m.startswith("websockets")]:
-        monkeypatch.setitem(sys.modules, name, None)
-    hooks = MagicMock()
-    hooks.cli_exit.side_effect = SystemExit(1)
-    with pytest.raises(SystemExit) as exc_info:
-        bootstrap.run_common(args, parser, hooks)
-    assert exc_info.value.code == 1
-    message = hooks.cli_exit.call_args[0][0]
-    assert message.startswith("Interface proxy failed: ")
-    assert "mtjk[websocket]" in message
-
-
 def test_proxy_cli_reports_missing_extra_in_ble_peripheral_mode(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1532,7 +1502,6 @@ def test_proxy_cli_catches_websocket_exception_family(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A raw WebSocketException still uses the proxy failure seam."""
-    pytest.importorskip("websockets")
     import argparse
 
     from websockets.exceptions import InvalidMessage
@@ -1928,7 +1897,6 @@ def test_proxy_rejects_bare_ws_input_scheme() -> None:
 
 def test_wss_proxy_input_trusts_local_ca(tmp_path: Any) -> None:
     """System trust rejects the self-signed listener; a CA flag file accepts it."""
-    pytest.importorskip("websockets")
     import shutil
     import subprocess
 
@@ -1992,7 +1960,6 @@ def test_wss_proxy_input_trusts_local_ca(tmp_path: Any) -> None:
 
 def test_websocket_input_channel_round_trips_whole_frames() -> None:
     """Binary frames pass through without stream re-framing in either direction."""
-    pytest.importorskip("websockets")
     from websockets.asyncio.server import serve
 
     received: list[bytes] = []
@@ -2020,7 +1987,6 @@ def test_websocket_input_channel_round_trips_whole_frames() -> None:
 
 def test_websocket_input_channel_skips_empty_binary_frames() -> None:
     """An empty binary message carries no packet and does not end the session."""
-    pytest.importorskip("websockets")
     from websockets.asyncio.server import serve
 
     async def empty_then_real(websocket: Any) -> None:
@@ -2045,7 +2011,6 @@ def test_websocket_input_channel_skips_empty_binary_frames() -> None:
 
 def test_websocket_input_channel_treats_text_frames_as_protocol_errors() -> None:
     """A text frame raises instead of being forwarded as a packet."""
-    pytest.importorskip("websockets")
     from websockets.asyncio.server import serve
 
     async def text_sender(websocket: Any) -> None:
@@ -2070,7 +2035,6 @@ def test_websocket_input_channel_treats_text_frames_as_protocol_errors() -> None
 
 def test_websocket_input_channel_reports_takeover_as_clean_eof() -> None:
     """Another client taking the radio slot ends the bridge without reconnecting."""
-    pytest.importorskip("websockets")
     from websockets.asyncio.server import serve
 
     async def replaced(websocket: Any) -> None:
@@ -2093,7 +2057,6 @@ def test_websocket_input_channel_reports_takeover_as_clean_eof() -> None:
 @pytest.mark.parametrize("code", [1000, 1001, 4001])
 def test_websocket_input_channel_normal_close_codes_end_session(code: int) -> None:
     """Peer closes with 1000, 1001, and the 4001 slot takeover report EOF."""
-    pytest.importorskip("websockets")
     from websockets.asyncio.server import serve
 
     async def closer(websocket: Any) -> None:
@@ -2116,7 +2079,6 @@ def test_websocket_input_channel_normal_close_codes_end_session(code: int) -> No
 @pytest.mark.parametrize("code", [1002, 1009, 1011])
 def test_websocket_input_channel_peer_error_closes_raise(code: int) -> None:
     """A peer error close code is a failure, not a clean radio EOF."""
-    pytest.importorskip("websockets")
     from websockets.asyncio.server import serve
 
     async def error_closer(websocket: Any) -> None:
@@ -2143,7 +2105,6 @@ def test_websocket_input_channel_peer_error_closes_raise(code: int) -> None:
 
 def test_websocket_input_channel_reports_oversize_frame_as_failure() -> None:
     """An upstream frame beyond the 512-byte limit raises instead of ending the session."""
-    pytest.importorskip("websockets")
     from websockets.asyncio.server import serve
 
     async def oversize_sender(websocket: Any) -> None:
@@ -2170,7 +2131,6 @@ def test_websocket_input_channel_reports_oversize_frame_as_failure() -> None:
 
 def test_websocket_input_channel_reports_abrupt_drop_as_failure() -> None:
     """An upstream drop without a close frame raises instead of posing as EOF."""
-    pytest.importorskip("websockets")
     from websockets.asyncio.server import serve
 
     async def aborter(websocket: Any) -> None:
@@ -2195,7 +2155,6 @@ def test_websocket_input_channel_reports_abrupt_drop_as_failure() -> None:
 
 def test_websocket_input_channel_reports_send_after_close_as_failure() -> None:
     """A send racing a completed close raises instead of escaping the bridge."""
-    pytest.importorskip("websockets")
     from websockets.asyncio.server import serve
 
     async def one_message_then_close(websocket: Any) -> None:
@@ -2219,22 +2178,8 @@ def test_websocket_input_channel_reports_send_after_close_as_failure() -> None:
     asyncio.run(scenario())
 
 
-def test_websocket_open_requires_websocket_extra(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A missing websocket extra names the install extra instead of a raw import error."""
-    from meshtastic.interface_proxy.ws_input import WebSocketInputChannel
-
-    for name in [m for m in sys.modules if m.startswith("websockets")]:
-        monkeypatch.setitem(sys.modules, name, None)
-    with pytest.raises(RuntimeError, match=r"mtjk\[websocket\]") as exc_info:
-        asyncio.run(WebSocketInputChannel.open("ws://127.0.0.1:1"))
-    assert "ws://127.0.0.1:1" not in str(exc_info.value)
-
-
 def test_websocket_open_reports_rejected_upgrade_without_connection_detail() -> None:
     """A rejected opening handshake reports the HTTP status and no other detail."""
-    pytest.importorskip("websockets")
     from meshtastic.interface_proxy.ws_input import WebSocketInputChannel
 
     async def reject_upgrade(reader: Any, writer: Any) -> None:
@@ -2267,7 +2212,6 @@ def test_websocket_input_channel_debug_logging_excludes_frame_payloads(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Wire logging cannot emit frame payloads under debug logging."""
-    pytest.importorskip("websockets")
     import logging
 
     from websockets.asyncio.server import serve
@@ -2300,7 +2244,6 @@ def test_websocket_input_channel_debug_logging_excludes_frame_payloads(
 
 def test_websocket_open_refuses_redirect_target_connection() -> None:
     """A 3xx upstream surfaces as an error and the redirect target sees no connection."""
-    pytest.importorskip("websockets")
     from meshtastic.interface_proxy.ws_input import WebSocketInputChannel
 
     async def scenario() -> None:
@@ -2347,7 +2290,6 @@ def test_websocket_open_ignores_proxy_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Connections reach the configured endpoint while ambient proxy settings exist."""
-    pytest.importorskip("websockets")
     from websockets.asyncio.server import serve
 
     monkeypatch.setenv("WS_PROXY", "http://127.0.0.1:1")
@@ -2372,7 +2314,6 @@ def test_websocket_open_ignores_proxy_environment(
 
 def test_websocket_upstream_tcp_proxy_round_trip() -> None:
     """A real client exchanges frames in both directions through the proxy."""
-    pytest.importorskip("websockets")
     import socket
 
     from websockets.asyncio.server import serve
@@ -2484,7 +2425,6 @@ def test_open_upstream_passes_ws_ca_tls_context(
 
 def test_websocket_input_channel_rejects_tls_context_for_cleartext() -> None:
     """A TLS context is refused on ws:// before any connection is attempted."""
-    pytest.importorskip("websockets")
     from meshtastic.interface_proxy.ws_input import WebSocketInputChannel
 
     with pytest.raises(ValueError, match="wss:// endpoint"):
@@ -2645,7 +2585,6 @@ def test_tcp_proxy_reports_upstream_connection_refused_concisely(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """An upstream ConnectionRefusedError logs one concise line without a traceback."""
-    pytest.importorskip("websockets")
     import logging
 
     closed_port = _unused_loopback_port()
@@ -2692,7 +2631,6 @@ def test_tcp_proxy_repeated_upstream_connect_failures_emit_no_tracebacks(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Repeated upstream connect failures stay single-line and free the client slot."""
-    pytest.importorskip("websockets")
     import logging
 
     closed_port = _unused_loopback_port()
@@ -2945,7 +2883,6 @@ def test_tcp_proxy_keeps_traceback_for_unexpected_internal_errors(
 @pytest.mark.skipif(os.name != "posix", reason="PTY is available on POSIX")
 def test_proxy_cli_pty_connection_refused_exits_without_traceback() -> None:
     """PTY mode routes an upstream ConnectionRefusedError through cli_exit."""
-    pytest.importorskip("websockets")
     import argparse
 
     closed_port = _unused_loopback_port()

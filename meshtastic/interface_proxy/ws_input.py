@@ -10,7 +10,13 @@ from __future__ import annotations
 
 import logging
 import ssl
-from typing import TYPE_CHECKING
+
+from websockets.asyncio.client import ClientConnection, connect
+from websockets.exceptions import (
+    ConnectionClosed,
+    InvalidStatus,
+    WebSocketException,
+)
 
 from meshtastic.interface_proxy.wire import validate_payload
 from meshtastic.stream_interface import MAX_TO_FROM_RADIO_SIZE
@@ -21,20 +27,12 @@ from meshtastic.websocket_interface import (
     _wire_logger,
 )
 
-if TYPE_CHECKING:
-    from websockets.asyncio.client import ClientConnection
-    from websockets.exceptions import InvalidStatus
-
 _LOG = logging.getLogger(__name__)
 _WS_MAX_QUEUE = 16
 # Peer close codes that legitimately mean "session over". Everything else
 # (1002 protocol error, 1009 message too big, 1011 internal error, ...) is a
 # failure the bridge must report rather than pose as radio EOF.
 _CLEAN_CLOSE_CODES = frozenset({1000, 1001, _REPLACED_CLOSE_CODE})
-_MISSING_EXTRA_MESSAGE = (
-    "WebSocket support requires the mtjk[websocket] extra "
-    "(pip install 'mtjk[websocket]')"
-)
 
 
 def _upgrade_failure_message(exc: InvalidStatus) -> str:
@@ -69,14 +67,6 @@ class WebSocketInputChannel:
         cls, url: str, *, tls_context: ssl.SSLContext | None = None
     ) -> WebSocketInputChannel:
         """Open one radio WebSocket session, refusing redirects and proxies."""
-        # The TLS transport is installed through an optional extra.
-        # pylint: disable=import-outside-toplevel
-        try:
-            from websockets.asyncio.client import connect
-            from websockets.exceptions import InvalidStatus, WebSocketException
-        except ImportError as exc:
-            raise RuntimeError(_MISSING_EXTRA_MESSAGE) from exc
-
         if tls_context is not None and not url.startswith("wss://"):
             raise ValueError("A TLS context requires a wss:// endpoint")
         if tls_context is None and url.startswith("wss://"):
@@ -119,10 +109,6 @@ class WebSocketInputChannel:
         A peer error close code, a library-detected protocol violation, or an
         abnormal transport drop raises instead of posing as radio EOF.
         """
-        # The TLS transport is installed through an optional extra.
-        # pylint: disable=import-outside-toplevel
-        from websockets.exceptions import ConnectionClosed
-
         while True:
             try:
                 message = await self._connection.recv()
@@ -154,10 +140,6 @@ class WebSocketInputChannel:
 
     async def send(self, payload: bytes) -> None:
         """Send one complete ToRadio message as a single binary frame."""
-        # The TLS transport is installed through an optional extra.
-        # pylint: disable=import-outside-toplevel
-        from websockets.exceptions import WebSocketException
-
         try:
             await self._connection.send(validate_payload(payload))
         except WebSocketException as exc:
