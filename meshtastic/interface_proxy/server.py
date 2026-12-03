@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import ipaddress
 import logging
+import os
 import socket
 import ssl
 from dataclasses import dataclass
 from typing import TypedDict
+
+from bleak.exc import BleakError as _BleakError
 
 from meshtastic._transport_selection import (
     _listener_address,
@@ -25,6 +29,33 @@ from meshtastic.interface_proxy.endpoints import BLEPeripheralChannel, PTYChanne
 from meshtastic.websocket_interface import _phone_api_url
 
 _LOG = logging.getLogger(__name__)
+# Expected upstream/transport failure families that log one concise line per
+# session without a traceback. Unexpected internal exceptions remain on the
+# logger.exception path so their stack trace stays available for diagnosis.
+_EXPECTED_TRANSPORT_ERRORS: tuple[type[Exception], ...] = (
+    OSError,
+    asyncio.TimeoutError,
+    _BleakError,
+)
+
+
+def _describe_transport_error(exc: BaseException) -> str:
+    """Summarize a transport error without echoing endpoints, paths, or payloads."""
+    name = type(exc).__name__
+    if isinstance(exc, ssl.SSLError):
+        reason = getattr(exc, "reason", None)
+        if isinstance(reason, str) and reason:
+            return f"{name} ({reason})"
+        return name
+    if isinstance(exc, socket.gaierror):
+        return f"{name} (name resolution failed)"
+    if isinstance(exc, TimeoutError):
+        return f"{name} (timed out)"
+    if isinstance(exc, OSError):
+        code = exc.errno
+        if isinstance(code, int) and code in errno.errorcode:
+            return f"{name} ({os.strerror(code)})"
+    return name
 
 
 def _safe_listener_host(host: str, allow_public: bool) -> str:
@@ -268,13 +299,32 @@ async def run_tcp_proxy(options: ProxyOptions) -> None:
             return
         active_client = True
         try:
-            upstream = await _open_upstream(options)
+            try:
+                upstream = await _open_upstream(options)
+            except _EXPECTED_TRANSPORT_ERRORS as exc:
+                # Upstream open/connect failures (refused, reset, timeout, TLS,
+                # DNS, serial open, BLE) are expected when a radio is offline
+                # or rebooting: log one concise line with no traceback and no
+                # endpoint detail.
+                _LOG.error(
+                    "TCP proxy upstream connect failed: %s",
+                    _describe_transport_error(exc),
+                )
+                return
             try:
                 await bridge(upstream, downstream)
             finally:
                 await upstream.close()
         except (ConnectionResetError, BrokenPipeError) as exc:
-            _LOG.info("TCP proxy transport disconnected: %s", exc)
+            _LOG.info(
+                "TCP proxy transport disconnected: %s",
+                _describe_transport_error(exc),
+            )
+        except _EXPECTED_TRANSPORT_ERRORS as exc:
+            _LOG.error(
+                "TCP proxy session failed: %s",
+                _describe_transport_error(exc),
+            )
         except RuntimeError as exc:
             # Channel-reported upstream failures are expected: one concise
             # line per session, no traceback to bury operators during

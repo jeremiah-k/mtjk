@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import os
+import socket
 import ssl
 import sys
 import threading
@@ -15,6 +17,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from bleak.exc import BleakError
 
 from meshtastic.cli import bootstrap
 from meshtastic.cli import parser as cli_parser
@@ -2610,3 +2613,357 @@ def test_proxy_cli_rejects_bare_ws_ca_flag() -> None:
     with pytest.raises(SystemExit) as exc_info:
         bootstrap.run_common(args, parser, MagicMock())
     assert exc_info.value.code == 2
+
+
+def _make_ssl_cert_verify_error() -> ssl.SSLCertVerificationError:
+    err = ssl.SSLCertVerificationError(
+        1,
+        "[SSL: CERTIFICATE_VERIFY_FAILED] Hostname mismatch for 'radio.example'",
+    )
+    err.reason = "CERTIFICATE_VERIFY_FAILED"
+    return err
+
+
+def _unused_loopback_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+
+
+async def _wait_for_tcp_client(
+    port: int,
+) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    for _ in range(50):
+        try:
+            return await asyncio.open_connection("127.0.0.1", port)
+        except ConnectionRefusedError:
+            await asyncio.sleep(0.01)
+    pytest.fail("TCP listener did not start")
+
+
+def test_tcp_proxy_reports_upstream_connection_refused_concisely(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An upstream ConnectionRefusedError logs one concise line without a traceback."""
+    pytest.importorskip("websockets")
+    import logging
+
+    closed_port = _unused_loopback_port()
+    proxy_port = _unused_loopback_port()
+
+    async def scenario() -> None:
+        options = ProxyOptions(
+            f"ws://127.0.0.1:{closed_port}/api/v1/ws",
+            f"tcp:127.0.0.1:{proxy_port}",
+        )
+        task = asyncio.create_task(run_tcp_proxy(options))
+        try:
+            reader, writer = await _wait_for_tcp_client(proxy_port)
+            # The failed upstream connect still gives the downstream client a clean close.
+            assert await asyncio.wait_for(reader.read(1), 2) == b""
+            writer.close()
+            await writer.wait_closed()
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+    with caplog.at_level(logging.ERROR):
+        asyncio.run(scenario())
+    session_logs = [
+        record
+        for record in caplog.records
+        if record.name == "meshtastic.interface_proxy.server"
+        and record.levelno == logging.ERROR
+    ]
+    assert len(session_logs) == 1
+    record = session_logs[0]
+    assert record.exc_info is None
+    message = record.getMessage()
+    assert message == (
+        "TCP proxy upstream connect failed: "
+        "ConnectionRefusedError (Connection refused)"
+    )
+    for forbidden in ("127.0.0.1", str(closed_port), "ws://", "/api/v1/ws"):
+        assert forbidden not in message
+
+
+def test_tcp_proxy_repeated_upstream_connect_failures_emit_no_tracebacks(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Repeated upstream connect failures stay single-line and free the client slot."""
+    pytest.importorskip("websockets")
+    import logging
+
+    closed_port = _unused_loopback_port()
+    proxy_port = _unused_loopback_port()
+    attempts = 5
+
+    async def scenario() -> None:
+        options = ProxyOptions(
+            f"ws://127.0.0.1:{closed_port}/api/v1/ws",
+            f"tcp:127.0.0.1:{proxy_port}",
+        )
+        task = asyncio.create_task(run_tcp_proxy(options))
+        try:
+            for _ in range(attempts):
+                reader, writer = await _wait_for_tcp_client(proxy_port)
+                assert await asyncio.wait_for(reader.read(1), 2) == b""
+                writer.close()
+                await writer.wait_closed()
+                await asyncio.sleep(0.01)
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+    with caplog.at_level(logging.WARNING):
+        asyncio.run(scenario())
+    error_logs = [
+        record
+        for record in caplog.records
+        if record.name == "meshtastic.interface_proxy.server"
+        and record.levelno == logging.ERROR
+    ]
+    assert len(error_logs) == attempts
+    for record in error_logs:
+        assert record.exc_info is None
+        message = record.getMessage()
+        assert "127.0.0.1" not in message
+        assert str(closed_port) not in message
+        assert "ws://" not in message
+    reject_logs = [
+        record
+        for record in caplog.records
+        if "Rejecting additional TCP proxy client" in record.getMessage()
+    ]
+    assert reject_logs == []
+
+
+@pytest.mark.parametrize(
+    ("error_factory", "expected_message"),
+    [
+        (
+            lambda: ConnectionResetError(
+                errno.ECONNRESET, "Connection reset by peer ('127.0.0.1', 4403)"
+            ),
+            "TCP proxy upstream connect failed: "
+            f"ConnectionResetError ({os.strerror(errno.ECONNRESET)})",
+        ),
+        (
+            lambda: BrokenPipeError(errno.EPIPE, "Broken pipe ('127.0.0.1', 4403)"),
+            f"TCP proxy upstream connect failed: BrokenPipeError ({os.strerror(errno.EPIPE)})",
+        ),
+        (
+            lambda: asyncio.TimeoutError("connect to 127.0.0.1:4403 timed out"),
+            "TCP proxy upstream connect failed: TimeoutError (timed out)",
+        ),
+        (
+            _make_ssl_cert_verify_error,
+            "TCP proxy upstream connect failed: "
+            "SSLCertVerificationError (CERTIFICATE_VERIFY_FAILED)",
+        ),
+        (
+            lambda: socket.gaierror(
+                socket.EAI_NONAME, "Name or service not known: radio.example"
+            ),
+            "TCP proxy upstream connect failed: gaierror (name resolution failed)",
+        ),
+        (
+            lambda: OSError(
+                "Selected interface has no address compatible with 'radio.example'"
+            ),
+            "TCP proxy upstream connect failed: OSError",
+        ),
+        (
+            lambda: BleakError("Device AA:BB:CC:DD:EE:FF was not found"),
+            "TCP proxy upstream connect failed: BleakError",
+        ),
+    ],
+)
+def test_tcp_proxy_reports_other_upstream_connect_errors_concisely(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    error_factory: Any,
+    expected_message: str,
+) -> None:
+    """Connect-time transport errors log concisely and allow a fresh next session."""
+    import logging
+
+    from meshtastic.interface_proxy import server as server_mod
+
+    proxy_port = _unused_loopback_port()
+    attempts = 0
+    recovered = MemoryChannel()
+
+    async def flaky_connect(_uri: str, **_kwargs: Any) -> MemoryChannel:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise error_factory()
+        return recovered
+
+    monkeypatch.setattr(server_mod, "connect_upstream", flaky_connect)
+
+    async def scenario() -> None:
+        options = ProxyOptions(
+            "ws://radio.example:4403/api/v1/ws", f"tcp:127.0.0.1:{proxy_port}"
+        )
+        task = asyncio.create_task(run_tcp_proxy(options))
+        try:
+            # First client triggers the upstream connect failure and gets EOF.
+            reader1, writer1 = await _wait_for_tcp_client(proxy_port)
+            assert await asyncio.wait_for(reader1.read(1), 2) == b""
+            writer1.close()
+            await writer1.wait_closed()
+            await asyncio.sleep(0.01)
+
+            # A subsequent client connects into a fresh working session.
+            reader2, writer2 = await _wait_for_tcp_client(proxy_port)
+            await recovered.incoming.put(b"\x08\x01")
+            assert await asyncio.wait_for(reader2.readexactly(6), 2) == frame(
+                b"\x08\x01"
+            )
+            writer2.write(frame(b"\x08\x05"))
+            await writer2.drain()
+            assert await asyncio.wait_for(recovered.outgoing.get(), 2) == b"\x08\x05"
+            writer2.close()
+            await writer2.wait_closed()
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+    with caplog.at_level(logging.ERROR):
+        asyncio.run(scenario())
+    error_logs = [
+        record
+        for record in caplog.records
+        if record.name == "meshtastic.interface_proxy.server"
+        and record.levelno == logging.ERROR
+    ]
+    assert len(error_logs) == 1
+    record = error_logs[0]
+    assert record.exc_info is None
+    message = record.getMessage()
+    assert message == expected_message
+    for forbidden in (
+        "127.0.0.1",
+        "4403",
+        "radio.example",
+        "AA:BB:CC:DD:EE:FF",
+        "ws://",
+    ):
+        assert forbidden not in message
+
+
+def test_tcp_proxy_tcp_upstream_connection_refused_concisely(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A refused TCP upstream connect also logs one concise line without endpoint info."""
+    import logging
+
+    closed_port = _unused_loopback_port()
+    proxy_port = _unused_loopback_port()
+
+    async def scenario() -> None:
+        options = ProxyOptions(
+            f"tcp:127.0.0.1:{closed_port}", f"tcp:127.0.0.1:{proxy_port}"
+        )
+        task = asyncio.create_task(run_tcp_proxy(options))
+        try:
+            reader, writer = await _wait_for_tcp_client(proxy_port)
+            assert await asyncio.wait_for(reader.read(1), 2) == b""
+            writer.close()
+            await writer.wait_closed()
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+    with caplog.at_level(logging.ERROR):
+        asyncio.run(scenario())
+    error_logs = [
+        record
+        for record in caplog.records
+        if record.name == "meshtastic.interface_proxy.server"
+        and record.levelno == logging.ERROR
+    ]
+    assert len(error_logs) == 1
+    record = error_logs[0]
+    assert record.exc_info is None
+    message = record.getMessage()
+    assert message == (
+        "TCP proxy upstream connect failed: "
+        "ConnectionRefusedError (Connection refused)"
+    )
+    assert "127.0.0.1" not in message
+    assert str(closed_port) not in message
+
+
+def test_tcp_proxy_keeps_traceback_for_unexpected_internal_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Genuinely unexpected internal errors still emit a diagnostic traceback."""
+    import logging
+
+    from meshtastic.interface_proxy import server as server_mod
+
+    proxy_port = _unused_loopback_port()
+
+    async def buggy_connect(_uri: str, **_kwargs: Any) -> MemoryChannel:
+        raise KeyError("unexpected-internal-state")
+
+    monkeypatch.setattr(server_mod, "connect_upstream", buggy_connect)
+
+    async def scenario() -> None:
+        options = ProxyOptions("serial:/ignored", f"tcp:127.0.0.1:{proxy_port}")
+        task = asyncio.create_task(run_tcp_proxy(options))
+        try:
+            reader, writer = await _wait_for_tcp_client(proxy_port)
+            assert await asyncio.wait_for(reader.read(1), 2) == b""
+            writer.close()
+            await writer.wait_closed()
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+    with caplog.at_level(logging.ERROR):
+        asyncio.run(scenario())
+    error_logs = [
+        record
+        for record in caplog.records
+        if record.name == "meshtastic.interface_proxy.server"
+        and record.levelno == logging.ERROR
+    ]
+    assert len(error_logs) == 1
+    assert error_logs[0].exc_info is not None
+
+
+@pytest.mark.skipif(os.name != "posix", reason="PTY is available on POSIX")
+def test_proxy_cli_pty_connection_refused_exits_without_traceback() -> None:
+    """PTY mode routes an upstream ConnectionRefusedError through cli_exit."""
+    pytest.importorskip("websockets")
+    import argparse
+
+    closed_port = _unused_loopback_port()
+    parser = argparse.ArgumentParser(add_help=False)
+    args = cli_parser.parse_cli_args(
+        parser,
+        version="test",
+        argv=[
+            "--interface-proxy-in",
+            f"ws://127.0.0.1:{closed_port}/api/v1/ws",
+            "--interface-proxy-out",
+            "pty",
+        ],
+    )
+    hooks = MagicMock()
+    hooks.cli_exit.side_effect = SystemExit(1)
+    with pytest.raises(SystemExit) as exc_info:
+        bootstrap.run_common(args, parser, hooks)
+    assert exc_info.value.code == 1
+    message = hooks.cli_exit.call_args[0][0]
+    assert message.startswith("Interface proxy failed: ")
