@@ -116,6 +116,7 @@ class _WebSocketSession:
             """Keep PhoneAPI traffic on the configured endpoint."""
 
             def process_redirect(self, exc: Exception) -> Exception:
+                """Return the exception unchanged so redirects are never followed."""
                 return exc
 
         try:
