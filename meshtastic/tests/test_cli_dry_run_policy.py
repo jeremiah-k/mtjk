@@ -272,6 +272,7 @@ _DRY_RUN_INERT_DESTS = frozenset(
         "interface_proxy_ble_name",
         "interface_proxy_ble_adapter",
         "interface_proxy_bind_interface",
+        "interface_proxy_ws_ca",
     }
 )
 

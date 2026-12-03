@@ -298,12 +298,18 @@ def addConnectionArgs(parser: argparse.ArgumentParser) -> argparse.ArgumentParse
     proxy.add_argument(
         "--interface-proxy-in",
         metavar="SOURCE",
-        help="Radio source: serial:/dev/ttyUSB0, tcp:HOST:PORT, or ble:ADDRESS",
+        help="Radio source: serial:/dev/ttyUSB0, tcp:HOST:PORT, ble:ADDRESS, "
+        "or ws://HOST[:PORT]/PATH",
     )
     proxy.add_argument(
         "--interface-proxy-out",
         metavar="DESTINATION",
         help="Expose as tcp:127.0.0.1:4403, pty (POSIX), or ble-peripheral (experimental)",
+    )
+    proxy.add_argument(
+        "--interface-proxy-ws-ca",
+        metavar="PEM",
+        help="Trust a PEM certificate authority for a wss:// proxy input",
     )
     proxy.add_argument(
         "--interface-proxy-allow-public",

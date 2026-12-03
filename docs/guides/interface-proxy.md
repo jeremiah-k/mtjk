@@ -44,6 +44,7 @@ mtjk --interface-proxy-in ble:12345678-1234-1234-1234-123456789ABC \
 # Bridge a radio's secure WebSocket listener to a local TCP endpoint.
 # Install the websocket extra: pip install 'mtjk[websocket]'
 mtjk --interface-proxy-in wss://radio.example \
+     --interface-proxy-ws-ca ./radio-ca.pem \
      --interface-proxy-out tcp:127.0.0.1:4403
 
 # Advertise a USB radio as an experimental Meshtastic BLE peripheral.
@@ -69,8 +70,9 @@ WebSocket input accepts a `ws://` or `wss://` URL with the same shape as the
 direct `--websocket` transport; a bare server URL uses the radio's PhoneAPI
 path (`/api/v1/ws`). Install the websocket extra
 (`pip install 'mtjk[websocket]'`) for either form. Secure URLs enable
-certificate **and** hostname verification through the system trust store.
-Redirects are never followed.
+certificate **and** hostname verification through the system trust store;
+`--interface-proxy-ws-ca PEM` additionally trusts one local certificate
+authority and requires a `wss://` upstream. Redirects are never followed.
 A radio's WebSocket listener serves one client at a time: when another client
 takes the slot, the radio closes the session with close code 4001 and the
 proxy's bridge for that client ends without reconnecting. WebSocket is an
@@ -127,13 +129,14 @@ feature does **not** turn mtjk into an MQTT gateway by itself.
 
 ## Platform and security matrix
 
-| Endpoint                     | Linux        | macOS        | Windows      | Notes                                                              |
-| ---------------------------- | ------------ | ------------ | ------------ | ------------------------------------------------------------------ |
-| TCP listener / upstream TCP  | Yes          | Yes          | Yes          | Works on any host with sockets                                     |
-| Physical USB serial upstream | Yes          | Yes          | Yes          | Existing pyserial dependency; OS port permissions apply            |
-| BLE upstream (central)       | Expected     | Expected     | Expected     | Existing Bleak dependency; pair/device access depends on OS        |
-| Virtual serial output `pty`  | Yes          | Yes          | No           | `/dev/pts/N` or `/dev/ttysNNN`; no physical USB CDC device         |
-| BLE GATT peripheral output   | Experimental | Experimental | Experimental | Optional Bless 0.3.0; hardware/OS privileges may block advertising |
+| Endpoint                     | Linux        | macOS        | Windows      | Notes                                                                       |
+| ---------------------------- | ------------ | ------------ | ------------ | --------------------------------------------------------------------------- |
+| TCP listener / upstream TCP  | Yes          | Yes          | Yes          | Works on any host with sockets                                              |
+| Physical USB serial upstream | Yes          | Yes          | Yes          | Existing pyserial dependency; OS port permissions apply                     |
+| BLE upstream (central)       | Expected     | Expected     | Expected     | Existing Bleak dependency; pair/device access depends on OS                 |
+| WebSocket upstream input     | Yes          | Yes          | Yes          | Optional websocket extra; TLS via system trust or `--interface-proxy-ws-ca` |
+| Virtual serial output `pty`  | Yes          | Yes          | No           | `/dev/pts/N` or `/dev/ttysNNN`; no physical USB CDC device                  |
+| BLE GATT peripheral output   | Experimental | Experimental | Experimental | Optional Bless 0.3.0; hardware/OS privileges may block advertising          |
 
 **Security:** no user authentication, authorization, or packet filtering is
 provided. A connected client may operate/configure the upstream device with
