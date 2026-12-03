@@ -2293,6 +2293,188 @@ def test_websocket_input_channel_debug_logging_excludes_frame_payloads(
     assert any(record.name == "websockets.server" for record in caplog.records)
 
 
+def test_websocket_open_refuses_redirect_target_connection() -> None:
+    """A 3xx upstream surfaces as an error and the redirect target sees no connection."""
+    pytest.importorskip("websockets")
+    from meshtastic.interface_proxy.ws_input import WebSocketInputChannel
+
+    async def scenario() -> None:
+        target_connections: list[None] = []
+
+        async def count_target(reader: Any, writer: Any) -> None:
+            target_connections.append(None)
+            writer.close()
+            await writer.wait_closed()
+
+        async def redirect_upgrade(reader: Any, writer: Any) -> None:
+            writer.write(
+                b"HTTP/1.1 302 Found\r\n"
+                b"Location: ws://127.0.0.1:1\r\n"
+                b"Content-Length: 0\r\n\r\n"
+            )
+            await writer.drain()
+            writer.close()
+            await writer.wait_closed()
+
+        redirector = await asyncio.start_server(redirect_upgrade, "127.0.0.1", 0)
+        target = await asyncio.start_server(count_target, "127.0.0.1", 0)
+        redirect_port = redirector.sockets[0].getsockname()[1]
+        try:
+            with pytest.raises(
+                RuntimeError,
+                match="WebSocket upgrade rejected \\(HTTP 302\\)",
+            ):
+                await asyncio.wait_for(
+                    WebSocketInputChannel.open(f"ws://127.0.0.1:{redirect_port}"), 2
+                )
+            await asyncio.sleep(0.1)
+            assert target_connections == []
+        finally:
+            redirector.close()
+            target.close()
+            await redirector.wait_closed()
+            await target.wait_closed()
+
+    asyncio.run(scenario())
+
+
+def test_websocket_open_ignores_proxy_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Connections reach the configured endpoint while ambient proxy settings exist."""
+    pytest.importorskip("websockets")
+    from websockets.asyncio.server import serve
+
+    monkeypatch.setenv("WS_PROXY", "http://127.0.0.1:1")
+    monkeypatch.setenv("ALL_PROXY", "http://127.0.0.1:1")
+
+    async def echo(websocket: Any) -> None:
+        async for message in websocket:
+            await websocket.send(message)
+
+    async def scenario() -> None:
+        async with serve(echo, "127.0.0.1", port=0, ping_interval=None) as server:
+            port = server.sockets[0].getsockname()[1]
+            channel = await connect_upstream(f"ws://127.0.0.1:{port}")
+            try:
+                await channel.send(b"\x08\x01")
+                assert await asyncio.wait_for(channel.recv(), 2) == b"\x08\x01"
+            finally:
+                await channel.close()
+
+    asyncio.run(scenario())
+
+
+def test_websocket_upstream_tcp_proxy_round_trip() -> None:
+    """A real client exchanges frames in both directions through the proxy."""
+    pytest.importorskip("websockets")
+    import socket
+
+    from websockets.asyncio.server import serve
+
+    async def push_and_echo(websocket: Any) -> None:
+        await websocket.send(b"\x08\x01")
+        async for message in websocket:
+            await websocket.send(message)
+
+    async def scenario() -> None:
+        async with serve(
+            push_and_echo, "127.0.0.1", port=0, ping_interval=None
+        ) as server:
+            upstream_port = server.sockets[0].getsockname()[1]
+            with socket.socket() as probe:
+                probe.bind(("127.0.0.1", 0))
+                port = int(probe.getsockname()[1])
+            options = ProxyOptions(
+                f"ws://127.0.0.1:{upstream_port}", f"tcp:127.0.0.1:{port}"
+            )
+            task = asyncio.create_task(run_tcp_proxy(options))
+            try:
+                for _ in range(50):
+                    try:
+                        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+                        break
+                    except ConnectionRefusedError:
+                        await asyncio.sleep(0.01)
+                else:
+                    pytest.fail("TCP listener did not start")
+                # A radio-pushed frame arrives framed for the stream client.
+                assert await asyncio.wait_for(reader.readexactly(6), 2) == frame(
+                    b"\x08\x01"
+                )
+                writer.write(frame(b"\x08\x03"))
+                await writer.drain()
+                assert await asyncio.wait_for(reader.readexactly(6), 2) == frame(
+                    b"\x08\x03"
+                )
+                writer.close()
+                await writer.wait_closed()
+            finally:
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+
+    asyncio.run(scenario())
+
+
+def test_open_upstream_passes_ws_ca_tls_context(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A CA flag installs a verifying TLS context built from that CA only."""
+    import shutil
+    import subprocess
+
+    openssl = shutil.which("openssl")
+    if openssl is None:
+        pytest.skip("OpenSSL CLI is unavailable")
+    certificate = tmp_path / "ca.pem"
+    key = tmp_path / "key.pem"
+    subprocess.run(
+        [
+            openssl,
+            "req",
+            "-x509",
+            "-nodes",
+            "-newkey",
+            "rsa:2048",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=proxy-ca-test",
+            "-keyout",
+            str(key),
+            "-out",
+            str(certificate),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=10,
+    )
+
+    from meshtastic.interface_proxy import server as server_mod
+
+    opened: list[dict[str, Any]] = []
+
+    async def fake_connect_upstream(uri: str, **kwargs: Any) -> MemoryChannel:
+        opened.append({"uri": uri, **kwargs})
+        return MemoryChannel()
+
+    monkeypatch.setattr(server_mod, "connect_upstream", fake_connect_upstream)
+    asyncio.run(
+        server_mod._open_upstream(
+            ProxyOptions("wss://radio.example", "pty", ws_ca_path=str(certificate))
+        )
+    )
+    assert opened[0]["uri"] == "wss://radio.example"
+    context = opened[0]["ws_tls_context"]
+    assert isinstance(context, ssl.SSLContext)
+    # Certificate and hostname verification stay on with a private CA.
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert context.check_hostname
+    # The supplied CA replaces the system trust store instead of joining it.
+    assert len(context.get_ca_certs()) == 1
+
+
 def test_websocket_input_channel_rejects_tls_context_for_cleartext() -> None:
     """A TLS context is refused on ws:// before any connection is attempted."""
     pytest.importorskip("websockets")
