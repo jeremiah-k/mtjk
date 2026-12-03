@@ -1,0 +1,124 @@
+"""WebSocket PhoneAPI input channel for the interface proxy.
+
+A radio's web listener delivers one whole ``FromRadio`` message per binary
+WebSocket frame, so like BLE GATT this transport carries packet units and
+needs no stream re-framing. Frames pass through byte-opaque: the channel
+never parses, filters, or re-encodes protobuf content.
+"""
+
+from __future__ import annotations
+
+import logging
+import ssl
+from typing import TYPE_CHECKING
+
+from meshtastic.interface_proxy.wire import validate_payload
+from meshtastic.stream_interface import MAX_TO_FROM_RADIO_SIZE
+from meshtastic.websocket_interface import (
+    _CLOSE_TIMEOUT,
+    _OPEN_TIMEOUT,
+    _REPLACED_CLOSE_CODE,
+)
+
+if TYPE_CHECKING:
+    from websockets.asyncio.client import ClientConnection
+
+_LOG = logging.getLogger(__name__)
+_WS_MAX_QUEUE = 16
+
+
+class WebSocketInputChannel:
+    """One radio WebSocket session as a packet-unit ``PacketChannel``.
+
+    The radio's WebSocket API serves one client per endpoint; when another
+    client takes the slot the radio closes the session with code 4001 and
+    this channel reports EOF without reconnecting, so a proxy never fights
+    the replacing client for the slot.
+    """
+
+    def __init__(self, connection: ClientConnection) -> None:
+        self._connection = connection
+
+    @classmethod
+    async def open(
+        cls, url: str, *, tls_context: ssl.SSLContext | None = None
+    ) -> WebSocketInputChannel:
+        """Open one radio WebSocket session, refusing redirects and proxies."""
+        # The TLS transport is installed through an optional extra.
+        # pylint: disable=import-outside-toplevel
+        from websockets.asyncio.client import connect
+
+        if tls_context is not None and not url.startswith("wss://"):
+            raise ValueError("A TLS context requires a wss:// endpoint")
+        if tls_context is None and url.startswith("wss://"):
+            # Certificate and hostname verification stay on by default.
+            tls_context = ssl.create_default_context()
+
+        class _DirectConnect(connect):  # pylint: disable=too-few-public-methods
+            """Keep proxy traffic on the configured upstream endpoint."""
+
+            def process_redirect(self, exc: Exception) -> Exception:
+                """Return the exception unchanged so redirects are never followed."""
+                return exc
+
+        connection: ClientConnection = await _DirectConnect(
+            url,
+            ssl=tls_context if url.startswith("wss://") else None,
+            open_timeout=_OPEN_TIMEOUT,
+            close_timeout=_CLOSE_TIMEOUT,
+            compression=None,
+            proxy=None,
+            max_size=MAX_TO_FROM_RADIO_SIZE,
+            max_queue=_WS_MAX_QUEUE,
+        )
+        return cls(connection)
+
+    async def recv(self) -> bytes | None:
+        """Wait for one binary message, or None after a clean close.
+
+        A text frame is a protocol error rather than a deliverable packet.
+        An abnormal transport drop raises instead of posing as radio EOF.
+        """
+        # The TLS transport is installed through an optional extra.
+        # pylint: disable=import-outside-toplevel
+        from websockets.exceptions import ConnectionClosed
+
+        while True:
+            try:
+                message = await self._connection.recv()
+            except ConnectionClosed as exc:
+                # A close frame with an application code (for example the
+                # radio's 4001 slot takeover) still surfaces as
+                # ConnectionClosedError, so classify on the close frame
+                # instead of the exception subclass.
+                if exc.rcvd is not None:
+                    if exc.rcvd.code == _REPLACED_CLOSE_CODE:
+                        _LOG.debug(
+                            "WebSocket upstream session was replaced by "
+                            "another client"
+                        )
+                    return None
+                if exc.sent is not None:
+                    # This channel closed the session while recv was pending.
+                    return None
+                raise RuntimeError("WebSocket upstream receive failed") from exc
+            if isinstance(message, str):
+                raise RuntimeError(
+                    "WebSocket upstream sent a text frame; Meshtastic proxy "
+                    "traffic is binary only"
+                )
+            if message:
+                return message
+            # Empty binary messages carry no packet; keep waiting like the
+            # direct WebSocket transport's reader does.
+
+    async def send(self, payload: bytes) -> None:
+        """Send one complete ToRadio message as a single binary frame."""
+        await self._connection.send(validate_payload(payload))
+
+    async def close(self) -> None:
+        """Close the session with the library's bounded close handshake."""
+        await self._connection.close()
+
+
+__all__ = ["WebSocketInputChannel"]

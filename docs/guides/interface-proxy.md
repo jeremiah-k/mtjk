@@ -8,16 +8,16 @@ instance, rewriting protobufs, or running a separate MQTT broker.
 ## Transport layout
 
 ```text
-Meshtastic device <--USB serial / TCP / BLE central--> mtjk proxy
-                                                     |
-                                                     +-- TCP listener
-                                                     +-- POSIX virtual serial PTY
-                                                     +-- BLE peripheral (experimental)
+Meshtastic device <--USB serial / TCP / BLE central / WebSocket--> mtjk proxy
+                                                                 |
+                                                                 +-- TCP listener
+                                                                 +-- POSIX virtual serial PTY
+                                                                 +-- BLE peripheral (experimental)
 ```
 
 The source is configured with `--interface-proxy-in`, the client-facing endpoint
 with `--interface-proxy-out`. Both are **required** and replace the ordinary
-`--port`, `--host`, and `--ble` selectors in this mode.
+`--port`, `--host`, `--ble`, and `--websocket` selectors in this mode.
 
 ```shell
 # Make a USB-connected rooftop node accessible to existing TCP clients.
@@ -41,6 +41,11 @@ mtjk --interface-proxy-in ble:AA:BB:CC:DD:EE:FF \
 mtjk --interface-proxy-in ble:12345678-1234-1234-1234-123456789ABC \
      --interface-proxy-out tcp:127.0.0.1:4403
 
+# Bridge a radio's secure WebSocket listener to a local TCP endpoint.
+# Install the websocket extra: pip install 'mtjk[websocket]'
+mtjk --interface-proxy-in wss://radio.example \
+     --interface-proxy-out tcp:127.0.0.1:4403
+
 # Advertise a USB radio as an experimental Meshtastic BLE peripheral.
 # Install Bless 0.3.0 in the SAME environment first (not a core dependency).
 uv pip install 'bless==0.3.0'
@@ -60,6 +65,19 @@ single-radio session; detection still depends on the host TCP stack. TCP binds t
 listener binds numeric IPv4 loopback (`127.0.0.1`) rather than trusting the
 system hostname resolver; use `tcp:[::1]:PORT` for explicit IPv6 loopback.
 
+WebSocket input accepts a `ws://` or `wss://` URL with the same shape as the
+direct `--websocket` transport; a bare server URL uses the radio's PhoneAPI
+path (`/api/v1/ws`). Install the websocket extra
+(`pip install 'mtjk[websocket]'`) for either form. Secure URLs enable
+certificate **and** hostname verification through the system trust store.
+Redirects are never followed.
+A radio's WebSocket listener serves one client at a time: when another client
+takes the slot, the radio closes the session with close code 4001 and the
+proxy's bridge for that client ends without reconnecting. WebSocket is an
+input scheme only: `--interface-proxy-out` rejects `ws://`/`wss://` values
+because emulating the PhoneAPI handshake a WebSocket client expects would be
+a separate server subsystem.
+
 Open the advertised PTY slave promptly: while no client consumes its input,
 Linux can fill the kernel's PTY buffer. A write blocked for more than five
 seconds terminates the proxy session; restart the proxy and reconnect the
@@ -70,11 +88,12 @@ signal handling; see [Signals and shutdown](getting-started.md#signals-and-shutd
 ## On-wire handling
 
 Serial and TCP use the existing `0x94 0xC3` prefix followed by an unsigned
-big-endian 16-bit length and the protobuf payload. BLE GATT transports the
-protobuf **without** this four-byte stream header. The proxy converts only
-that framing and enforces the existing 512-byte stream message maximum. It
-does not parse, de-duplicate, decrypt, transform, or synthesize `ToRadio` and
-`FromRadio` messages.
+big-endian 16-bit length and the protobuf payload. BLE GATT and WebSocket
+transports carry the protobuf **without** this four-byte stream header: BLE
+in GATT characteristics, WebSocket as one whole message per binary frame. The
+proxy converts only that framing and enforces the existing 512-byte stream
+message maximum. It does not parse, de-duplicate, decrypt, transform, or
+synthesize `ToRadio` and `FromRadio` messages.
 
 The BLE-central reader buffers up to 256 raw `FROMRADIO` packets, applying GATT
 read backpressure when downstream delivery is slow. The experimental BLE

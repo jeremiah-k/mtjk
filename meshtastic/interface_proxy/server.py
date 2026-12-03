@@ -7,6 +7,7 @@ import ipaddress
 import logging
 import socket
 from dataclasses import dataclass
+from typing import Any
 
 from meshtastic._transport_selection import (
     _listener_address,
@@ -20,6 +21,7 @@ from meshtastic.interface_proxy.channels import (
     parse_tcp_endpoint,
 )
 from meshtastic.interface_proxy.endpoints import BLEPeripheralChannel, PTYChannel
+from meshtastic.websocket_interface import _phone_api_url
 
 _LOG = logging.getLogger(__name__)
 
@@ -84,6 +86,11 @@ def _reject_self_proxy(upstream: str, listen_host: str, listen_port: int) -> Non
 
     Loopback hostname aliases require special treatment because a caller may
     request ``localhost`` while the safe listener binds numeric loopback.
+
+    WebSocket upstreams cannot recurse into this listener and need no check:
+    the listener speaks only the length-prefixed stream protocol and never
+    answers an HTTP upgrade, so a misdirected ``ws://``/``wss://`` input fails
+    its opening handshake instead of forming a loop.
     """
     if not upstream.startswith("tcp:"):
         return
@@ -155,16 +162,25 @@ class ProxyOptions:
             self.upstream.startswith("serial:")
             or self.upstream.startswith("tcp:")
             or self.upstream.startswith("ble:")
+            or self.upstream.startswith(("ws://", "wss://"))
         ):
             raise ValueError(
-                "--interface-proxy-in expects serial:PATH, tcp:HOST:PORT, or ble:ADDRESS"
+                "--interface-proxy-in expects serial:PATH, tcp:HOST:PORT, "
+                "ble:ADDRESS, or a ws:// or wss:// URL"
             )
         if self.upstream.startswith("tcp:"):
             parse_tcp_endpoint(self.upstream[4:])
+        if self.upstream.startswith(("ws://", "wss://")):
+            _phone_api_url(self.upstream)
         if self.upstream.startswith("serial:") and not self.upstream[7:]:
             raise ValueError("serial upstream path cannot be empty")
         if self.upstream.startswith("ble:") and not self.upstream[4:]:
             raise ValueError("BLE upstream address cannot be empty")
+        if self.downstream.startswith(("ws:", "wss:")):
+            raise ValueError(
+                "WebSocket proxy output is not supported; --interface-proxy-out "
+                "expects tcp:HOST:PORT, pty, or ble-peripheral"
+            )
         if self.downstream.startswith("tcp:"):
             host, port = parse_tcp_endpoint(self.downstream[4:])
             host = _listener_address(host, self.bind_interface)
@@ -313,7 +329,7 @@ async def run_single_endpoint(options: ProxyOptions) -> None:
 
 
 async def _open_upstream(options: ProxyOptions) -> PacketChannel:
-    kwargs = {}
+    kwargs: dict[str, Any] = {}
     if options.ble_adapter is not None:
         kwargs["ble_adapter"] = options.ble_adapter
     if options.network_interface is not None:
