@@ -45,10 +45,10 @@ def read_lockdown_passphrase_file(path: str | os.PathLike[str]) -> bytes:
 
 
 def _require_usb_serial(interface: object) -> SerialInterface:
-    """Reject BLE/TCP transports because the passphrase is cleartext on wire."""
+    """Reject non-serial transports because the passphrase is cleartext on wire."""
     if not isinstance(interface, SerialInterface):
         raise ValueError(
-            "lockdown authentication is USB-serial only; refusing BLE/TCP transport"
+            "lockdown authentication is USB-serial only; refusing non-serial transports"
         )
     return interface
 

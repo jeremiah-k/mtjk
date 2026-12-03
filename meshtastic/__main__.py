@@ -763,12 +763,13 @@ def getPref(
     allow_secrets: bool = False,
     cli_print: Callable[[str], None] = print,
 ) -> bool:
-    """Compatibility wrapper for preference retrieval and display."""
+    """COMPAT_STABLE_SHIM: read a protobuf preference through the CLI runtime."""
     return cli_preference_runtime.get_pref(
         node, comp_name, allow_secrets=allow_secrets, cli_print=cli_print
     )
 
 
+# COMPAT_STABLE_SHIM: split compound preference names through the CLI runtime.
 splitCompoundName = cli_preference_runtime.split_compound_name
 
 

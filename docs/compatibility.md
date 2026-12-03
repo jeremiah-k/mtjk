@@ -365,6 +365,8 @@ compatibility/patching and are not recommended public surface.
 | `meshtastic.__main__` | `export_config`                         | `exportConfig`                                             |
 | `meshtastic.__main__` | `create_power_meter`                    | `_create_power_meter`                                      |
 | `meshtastic.__main__` | `traverseConfig()`                      | `meshtastic.cli.preference_runtime.traverse_config()`      |
+| `meshtastic.__main__` | `getPref()`                             | `meshtastic.cli.preference_runtime.get_pref()`             |
+| `meshtastic.__main__` | `splitCompoundName()`                   | `meshtastic.cli.preference_runtime.split_compound_name()`  |
 | `meshtastic.__main__` | `setPref()`                             | `meshtastic.cli.preference_runtime.set_pref()`             |
 | `meshtastic.__main__` | `printConfig()`                         | `meshtastic.cli.config_io.print_config()`                  |
 | `meshtastic.__main__` | `printAvailableConfigFields()`          | `meshtastic.cli.config_io.print_available_config_fields()` |
@@ -373,10 +375,10 @@ compatibility/patching and are not recommended public surface.
 | `meshtastic.test`     | `subscribe()`                           | `subscribeToNodeUpdates()`                                 |
 | `meshtastic.test`     | `_FallbackDotMap`                       | `DotMap` (in-tree)                                         |
 
-`traverseConfig`, `setPref`, `printConfig`, and `printAvailableConfigFields`
-are historical public module-level names of `meshtastic.__main__` and remain
-importable; their implementations live in the `meshtastic.cli` runtime
-packages.
+`traverseConfig`, `getPref`, `setPref`, `splitCompoundName`, `printConfig`, and
+`printAvailableConfigFields` are historical public module-level names of
+`meshtastic.__main__` and remain importable; their implementations live in the
+`meshtastic.cli` runtime packages.
 
 ### `meshtastic.__main__` internal wrapper layer
 
