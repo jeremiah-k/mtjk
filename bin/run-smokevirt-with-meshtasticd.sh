@@ -49,7 +49,7 @@ cleanup() {
 		*) ;;
 		esac
 	fi
-	if docker ps -a --format '{{.Names}}' | grep -Fxq "${MESHTASTICD_CONTAINER}"; then
+	if grep -Fxq "${MESHTASTICD_CONTAINER}" < <(docker ps -a --format '{{.Names}}' || true); then
 		local log_file=""
 		if [[ -n ${MESHTASTICD_LOG_DIR} ]]; then
 			log_file="${MESHTASTICD_LOG_DIR}/${MESHTASTICD_CONTAINER}.log"
@@ -175,7 +175,7 @@ docker run -d \
 primary_cli="$(uv run --locked python -c 'from meshtastic._branding import PRIMARY_CLI_NAME; print(PRIMARY_CLI_NAME)')"
 deadline=$((SECONDS + 10#${MESHTASTICD_READY_TIMEOUT_SECONDS}))
 until uv run --locked "${primary_cli}" --timeout 5 --host "${MESHTASTICD_HOST}" --info >>"${READY_LOG_FILE}" 2>&1; do
-	if ! docker ps --format '{{.Names}}' | grep -Fxq "${MESHTASTICD_CONTAINER}"; then
+	if ! grep -Fxq "${MESHTASTICD_CONTAINER}" < <(docker ps --format '{{.Names}}' || true); then
 		echo "${MESHTASTICD_CONTAINER} exited before becoming ready." >&2
 		if [[ -f ${READY_LOG_FILE} ]]; then
 			echo "===== meshtastic readiness output =====" >&2

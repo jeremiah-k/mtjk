@@ -2,7 +2,7 @@
 [project]
 # Keep this static install-time identity synchronized with meshtastic/_branding.py.
 name = "mtjk"
-version = "2.7.11.post14"
+version = "2.7.11.post15"
 description = "Python API & client shell for talking to Meshtastic devices"
 authors = [{ name = "Meshtastic Developers (upstream project authors)" }]
 maintainers = [{ name = "Jeremiah K.", email = "jeremiahk@gmx.com" }]
@@ -62,9 +62,7 @@ analysis = [
   "pandas-stubs>=3.1.0.261029,<3.2.0.0",
   "pyarrow>=26.0.0,<26.1.0",
 ]
-websocket = [
-  "websockets>=17.3,<18.0",
-]
+websocket = ["websockets>=17.3,<18.0"]
 
 [project.scripts]
 # Primary/compatibility CLI keys are enforced by test_branding.py.
