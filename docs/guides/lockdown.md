@@ -266,7 +266,7 @@ exit.
 
 Library callers instead receive normal Python exceptions:
 
-- `ValueError` for invalid input, invalid timeout, or non-USB transport;
+- `ValueError` for invalid input, invalid timeout, or an interface that is not a `SerialInterface`;
 - `PermissionError` for an insecure POSIX passphrase file;
 - `RuntimeError` when the device has not provided `myInfo`; and
 - `TimeoutError` when no status arrives and reboot-without-status is not allowed.
