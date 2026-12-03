@@ -6,10 +6,12 @@ radio's acknowledgment and a complete image. It raises a request error if the
 radio refuses the operation or the response is incomplete when the timeout
 expires.
 
-The result carries `width`, `height`, `format`, and `pixels`. Monochrome images
+The call returns a `meshtastic.display.DisplaySnapshot` carrying `width`,
+`height`, `format`, `pixels`, and `palette`. Monochrome images
 use vertical pages with the least-significant bit first. RGB565 images use
 tightly packed little-endian rows assembled from the device's rectangles.
-Some monochrome streams carry an optional RGB565 palette for color rendering.
+Some monochrome streams carry an optional RGB565 palette for color rendering;
+`palette` is `None` when the stream carries none.
 The client keeps palette data for the connection, including palettes received
 during a capture that timed out.
 
