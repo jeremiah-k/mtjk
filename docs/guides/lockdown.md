@@ -5,7 +5,7 @@ authentication, and status handling.
 
 Lockdown is intentionally treated as a **local USB-serial security operation**. The
 firmware protocol carries the lockdown passphrase in cleartext inside the admin
-request, so `mtjk` refuses to send lockdown authentication over BLE or TCP.
+request, so `mtjk` refuses to send lockdown authentication over BLE, TCP, or WebSocket.
 
 This restriction is a client-side safety boundary, not a claim that the underlying
 protobuf field is encrypted by some other transport.
@@ -32,8 +32,8 @@ These actions apply only to the directly connected local node.
 
 ### USB serial only
 
-`send_lockdown_auth()` requires a real `SerialInterface` instance. Passing a TCP or BLE
-interface raises `ValueError` before the request is sent.
+`send_lockdown_auth()` requires a real `SerialInterface` instance. Passing a TCP, BLE,
+or WebSocket interface raises `ValueError` before the request is sent.
 
 The lockdown request is sent to the local node with:
 

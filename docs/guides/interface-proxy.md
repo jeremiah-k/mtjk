@@ -17,7 +17,8 @@ Meshtastic device <--USB serial / TCP / BLE central--> mtjk proxy
 
 The source is configured with `--interface-proxy-in`, the client-facing endpoint
 with `--interface-proxy-out`. Both are **required** and replace the ordinary
-`--port`, `--host`, and `--ble` selectors in this mode.
+`--port`, `--host`, `--ble`, `--websocket`, and `--websocket-ca` selectors in
+this mode.
 
 ```shell
 # Make a USB-connected rooftop node accessible to existing TCP clients.

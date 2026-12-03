@@ -52,6 +52,12 @@ The underlying WebSocket API takes one client per endpoint. When another client
 takes the slot, the interface ends its session. Call `connect()` explicitly to
 reopen it.
 
+`--websocket-ca` requires a nonempty CA path and a `wss://` URL. The
+`--websocket` selector cannot be combined with `--noproto` or `--ble-scan`.
+`WebSocketInterface` bounds its opening handshake with `connectTimeout`, which
+defaults to ten seconds; the `timeout` argument is the budget for replies and
+configuration operations.
+
 Proxy input and output can use different interfaces:
 
 ```bash
