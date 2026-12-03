@@ -1425,7 +1425,9 @@ def test_tcp_proxy_reports_upstream_failure_concisely(
             try:
                 for _ in range(50):
                     try:
-                        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+                        reader, writer = await asyncio.open_connection(
+                            "127.0.0.1", port
+                        )
                         break
                     except ConnectionRefusedError:
                         await asyncio.sleep(0.01)
@@ -2392,7 +2394,9 @@ def test_websocket_upstream_tcp_proxy_round_trip() -> None:
             try:
                 for _ in range(50):
                     try:
-                        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+                        reader, writer = await asyncio.open_connection(
+                            "127.0.0.1", port
+                        )
                         break
                     except ConnectionRefusedError:
                         await asyncio.sleep(0.01)
