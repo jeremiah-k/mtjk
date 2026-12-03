@@ -2197,6 +2197,41 @@ def test_websocket_open_reports_rejected_upgrade_without_connection_detail() -> 
     asyncio.run(scenario())
 
 
+def test_websocket_input_channel_debug_logging_excludes_frame_payloads(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Wire logging cannot emit frame payloads under debug logging."""
+    pytest.importorskip("websockets")
+    import logging
+
+    from websockets.asyncio.server import serve
+
+    secret = b"\x08\x01proxy-psk-secret"
+
+    async def echo(websocket: Any) -> None:
+        async for message in websocket:
+            await websocket.send(message)
+
+    async def scenario() -> None:
+        async with serve(echo, "127.0.0.1", port=0, ping_interval=None) as server:
+            port = server.sockets[0].getsockname()[1]
+            channel = await connect_upstream(f"ws://127.0.0.1:{port}")
+            try:
+                await channel.send(secret)
+                assert await asyncio.wait_for(channel.recv(), 2) == secret
+            finally:
+                await channel.close()
+
+    with caplog.at_level(logging.DEBUG):
+        asyncio.run(scenario())
+    # The client-side library logger would dump whole binary frames if the
+    # wire logger were not installed; the wire logger itself sits at WARNING.
+    client_side = ("websockets.client", "meshtastic.websocket_wire")
+    assert not [record for record in caplog.records if record.name in client_side]
+    # The in-process test server still logs at DEBUG, proving capture worked.
+    assert any(record.name == "websockets.server" for record in caplog.records)
+
+
 def test_websocket_input_channel_rejects_tls_context_for_cleartext() -> None:
     """A TLS context is refused on ws:// before any connection is attempted."""
     pytest.importorskip("websockets")

@@ -18,6 +18,7 @@ from meshtastic.websocket_interface import (
     _CLOSE_TIMEOUT,
     _OPEN_TIMEOUT,
     _REPLACED_CLOSE_CODE,
+    _wire_logger,
 )
 
 if TYPE_CHECKING:
@@ -99,6 +100,8 @@ class WebSocketInputChannel:
                 proxy=None,
                 max_size=MAX_TO_FROM_RADIO_SIZE,
                 max_queue=_WS_MAX_QUEUE,
+                # The library's DEBUG records include entire binary messages.
+                logger=_wire_logger,
             )
         except InvalidStatus as exc:
             raise RuntimeError(_upgrade_failure_message(exc)) from exc
