@@ -371,6 +371,10 @@ compatibility/patching and are not recommended public surface.
 | `meshtastic.__main__` | `printConfig()`                         | `meshtastic.cli.config_io.print_config()`                  |
 | `meshtastic.__main__` | `printAvailableConfigFields()`          | `meshtastic.cli.config_io.print_available_config_fields()` |
 | `meshtastic.__main__` | `_PREFERENCE_FIELD_ALIASES` legacy keys | canonical protobuf preference names                        |
+| `meshtastic.__main__` | `build_lockdown_auth()`                 | `meshtastic.lockdown.build_lockdown_auth()`                |
+| `meshtastic.__main__` | `read_lockdown_passphrase_file()`       | `meshtastic.lockdown.read_lockdown_passphrase_file()`      |
+| `meshtastic.__main__` | `send_lockdown_auth()`                  | `meshtastic.lockdown.send_lockdown_auth()`                 |
+| `meshtastic.__main__` | `validate_lockdown_passphrase()`        | `meshtastic.lockdown.validate_lockdown_passphrase()`       |
 | `meshtastic.version`  | `get_active_version()`                  | `getActiveVersion()`                                       |
 | `meshtastic.test`     | `subscribe()`                           | `subscribeToNodeUpdates()`                                 |
 | `meshtastic.test`     | `_FallbackDotMap`                       | `DotMap` (in-tree)                                         |
@@ -437,27 +441,28 @@ terminal drain returns false.
 
 ### Node and Tunnel
 
-| Module                      | Compatibility symbol                                   | Canonical symbol                        |
-| --------------------------- | ------------------------------------------------------ | --------------------------------------- |
-| `meshtastic.mesh_interface` | `_generatePacketId()`                                  | `_generate_packet_id()`                 |
-| `meshtastic.mesh_interface` | `_sendPacket()`                                        | `_send_packet()`                        |
-| `meshtastic.node`           | `position_flags_list()`                                | `positionFlagsList()`                   |
-| `meshtastic.node`           | `excluded_modules_list()`                              | `excludedModulesList()`                 |
-| `meshtastic.node`           | `module_available()`                                   | `moduleAvailable()`                     |
-| `meshtastic.node`           | `get_ringtone()`                                       | `getRingtone()`                         |
-| `meshtastic.node`           | `set_ringtone()`                                       | `setRingtone()`                         |
-| `meshtastic.node`           | `get_canned_message()`                                 | `getCannedMessage()`                    |
-| `meshtastic.node`           | `set_canned_message()`                                 | `setCannedMessage()`                    |
-| `meshtastic.node`           | `get_channels_with_hash()`                             | `getChannelsWithHash()`                 |
-| `meshtastic.node`           | `startOTA(ota_mode=..., ota_hash=..., hash=...)`       | `startOTA(mode=..., ota_file_hash=...)` |
-| `meshtastic.node`           | live-channel semantics of `getChannelByChannelIndex()` | historical mutate-then-write behavior   |
-| `meshtastic.tunnel`         | `udpBlacklist`                                         | `UDP_BLACKLIST`                         |
-| `meshtastic.tunnel`         | `tcpBlacklist`                                         | `TCP_BLACKLIST`                         |
-| `meshtastic.tunnel`         | `protocolBlacklist`                                    | `PROTOCOL_BLACKLIST`                    |
-| `meshtastic.tunnel`         | `_shouldFilterPacket()`                                | `_should_filter_packet()`               |
-| `meshtastic.tunnel`         | `_ipToNodeId()`                                        | `_ip_to_node_id()`                      |
-| `meshtastic.tunnel`         | `_nodeNumToIp()`                                       | `_node_num_to_ip()`                     |
-| `meshtastic.tunnel`         | `sendPacket()`                                         | `_send_packet()`                        |
+| Module                                   | Compatibility symbol                                   | Canonical symbol                        |
+| ---------------------------------------- | ------------------------------------------------------ | --------------------------------------- |
+| `meshtastic.mesh_interface`              | `_generatePacketId()`                                  | `_generate_packet_id()`                 |
+| `meshtastic.mesh_interface`              | `_sendPacket()`                                        | `_send_packet()`                        |
+| `meshtastic.node`                        | `position_flags_list()`                                | `positionFlagsList()`                   |
+| `meshtastic.node`                        | `excluded_modules_list()`                              | `excludedModulesList()`                 |
+| `meshtastic.node`                        | `module_available()`                                   | `moduleAvailable()`                     |
+| `meshtastic.node`                        | `get_ringtone()`                                       | `getRingtone()`                         |
+| `meshtastic.node`                        | `set_ringtone()`                                       | `setRingtone()`                         |
+| `meshtastic.node`                        | `get_canned_message()`                                 | `getCannedMessage()`                    |
+| `meshtastic.node`                        | `set_canned_message()`                                 | `setCannedMessage()`                    |
+| `meshtastic.node`                        | `get_channels_with_hash()`                             | `getChannelsWithHash()`                 |
+| `meshtastic.node`                        | `startOTA(ota_mode=..., ota_hash=..., hash=...)`       | `startOTA(mode=..., ota_file_hash=...)` |
+| `meshtastic.node`                        | live-channel semantics of `getChannelByChannelIndex()` | historical mutate-then-write behavior   |
+| `meshtastic.node_runtime.seturl_runtime` | historical module path                                 | `meshtastic.node_runtime.seturl`        |
+| `meshtastic.tunnel`                      | `udpBlacklist`                                         | `UDP_BLACKLIST`                         |
+| `meshtastic.tunnel`                      | `tcpBlacklist`                                         | `TCP_BLACKLIST`                         |
+| `meshtastic.tunnel`                      | `protocolBlacklist`                                    | `PROTOCOL_BLACKLIST`                    |
+| `meshtastic.tunnel`                      | `_shouldFilterPacket()`                                | `_should_filter_packet()`               |
+| `meshtastic.tunnel`                      | `_ipToNodeId()`                                        | `_ip_to_node_id()`                      |
+| `meshtastic.tunnel`                      | `_nodeNumToIp()`                                       | `_node_num_to_ip()`                     |
+| `meshtastic.tunnel`                      | `sendPacket()`                                         | `_send_packet()`                        |
 
 For `Node.startOTA`, use canonical call style in first-party code and docs:
 `startOTA(mode=..., ota_file_hash=...)`. Legacy aliases (`ota_mode`, `ota_hash`,
@@ -499,6 +504,10 @@ forward packets from the bound interface.
 | `meshtastic.ble_interface`                        | `BLEDevice`                                                         | `bleak.backends.device.BLEDevice`                            |
 | `meshtastic.ble_interface`                        | `BleakError`                                                        | `bleak.exc.BleakError`                                       |
 | `meshtastic.ble_interface`                        | `BleakDBusError`                                                    | `bleak.exc.BleakDBusError`                                   |
+| `meshtastic.ble_interface`                        | `BleakGATTProtocolError`                                            | `bleak.exc.BleakGATTProtocolError`                           |
+| `meshtastic.interfaces.ble.client`                | `BLEClient.ble_address`                                             | `BLEClient.bleAddress()`                                     |
+| `meshtastic.interfaces.ble.interface`             | `BLEInterface.ble_address`                                          | `BLEInterface.bleAddress()`                                  |
+| `meshtastic.interfaces.ble.interface`             | `BLEInterface.disconnect()`                                         | `BLEInterface.close()`                                       |
 | `meshtastic.interfaces.ble.interface`             | `find_device()`                                                     | `findDevice()`                                               |
 | `meshtastic.interfaces.ble.interface`             | `from_num_handler()`                                                | `BLENotificationDispatcher.from_num_handler()`               |
 | `meshtastic.interfaces.ble.interface`             | `log_radio_handler()`                                               | `BLENotificationDispatcher.log_radio_handler()`              |
