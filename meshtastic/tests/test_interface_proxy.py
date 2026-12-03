@@ -1368,6 +1368,7 @@ def test_pty_waits_for_initial_client_but_reports_session_close() -> None:
         OverflowError("BLE peripheral queue overflow"),
         ValueError("listener address changed during startup"),
         asyncio.TimeoutError("BLE upstream connect timed out"),
+        ImportError("No module named 'websockets'"),
     ],
 )
 def test_proxy_cli_reports_transport_failure(
@@ -1395,6 +1396,107 @@ def test_proxy_cli_reports_transport_failure(
         bootstrap.run_common(args, parser, hooks)
     assert exc.value.code == 1
     hooks.cli_exit.assert_called_once_with(f"Interface proxy failed: {error}", 1)
+
+
+def test_proxy_cli_reports_missing_websocket_extra_cleanly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A missing websocket extra exits through the proxy failure seam in pty mode."""
+    import argparse
+
+    parser = argparse.ArgumentParser(add_help=False)
+    args = cli_parser.parse_cli_args(
+        parser,
+        version="test",
+        argv=[
+            "--interface-proxy-in",
+            "ws://127.0.0.1:1",
+            "--interface-proxy-out",
+            "pty",
+        ],
+    )
+    for name in [m for m in sys.modules if m.startswith("websockets")]:
+        monkeypatch.setitem(sys.modules, name, None)
+    hooks = MagicMock()
+    hooks.cli_exit.side_effect = SystemExit(1)
+    with pytest.raises(SystemExit) as exc_info:
+        bootstrap.run_common(args, parser, hooks)
+    assert exc_info.value.code == 1
+    message = hooks.cli_exit.call_args[0][0]
+    assert message.startswith("Interface proxy failed: ")
+    assert "mtjk[websocket]" in message
+
+
+def test_proxy_cli_reports_missing_extra_in_ble_peripheral_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An optional-extra failure exits cleanly with ble-peripheral output too."""
+    import argparse
+
+    from meshtastic.interface_proxy import server
+
+    parser = argparse.ArgumentParser(add_help=False)
+    args = cli_parser.parse_cli_args(
+        parser,
+        version="test",
+        argv=[
+            "--interface-proxy-in",
+            "ws://127.0.0.1:1",
+            "--interface-proxy-out",
+            "ble-peripheral",
+            "--interface-proxy-allow-public",
+        ],
+    )
+
+    async def fail(_options: ProxyOptions) -> None:
+        raise ImportError("No module named 'websockets'")
+
+    monkeypatch.setattr(server, "serve", fail)
+    hooks = MagicMock()
+    hooks.cli_exit.side_effect = SystemExit(1)
+    with pytest.raises(SystemExit) as exc_info:
+        bootstrap.run_common(args, parser, hooks)
+    assert exc_info.value.code == 1
+    hooks.cli_exit.assert_called_once_with(
+        "Interface proxy failed: No module named 'websockets'", 1
+    )
+
+
+def test_proxy_cli_catches_websocket_exception_family(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A raw WebSocketException still uses the proxy failure seam."""
+    pytest.importorskip("websockets")
+    import argparse
+
+    from websockets.exceptions import InvalidMessage
+
+    from meshtastic.interface_proxy import server
+
+    parser = argparse.ArgumentParser(add_help=False)
+    args = cli_parser.parse_cli_args(
+        parser,
+        version="test",
+        argv=[
+            "--interface-proxy-in",
+            "serial:/dev/ttyUSB0",
+            "--interface-proxy-out",
+            "pty",
+        ],
+    )
+
+    async def fail(_options: ProxyOptions) -> None:
+        raise InvalidMessage("simulated handshake failure")
+
+    monkeypatch.setattr(server, "serve", fail)
+    hooks = MagicMock()
+    hooks.cli_exit.side_effect = SystemExit(1)
+    with pytest.raises(SystemExit) as exc_info:
+        bootstrap.run_common(args, parser, hooks)
+    assert exc_info.value.code == 1
+    hooks.cli_exit.assert_called_once_with(
+        "Interface proxy failed: simulated handshake failure", 1
+    )
 
 
 def test_serial_cancelled_acquisition_closes_late_handle(
@@ -2021,6 +2123,76 @@ def test_websocket_input_channel_reports_abrupt_drop_as_failure() -> None:
                     await asyncio.wait_for(channel.recv(), 2)
             finally:
                 await channel.close()
+
+    asyncio.run(scenario())
+
+
+def test_websocket_input_channel_reports_send_after_close_as_failure() -> None:
+    """A send racing a completed close raises instead of escaping the bridge."""
+    pytest.importorskip("websockets")
+    from websockets.asyncio.server import serve
+
+    async def one_message_then_close(websocket: Any) -> None:
+        await websocket.recv()
+        await websocket.close(code=1000)
+
+    async def scenario() -> None:
+        async with serve(
+            one_message_then_close, "127.0.0.1", port=0, ping_interval=None
+        ) as server:
+            port = server.sockets[0].getsockname()[1]
+            channel = await connect_upstream(f"ws://127.0.0.1:{port}")
+            try:
+                await channel.send(b"\x08\x01")
+                assert await asyncio.wait_for(channel.recv(), 2) is None
+                with pytest.raises(RuntimeError, match="WebSocket upstream send"):
+                    await channel.send(b"\x08\x01")
+            finally:
+                await channel.close()
+
+    asyncio.run(scenario())
+
+
+def test_websocket_open_requires_websocket_extra(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A missing websocket extra names the install extra instead of a raw import error."""
+    from meshtastic.interface_proxy.ws_input import WebSocketInputChannel
+
+    for name in [m for m in sys.modules if m.startswith("websockets")]:
+        monkeypatch.setitem(sys.modules, name, None)
+    with pytest.raises(RuntimeError, match=r"mtjk\[websocket\]") as exc_info:
+        asyncio.run(WebSocketInputChannel.open("ws://127.0.0.1:1"))
+    assert "ws://127.0.0.1:1" not in str(exc_info.value)
+
+
+def test_websocket_open_reports_rejected_upgrade_without_connection_detail() -> None:
+    """A rejected opening handshake reports the HTTP status and no other detail."""
+    pytest.importorskip("websockets")
+    from meshtastic.interface_proxy.ws_input import WebSocketInputChannel
+
+    async def reject_upgrade(reader: Any, writer: Any) -> None:
+        writer.write(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+        await writer.drain()
+        writer.close()
+        await writer.wait_closed()
+
+    async def scenario() -> None:
+        server = await asyncio.start_server(reject_upgrade, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        try:
+            with pytest.raises(RuntimeError) as exc_info:
+                await asyncio.wait_for(
+                    WebSocketInputChannel.open(f"ws://127.0.0.1:{port}"), 2
+                )
+            assert str(exc_info.value) == (
+                "WebSocket upgrade rejected (HTTP 404). "
+                "Check the web listener port and PhoneAPI route."
+            )
+            assert f"127.0.0.1:{port}" not in str(exc_info.value)
+        finally:
+            server.close()
+            await server.wait_closed()
 
     asyncio.run(scenario())
 

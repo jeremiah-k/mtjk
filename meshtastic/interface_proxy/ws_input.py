@@ -22,6 +22,7 @@ from meshtastic.websocket_interface import (
 
 if TYPE_CHECKING:
     from websockets.asyncio.client import ClientConnection
+    from websockets.exceptions import InvalidStatus
 
 _LOG = logging.getLogger(__name__)
 _WS_MAX_QUEUE = 16
@@ -29,6 +30,21 @@ _WS_MAX_QUEUE = 16
 # (1002 protocol error, 1009 message too big, 1011 internal error, ...) is a
 # failure the bridge must report rather than pose as radio EOF.
 _CLEAN_CLOSE_CODES = frozenset({1000, 1001, _REPLACED_CLOSE_CODE})
+_MISSING_EXTRA_MESSAGE = (
+    "WebSocket support requires the mtjk[websocket] extra "
+    "(pip install 'mtjk[websocket]')"
+)
+
+
+def _upgrade_failure_message(exc: InvalidStatus) -> str:
+    """Describe a rejected opening handshake without echoing its headers."""
+    status = exc.response.status_code
+    message = f"WebSocket upgrade rejected (HTTP {status})"
+    if status in (404, 405):
+        message += ". Check the web listener port and PhoneAPI route."
+    elif 300 <= status < 400:
+        message += ". Use the radio's direct WebSocket URL."
+    return message
 
 
 class WebSocketInputChannel:
@@ -54,7 +70,11 @@ class WebSocketInputChannel:
         """Open one radio WebSocket session, refusing redirects and proxies."""
         # The TLS transport is installed through an optional extra.
         # pylint: disable=import-outside-toplevel
-        from websockets.asyncio.client import connect
+        try:
+            from websockets.asyncio.client import connect
+            from websockets.exceptions import InvalidStatus, WebSocketException
+        except ImportError as exc:
+            raise RuntimeError(_MISSING_EXTRA_MESSAGE) from exc
 
         if tls_context is not None and not url.startswith("wss://"):
             raise ValueError("A TLS context requires a wss:// endpoint")
@@ -69,16 +89,24 @@ class WebSocketInputChannel:
                 """Return the exception unchanged so redirects are never followed."""
                 return exc
 
-        connection: ClientConnection = await _DirectConnect(
-            url,
-            ssl=tls_context if url.startswith("wss://") else None,
-            open_timeout=_OPEN_TIMEOUT,
-            close_timeout=_CLOSE_TIMEOUT,
-            compression=None,
-            proxy=None,
-            max_size=MAX_TO_FROM_RADIO_SIZE,
-            max_queue=_WS_MAX_QUEUE,
-        )
+        try:
+            connection: ClientConnection = await _DirectConnect(
+                url,
+                ssl=tls_context if url.startswith("wss://") else None,
+                open_timeout=_OPEN_TIMEOUT,
+                close_timeout=_CLOSE_TIMEOUT,
+                compression=None,
+                proxy=None,
+                max_size=MAX_TO_FROM_RADIO_SIZE,
+                max_queue=_WS_MAX_QUEUE,
+            )
+        except InvalidStatus as exc:
+            raise RuntimeError(_upgrade_failure_message(exc)) from exc
+        except WebSocketException as exc:
+            # Handshake exceptions can contain response headers or a URI.
+            raise RuntimeError(
+                f"WebSocket protocol failure ({type(exc).__name__})"
+            ) from exc
         return cls(connection)
 
     async def recv(self) -> bytes | None:
@@ -123,7 +151,15 @@ class WebSocketInputChannel:
 
     async def send(self, payload: bytes) -> None:
         """Send one complete ToRadio message as a single binary frame."""
-        await self._connection.send(validate_payload(payload))
+        # The TLS transport is installed through an optional extra.
+        # pylint: disable=import-outside-toplevel
+        from websockets.exceptions import WebSocketException
+
+        try:
+            await self._connection.send(validate_payload(payload))
+        except WebSocketException as exc:
+            # A send racing a peer close surfaces as ConnectionClosed.
+            raise RuntimeError("WebSocket upstream send failed") from exc
 
     async def close(self) -> None:
         """Close the session with the library's bounded close handshake."""

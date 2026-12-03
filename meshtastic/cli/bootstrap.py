@@ -43,6 +43,26 @@ logger = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
 
+# Transport failures an interface-proxy session reports through the CLI's
+# "Interface proxy failed" path. ImportError covers optional transport
+# dependencies; WebSocketException covers the optional websocket extra and
+# inherits from Exception, not RuntimeError.
+_PROXY_TRANSPORT_FAILURES: tuple[type[BaseException], ...] = (
+    OSError,
+    asyncio.TimeoutError,
+    RuntimeError,
+    OverflowError,
+    BleakError,
+    ValueError,
+    ImportError,
+)
+try:
+    from websockets.exceptions import WebSocketException
+except ImportError:  # the websocket extra is optional
+    pass
+else:
+    _PROXY_TRANSPORT_FAILURES = (*_PROXY_TRANSPORT_FAILURES, WebSocketException)
+
 
 def _enter_transport(
     session: CliSessionResources,
@@ -788,14 +808,7 @@ def run_common(
             # Re-raise so the entrypoint reports "Interrupted." with exit
             # status 130, matching the long-running CLI modes.
             raise
-        except (
-            OSError,
-            asyncio.TimeoutError,
-            RuntimeError,
-            OverflowError,
-            BleakError,
-            ValueError,
-        ) as exc:
+        except _PROXY_TRANSPORT_FAILURES as exc:
             _terminate_cli(hooks, f"Interface proxy failed: {exc}", 1)
         return
     if (
