@@ -72,8 +72,10 @@ direct `--websocket` transport; a bare server URL uses the radio's PhoneAPI
 path (`/api/v1/ws`). Install the websocket extra
 (`pip install 'mtjk[websocket]'`) for either form. Secure URLs enable
 certificate **and** hostname verification through the system trust store;
-`--interface-proxy-ws-ca PEM` additionally trusts one local certificate
-authority and requires a `wss://` upstream. Redirects are never followed.
+`--interface-proxy-ws-ca PEM` requires a `wss://` upstream and replaces the
+system trust store with that single local certificate authority, so
+certificates from any other authority fail verification while the flag is
+set. Redirects are never followed.
 A radio's WebSocket listener serves one client at a time: when another client
 takes the slot, the radio closes the session with close code 4001 and the
 proxy's bridge for that client ends without reconnecting. WebSocket is an
