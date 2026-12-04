@@ -6,6 +6,7 @@ import asyncio
 import concurrent.futures
 import contextlib
 import logging
+import ssl
 import sys
 import threading
 from collections.abc import Callable
@@ -13,6 +14,7 @@ from typing import TYPE_CHECKING, Any, ParamSpec, Protocol, TypeVar, cast
 
 from meshtastic._transport_selection import _open_tcp_connection
 from meshtastic.interface_proxy.wire import FrameDecoder, frame, validate_payload
+from meshtastic.interface_proxy.ws_input import WebSocketInputChannel
 from meshtastic.interfaces.ble.constants import (
     FROMNUM_UUID,
     FROMRADIO_UUID,
@@ -31,6 +33,7 @@ from meshtastic.interfaces.ble.gating import (
 )
 from meshtastic.interfaces.ble.stale_connection import _clear_stale_connection
 from meshtastic.stream_interface import DEVICE_WAKE_DELAY, START2, WAKE_BYTE_COUNT
+from meshtastic.websocket_interface import _phone_api_url
 
 if TYPE_CHECKING:
     from bleak import BleakClient
@@ -530,9 +533,13 @@ class BLECentralChannel:
 
 
 async def connect_upstream(
-    uri: str, *, ble_adapter: str | None = None, network_interface: str | None = None
+    uri: str,
+    *,
+    ble_adapter: str | None = None,
+    network_interface: str | None = None,
+    ws_tls_context: ssl.SSLContext | None = None,
 ) -> PacketChannel:
-    """Connect to a serial, TCP, or BLE upstream radio endpoint."""
+    """Connect to a serial, TCP, BLE, or WebSocket upstream radio endpoint."""
     if uri.startswith("serial:") and uri[7:]:
         return await SerialChannel.open(uri[7:])
     if uri.startswith("tcp:"):
@@ -543,7 +550,14 @@ async def connect_upstream(
         return await BLECentralChannel.open(
             uri[4:], **({"adapter": ble_adapter} if ble_adapter is not None else {})
         )
-    raise ValueError("proxy input must be serial:PATH, tcp:HOST:PORT, or ble:ADDRESS")
+    if uri.startswith(("ws://", "wss://")):
+        return await WebSocketInputChannel.open(
+            _phone_api_url(uri), tls_context=ws_tls_context
+        )
+    raise ValueError(
+        "proxy input must be serial:PATH, tcp:HOST:PORT, ble:ADDRESS, "
+        "or a ws:// or wss:// URL"
+    )
 
 
 def parse_tcp_endpoint(text: str) -> tuple[str, int]:

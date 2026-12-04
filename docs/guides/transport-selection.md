@@ -58,6 +58,20 @@ reopen it.
 defaults to ten seconds; the `timeout` argument is the budget for replies and
 configuration operations.
 
+The interface proxy accepts the same WebSocket URLs as a radio **source**
+through `--interface-proxy-in`, bridging the packets to a different local
+endpoint instead of speaking the PhoneAPI itself:
+
+```bash
+mtjk --interface-proxy-in wss://radio.example \
+  --interface-proxy-ws-ca ./radio-ca.pem \
+  --interface-proxy-out tcp:127.0.0.1:4403
+```
+
+In that mode the proxy is the radio's one WebSocket client; see
+[interface proxy](interface-proxy.md) for the input scheme and the proxy-only
+`--interface-proxy-ws-ca` flag. WebSocket remains unavailable as proxy output.
+
 Proxy input and output can use different interfaces:
 
 ```bash

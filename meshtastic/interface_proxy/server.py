@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import ipaddress
 import logging
+import os
 import socket
+import ssl
 from dataclasses import dataclass
+from typing import TypedDict
+
+from bleak.exc import BleakError as _BleakError
 
 from meshtastic._transport_selection import (
     _listener_address,
@@ -20,8 +26,36 @@ from meshtastic.interface_proxy.channels import (
     parse_tcp_endpoint,
 )
 from meshtastic.interface_proxy.endpoints import BLEPeripheralChannel, PTYChannel
+from meshtastic.websocket_interface import _phone_api_url
 
 _LOG = logging.getLogger(__name__)
+# Expected upstream/transport failure families that log one concise line per
+# session without a traceback. Unexpected internal exceptions remain on the
+# logger.exception path so their stack trace stays available for diagnosis.
+_EXPECTED_TRANSPORT_ERRORS: tuple[type[Exception], ...] = (
+    OSError,
+    asyncio.TimeoutError,
+    _BleakError,
+)
+
+
+def _describe_transport_error(exc: BaseException) -> str:
+    """Summarize a transport error without echoing endpoints, paths, or payloads."""
+    name = type(exc).__name__
+    if isinstance(exc, ssl.SSLError):
+        reason = getattr(exc, "reason", None)
+        if isinstance(reason, str) and reason:
+            return f"{name} ({reason})"
+        return name
+    if isinstance(exc, socket.gaierror):
+        return f"{name} (name resolution failed)"
+    if isinstance(exc, TimeoutError):
+        return f"{name} (timed out)"
+    if isinstance(exc, OSError):
+        code = exc.errno
+        if isinstance(code, int) and code in errno.errorcode:
+            return f"{name} ({os.strerror(code)})"
+    return name
 
 
 def _safe_listener_host(host: str, allow_public: bool) -> str:
@@ -84,6 +118,11 @@ def _reject_self_proxy(upstream: str, listen_host: str, listen_port: int) -> Non
 
     Loopback hostname aliases require special treatment because a caller may
     request ``localhost`` while the safe listener binds numeric loopback.
+
+    WebSocket upstreams cannot recurse into this listener and need no check:
+    the listener speaks only the length-prefixed stream protocol and never
+    answers an HTTP upgrade, so a misdirected ``ws://``/``wss://`` input fails
+    its opening handshake instead of forming a loop.
     """
     if not upstream.startswith("tcp:"):
         return
@@ -134,6 +173,7 @@ class ProxyOptions:
     peripheral_adapter: str | None = None
     network_interface: str | None = None
     bind_interface: str | None = None
+    ws_ca_path: str | None = None
 
     def validate(self) -> None:
         """Reject unsupported endpoints and unsafe defaults before opening I/O."""
@@ -155,16 +195,32 @@ class ProxyOptions:
             self.upstream.startswith("serial:")
             or self.upstream.startswith("tcp:")
             or self.upstream.startswith("ble:")
+            or self.upstream.startswith(("ws://", "wss://"))
         ):
             raise ValueError(
-                "--interface-proxy-in expects serial:PATH, tcp:HOST:PORT, or ble:ADDRESS"
+                "--interface-proxy-in expects serial:PATH, tcp:HOST:PORT, "
+                "ble:ADDRESS, or a ws:// or wss:// URL"
             )
         if self.upstream.startswith("tcp:"):
             parse_tcp_endpoint(self.upstream[4:])
+        if self.upstream.startswith(("ws://", "wss://")):
+            _phone_api_url(self.upstream)
         if self.upstream.startswith("serial:") and not self.upstream[7:]:
             raise ValueError("serial upstream path cannot be empty")
         if self.upstream.startswith("ble:") and not self.upstream[4:]:
             raise ValueError("BLE upstream address cannot be empty")
+        if self.ws_ca_path is not None and (
+            not self.ws_ca_path or not self.upstream.startswith("wss://")
+        ):
+            raise ValueError(
+                "--interface-proxy-ws-ca requires a nonempty CA path "
+                "and a wss:// upstream"
+            )
+        if self.downstream.startswith(("ws:", "wss:")):
+            raise ValueError(
+                "WebSocket proxy output is not supported; --interface-proxy-out "
+                "expects tcp:HOST:PORT, pty, or ble-peripheral"
+            )
         if self.downstream.startswith("tcp:"):
             host, port = parse_tcp_endpoint(self.downstream[4:])
             host = _listener_address(host, self.bind_interface)
@@ -243,13 +299,38 @@ async def run_tcp_proxy(options: ProxyOptions) -> None:
             return
         active_client = True
         try:
-            upstream = await _open_upstream(options)
+            try:
+                upstream = await _open_upstream(options)
+            except _EXPECTED_TRANSPORT_ERRORS as exc:
+                # Upstream open/connect failures (refused, reset, timeout, TLS,
+                # DNS, serial open, BLE) are expected when a radio is offline
+                # or rebooting: log one concise line with no traceback and no
+                # endpoint detail.
+                _LOG.error(
+                    "TCP proxy upstream connect failed: %s",
+                    _describe_transport_error(exc),
+                )
+                return
             try:
                 await bridge(upstream, downstream)
             finally:
                 await upstream.close()
         except (ConnectionResetError, BrokenPipeError) as exc:
-            _LOG.info("TCP proxy transport disconnected: %s", exc)
+            _LOG.info(
+                "TCP proxy transport disconnected: %s",
+                _describe_transport_error(exc),
+            )
+        except _EXPECTED_TRANSPORT_ERRORS as exc:
+            _LOG.error(
+                "TCP proxy session failed: %s",
+                _describe_transport_error(exc),
+            )
+        except RuntimeError as exc:
+            # Channel-reported upstream failures are expected: one concise
+            # line per session, no traceback to bury operators during
+            # reconnect storms. Messages come from the channel classes and
+            # carry no frame or connection detail.
+            _LOG.error("TCP proxy session failed: %s", exc)
         except Exception:
             _LOG.exception("TCP proxy session failed")
         finally:
@@ -312,12 +393,22 @@ async def run_single_endpoint(options: ProxyOptions) -> None:
         await downstream.close()
 
 
+class _UpstreamKwargs(TypedDict, total=False):
+    """Optional keyword arguments forwarded to the upstream connect."""
+
+    ble_adapter: str
+    network_interface: str
+    ws_tls_context: ssl.SSLContext
+
+
 async def _open_upstream(options: ProxyOptions) -> PacketChannel:
-    kwargs = {}
+    kwargs: _UpstreamKwargs = {}
     if options.ble_adapter is not None:
         kwargs["ble_adapter"] = options.ble_adapter
     if options.network_interface is not None:
         kwargs["network_interface"] = options.network_interface
+    if options.ws_ca_path is not None:
+        kwargs["ws_tls_context"] = ssl.create_default_context(cafile=options.ws_ca_path)
     return await connect_upstream(options.upstream, **kwargs)
 
 
