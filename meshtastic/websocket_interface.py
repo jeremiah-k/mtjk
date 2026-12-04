@@ -9,10 +9,22 @@ import ssl
 import threading
 from collections.abc import Callable, Coroutine
 from concurrent.futures import Future
-from typing import IO, TYPE_CHECKING, Any, TypeVar
+from typing import IO, Any, TypeVar
 from urllib.parse import urlsplit, urlunsplit
 
 from google.protobuf.message import DecodeError  # pylint: disable=no-name-in-module
+
+try:
+    from websockets.asyncio.client import ClientConnection, connect
+    from websockets.exceptions import InvalidStatus, WebSocketException
+except ModuleNotFoundError as exc:  # pragma: no cover - dependency guard
+    if exc.name != "websockets":
+        raise
+    raise ImportError(  # noqa: TRY003
+        "WebSocket support requires the 'websockets' package, but it is missing. "
+        "Your Meshtastic installation appears incomplete; reinstall dependencies "
+        "with `uv sync --locked` (or `pipx install mtjk`)."
+    ) from exc
 
 from meshtastic._deadline import _remaining_timeout, _validate_timeout
 from meshtastic.cancellation import _cancellable_init, _wait_future
@@ -21,9 +33,6 @@ from meshtastic.mesh_interface_runtime.connection_fence import (
 )
 from meshtastic.protobuf import mesh_pb2
 from meshtastic.stream_interface import MAX_TO_FROM_RADIO_SIZE, StreamInterface
-
-if TYPE_CHECKING:
-    from websockets.asyncio.client import ClientConnection
 
 __all__ = ["WebSocketInterface"]
 
@@ -99,19 +108,6 @@ class _WebSocketSession:
             raise
 
     async def _open(self) -> None:
-        # The TLS transport is installed through an optional extra.
-        # pylint: disable=import-outside-toplevel
-        try:
-            from websockets.asyncio.client import connect
-            from websockets.exceptions import InvalidStatus, WebSocketException
-        except ImportError:
-            self._fail(
-                StreamInterface.StreamInterfaceError(
-                    "WebSocket support requires the websocket extra"
-                )
-            )
-            return
-
         class _DirectConnect(connect):  # pylint: disable=too-few-public-methods
             """Keep PhoneAPI traffic on the configured endpoint."""
 

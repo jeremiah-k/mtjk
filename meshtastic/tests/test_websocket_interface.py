@@ -16,6 +16,8 @@ from http import HTTPStatus
 from pathlib import Path
 
 import pytest
+from websockets.http11 import Request, Response
+from websockets.sync.server import ServerConnection, serve
 
 from meshtastic.cancellation import ConnectionCancelledError
 from meshtastic.protobuf import channel_pb2, mesh_pb2
@@ -24,11 +26,6 @@ from meshtastic.websocket_interface import (
     _phone_api_url,
     _WebSocketSession,
 )
-
-pytest.importorskip("websockets")
-
-from websockets.http11 import Request, Response  # noqa: E402
-from websockets.sync.server import ServerConnection, serve  # noqa: E402
 
 pytestmark = pytest.mark.unit
 _TIMEOUT = 3.0

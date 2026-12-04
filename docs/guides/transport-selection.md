@@ -34,9 +34,8 @@ does not override the operating system's routes or enforce a VPN kill switch.
 
 ## WebSocket PhoneAPI
 
-Install the transport with `pip install 'mtjk[websocket]'`. Use the radio's
-web listener and a `ws://` or `wss://` URL. A bare server URL uses
-`/api/v1/ws`.
+Use the radio's web listener and a `ws://` or `wss://` URL. A bare server URL
+uses `/api/v1/ws`.
 
 ```bash
 mtjk --websocket wss://radio.example --info
