@@ -338,9 +338,12 @@ unknown verdicts remain numeric in the decoded dictionary.
 Proof verdicts are advisory under the firmware protocol. `ACK_PROOF_VALID`
 reports a verified recipient receipt; absent, invalid, and unavailable-key
 verdicts must not be described as verified delivery. They do not replace
-`Routing.error_reason`, change ACK/NAK wait outcomes, or satisfy a typed
-getter that still needs its data reply. Receipt proofs are separate from
-the packet's `xeddsa_signed` identity-signature flag.
+`Routing.error_reason` or satisfy a typed getter that still needs its data
+reply. The one exception to their advisory role is `ACK_PROOF_INVALID`:
+scoped admin, contact, and delivery feedback matching ignores such routing
+replies, so a success carrying an invalid proof cannot complete an ACK
+wait. Receipt proofs are separate from the packet's `xeddsa_signed`
+identity-signature flag.
 
 Locally generated implicit ACKs can carry `relayNode`, `rxRssi`, and `rxSnr`
 for the overheard relay. Their sender remains the local node, so they retain

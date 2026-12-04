@@ -1,7 +1,8 @@
 # Cancelling interface construction
 
-SerialInterface, TCPInterface, BLEInterface and the shared interface constructors
-accept an optional keyword-only `cancelEvent`, a caller-owned `threading.Event`.
+SerialInterface, TCPInterface, BLEInterface, WebSocketInterface and the shared
+interface constructors accept an optional keyword-only `cancelEvent`, a
+caller-owned `threading.Event`.
 This lets an embedding application interrupt setup before it has an interface
 object to close. Existing calls without the event retain their timeout behavior.
 

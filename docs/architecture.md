@@ -88,8 +88,10 @@ unsupported action combinations before any transport is initialized.
 `--get` reads are explicit operator requests: requested fields and sections
 print their stored values without redaction — including secret-bearing ones
 such as `security.private_key` or `network.wifi_psk`. Preference-formatting
-debug messages redact these values, but protocol debug logs can contain raw
-configuration messages and serialized payloads and must be treated as sensitive.
+debug messages redact these values, including fields the schema marks sensitive.
+Frame and packet diagnostics record frame length and payload variant rather than
+raw bytes or payload digests. Whole protocol messages can still appear in full
+protocol debug logs, so treat `--debug` output as sensitive.
 Preference output renders terminal control characters inert, so a crafted
 stored value cannot drive the operator's terminal.
 

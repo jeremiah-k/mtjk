@@ -14,6 +14,23 @@ elif outcome.status is DeliveryStatus.ROUTING_REJECTED:
     print(outcome.routing_error)
 ```
 
+`DeliveryStatus` names why waiting ended:
+
+- `RECIPIENT_ACK` — the destination radio acknowledged the packet.
+- `RELAY_ACK` — a broadcast send ended on a relay observation. A directed send
+  records the same observation in `relay_ack_received` without ending the wait.
+- `ROUTING_REJECTED` — the radio reported a routing error; `routing_error`
+  carries the reason.
+- `QUEUE_REJECTED` — the firmware reported a nonzero queue result;
+  `queue_result` carries it.
+- `TIMED_OUT` — the wait deadline expired with no terminal observation.
+- `CONNECTION_LOST` — the connection ended, or the delivery's connection was
+  retired, before a terminal observation arrived.
+
+The returned `DeliveryOutcome` carries `packet_id`, `destination`, `status`,
+`queue_result`, `relay_ack_received`, `routing_error`, and
+`recipient_ack_proof_status`.
+
 The result keeps the packet ID, firmware queue result, and relay observation
 even if waiting ends in a timeout. A zero queue result indicates that the
 firmware reported no queue error. A directed send can receive a relay ACK
