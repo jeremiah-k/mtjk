@@ -232,6 +232,7 @@ The CLI is in `meshtastic/__main__.py`. When adding new CLI commands:
 - `pyyaml` - YAML config support
 - `requests` - HTTP requests
 - `packaging` - Version parsing and comparison helpers
+- `websockets` - WebSocket transport for the interface proxy
 
 ### Optional dependencies
 

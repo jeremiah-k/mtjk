@@ -135,7 +135,7 @@ feature does **not** turn mtjk into an MQTT gateway by itself.
 | TCP listener / upstream TCP  | Yes          | Yes          | Yes          | Works on any host with sockets                                              |
 | Physical USB serial upstream | Yes          | Yes          | Yes          | Existing pyserial dependency; OS port permissions apply                     |
 | BLE upstream (central)       | Expected     | Expected     | Expected     | Existing Bleak dependency; pair/device access depends on OS                 |
-| WebSocket upstream input     | Yes          | Yes          | Yes          | Optional websocket extra; TLS via system trust or `--interface-proxy-ws-ca` |
+| WebSocket upstream input     | Yes          | Yes          | Yes          | Part of the base install; TLS via system trust or `--interface-proxy-ws-ca` |
 | Virtual serial output `pty`  | Yes          | Yes          | No           | `/dev/pts/N` or `/dev/ttysNNN`; no physical USB CDC device                  |
 | BLE GATT peripheral output   | Experimental | Experimental | Experimental | Optional Bless 0.3.0; hardware/OS privileges may block advertising          |
 
