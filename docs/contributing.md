@@ -101,7 +101,7 @@ reports that your version is too old. From the repository root, run
 `uv sync --locked` to create the local `.venv` with the core package and the
 default development group. Python 3.11–3.15 is supported; use `--python 3.13`
 to select an interpreter explicitly. For the same dependency selection as CI,
-include the optional analysis and websocket extras and the power-monitor group:
+include the optional analysis extra and the power-monitor group:
 
 ```bash
 uv sync --locked --all-extras --group powermon

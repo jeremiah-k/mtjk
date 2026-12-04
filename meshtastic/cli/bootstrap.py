@@ -44,9 +44,9 @@ logger = logging.getLogger(__name__)
 _T = TypeVar("_T")
 
 # Transport failures an interface-proxy session reports through the CLI's
-# "Interface proxy failed" path. ImportError covers optional transport
-# dependencies; WebSocketException covers the optional websocket extra and
-# inherits from Exception, not RuntimeError.
+# "Interface proxy failed" path. ImportError covers installs where a
+# transport package is missing; WebSocketException covers the websocket
+# transport and inherits from Exception, not RuntimeError.
 _PROXY_TRANSPORT_FAILURES: tuple[type[BaseException], ...] = (
     OSError,
     asyncio.TimeoutError,
@@ -58,7 +58,7 @@ _PROXY_TRANSPORT_FAILURES: tuple[type[BaseException], ...] = (
 )
 try:
     from websockets.exceptions import WebSocketException
-except ImportError:  # the websocket extra is optional
+except ImportError:  # defensive; websockets is a base dependency
     pass
 else:
     _PROXY_TRANSPORT_FAILURES = (*_PROXY_TRANSPORT_FAILURES, WebSocketException)
