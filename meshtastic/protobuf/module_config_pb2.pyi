@@ -994,7 +994,8 @@ class ModuleConfig(_message.Message):
         """
         sender: _builtins.int
         """
-        Send out range test messages from this node
+        Sender interval. How long to wait between sending sequential test packets.
+        0 is default which disables sending messages.
         """
         save: _builtins.bool
         """
