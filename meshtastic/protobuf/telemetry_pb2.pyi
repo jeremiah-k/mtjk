@@ -278,6 +278,10 @@ class _TelemetrySensorTypeEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_T
     """
     Analog Devices MAX31865 RTD-to-digital converter (PT100/PT1000)
     """
+    SGP40: _TelemetrySensorType.ValueType  # 61
+    """
+    Sensirion SGP40 VOC sensor, reporting a VOC Index via the Sensirion gas index algorithm
+    """
 
 class TelemetrySensorType(_TelemetrySensorType, metaclass=_TelemetrySensorTypeEnumTypeWrapper):
     """
@@ -523,6 +527,10 @@ TI INA228 20-bit current, voltage and power monitor
 MAX31865: TelemetrySensorType.ValueType  # 59
 """
 Analog Devices MAX31865 RTD-to-digital converter (PT100/PT1000)
+"""
+SGP40: TelemetrySensorType.ValueType  # 61
+"""
+Sensirion SGP40 VOC sensor, reporting a VOC Index via the Sensirion gas index algorithm
 """
 Global___TelemetrySensorType: _TypeAlias = TelemetrySensorType  # noqa: Y015
 
