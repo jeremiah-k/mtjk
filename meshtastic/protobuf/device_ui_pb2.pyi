@@ -301,6 +301,39 @@ class DeviceUIConfig(_message.Message):
 
     DESCRIPTOR: _descriptor.Descriptor
 
+    class _KeyboardBacklightMode:
+        ValueType = _typing.NewType("ValueType", _builtins.int)
+        V: _TypeAlias = ValueType  # noqa: Y015
+
+    class _KeyboardBacklightModeEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[DeviceUIConfig._KeyboardBacklightMode.ValueType], _builtins.type):
+        DESCRIPTOR: _descriptor.EnumDescriptor
+        OFF: DeviceUIConfig._KeyboardBacklightMode.ValueType  # 0
+        """
+        Off, until turned on from the keyboard or the menu.
+        """
+        ON: DeviceUIConfig._KeyboardBacklightMode.ValueType  # 1
+        """
+        On while the screen is on.
+        """
+        WHILE_TYPING: DeviceUIConfig._KeyboardBacklightMode.ValueType  # 2
+        """
+        On at each key press, off again after a few seconds without one.
+        """
+
+    class KeyboardBacklightMode(_KeyboardBacklightMode, metaclass=_KeyboardBacklightModeEnumTypeWrapper): ...
+    OFF: DeviceUIConfig.KeyboardBacklightMode.ValueType  # 0
+    """
+    Off, until turned on from the keyboard or the menu.
+    """
+    ON: DeviceUIConfig.KeyboardBacklightMode.ValueType  # 1
+    """
+    On while the screen is on.
+    """
+    WHILE_TYPING: DeviceUIConfig.KeyboardBacklightMode.ValueType  # 2
+    """
+    On at each key press, off again after a few seconds without one.
+    """
+
     class _GpsCoordinateFormat:
         ValueType = _typing.NewType("ValueType", _builtins.int)
         V: _TypeAlias = ValueType  # noqa: Y015
@@ -405,6 +438,7 @@ class DeviceUIConfig(_message.Message):
     SCREEN_RGB_COLOR_FIELD_NUMBER: _builtins.int
     IS_CLOCKFACE_ANALOG_FIELD_NUMBER: _builtins.int
     GPS_FORMAT_FIELD_NUMBER: _builtins.int
+    KEYBOARD_BACKLIGHT_FIELD_NUMBER: _builtins.int
     version: _builtins.int
     """
     A version integer used to invalidate saved files when we make incompatible changes.
@@ -459,6 +493,10 @@ class DeviceUIConfig(_message.Message):
     """
     How the GPS coordinates are formatted on the OLED screen.
     """
+    keyboard_backlight: Global___DeviceUIConfig.KeyboardBacklightMode.ValueType
+    """
+    How the keyboard backlight behaves, on devices that have one.
+    """
     @_builtins.property
     def node_filter(self) -> Global___NodeFilter:
         """
@@ -499,10 +537,11 @@ class DeviceUIConfig(_message.Message):
         screen_rgb_color: _builtins.int = ...,
         is_clockface_analog: _builtins.bool = ...,
         gps_format: Global___DeviceUIConfig.GpsCoordinateFormat.ValueType = ...,
+        keyboard_backlight: Global___DeviceUIConfig.KeyboardBacklightMode.ValueType = ...,
     ) -> None: ...
     _HasFieldArgType: _TypeAlias = _typing.Literal["map_data", b"map_data", "node_filter", b"node_filter", "node_highlight", b"node_highlight"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["alert_enabled", b"alert_enabled", "banner_enabled", b"banner_enabled", "calibration_data", b"calibration_data", "compass_mode", b"compass_mode", "gps_format", b"gps_format", "is_clockface_analog", b"is_clockface_analog", "language", b"language", "map_data", b"map_data", "node_filter", b"node_filter", "node_highlight", b"node_highlight", "pin_code", b"pin_code", "ring_tone_id", b"ring_tone_id", "screen_brightness", b"screen_brightness", "screen_lock", b"screen_lock", "screen_rgb_color", b"screen_rgb_color", "screen_timeout", b"screen_timeout", "settings_lock", b"settings_lock", "theme", b"theme", "version", b"version"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["alert_enabled", b"alert_enabled", "banner_enabled", b"banner_enabled", "calibration_data", b"calibration_data", "compass_mode", b"compass_mode", "gps_format", b"gps_format", "is_clockface_analog", b"is_clockface_analog", "keyboard_backlight", b"keyboard_backlight", "language", b"language", "map_data", b"map_data", "node_filter", b"node_filter", "node_highlight", b"node_highlight", "pin_code", b"pin_code", "ring_tone_id", b"ring_tone_id", "screen_brightness", b"screen_brightness", "screen_lock", b"screen_lock", "screen_rgb_color", b"screen_rgb_color", "screen_timeout", b"screen_timeout", "settings_lock", b"settings_lock", "theme", b"theme", "version", b"version"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
