@@ -762,6 +762,7 @@ class Config(_message.Message):
         LS_SECS_FIELD_NUMBER: _builtins.int
         MIN_WAKE_SECS_FIELD_NUMBER: _builtins.int
         DEVICE_BATTERY_INA_ADDRESS_FIELD_NUMBER: _builtins.int
+        OCV_FIELD_NUMBER: _builtins.int
         POWERMON_ENABLES_FIELD_NUMBER: _builtins.int
         is_power_saving: _builtins.bool
         """
@@ -811,6 +812,16 @@ class Config(_message.Message):
         If non-zero, we want powermon log outputs.  With the particular (bitfield) sources enabled.
         Note: we picked an ID of 32 so that lower more efficient IDs can be used for more frequently used options.
         """
+        @_builtins.property
+        def ocv(self) -> _containers.RepeatedScalarFieldContainer[_builtins.int]:
+            """
+            Open circuit voltage curve for battery percentage estimation, in millivolts per cell.
+            Firmware divides the measured pack voltage by the board's cell count before comparing.
+            Provide exactly 11 entries, for 100%, 90%, ... 0% in that order (full to empty).
+            If unset or shorter than 11, the device's built-in curve is used. More than 11 entries
+            can't be decoded (max_count is 11), so the whole message is rejected.
+            """
+
         def __init__(
             self,
             *,
@@ -822,11 +833,12 @@ class Config(_message.Message):
             ls_secs: _builtins.int = ...,
             min_wake_secs: _builtins.int = ...,
             device_battery_ina_address: _builtins.int = ...,
+            ocv: _abc.Iterable[_builtins.int] | None = ...,
             powermon_enables: _builtins.int = ...,
         ) -> None: ...
         _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
         def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-        _ClearFieldArgType: _TypeAlias = _typing.Literal["adc_multiplier_override", b"adc_multiplier_override", "device_battery_ina_address", b"device_battery_ina_address", "is_power_saving", b"is_power_saving", "ls_secs", b"ls_secs", "min_wake_secs", b"min_wake_secs", "on_battery_shutdown_after_secs", b"on_battery_shutdown_after_secs", "powermon_enables", b"powermon_enables", "sds_secs", b"sds_secs", "wait_bluetooth_secs", b"wait_bluetooth_secs"]  # noqa: Y015
+        _ClearFieldArgType: _TypeAlias = _typing.Literal["adc_multiplier_override", b"adc_multiplier_override", "device_battery_ina_address", b"device_battery_ina_address", "is_power_saving", b"is_power_saving", "ls_secs", b"ls_secs", "min_wake_secs", b"min_wake_secs", "ocv", b"ocv", "on_battery_shutdown_after_secs", b"on_battery_shutdown_after_secs", "powermon_enables", b"powermon_enables", "sds_secs", b"sds_secs", "wait_bluetooth_secs", b"wait_bluetooth_secs"]  # noqa: Y015
         def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
         def WhichOneof(self, oneof_group: _Never) -> None: ...
 
