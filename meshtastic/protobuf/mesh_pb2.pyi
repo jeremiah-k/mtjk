@@ -2969,6 +2969,8 @@ class Waypoint(_message.Message):
     NOTIFY_ON_ENTER_FIELD_NUMBER: _builtins.int
     NOTIFY_ON_EXIT_FIELD_NUMBER: _builtins.int
     NOTIFY_FAVORITES_ONLY_FIELD_NUMBER: _builtins.int
+    LOCAL_ONLY_FIELD_NUMBER: _builtins.int
+    INSIDE_POSITION_PRECISION_FIELD_NUMBER: _builtins.int
     id: _builtins.int
     """
     Id of the waypoint
@@ -3025,6 +3027,21 @@ class Waypoint(_message.Message):
     and notify_on_exit. Favorite status is resolved locally per receiver, so the
     same waypoint alerts each node only for its own favorites.
     """
+    local_only: _builtins.bool
+    """
+    If true, this waypoint is never transmitted to the mesh. It is held only by the
+    device that authored it, so it can mark a place without telling anyone where that
+    place is. Receivers clear this flag on ingest, so a waypoint arriving over the mesh
+    can never present itself as local.
+    """
+    inside_position_precision: _builtins.int
+    """
+    Bits of precision to apply to this device's OWN position while it is inside this
+    waypoint's geofence, overriding the configured precision whenever it is coarser.
+    Zero withholds our position entirely. Unset leaves precision alone.
+    Honoured only on a local_only waypoint authored on this device: a waypoint from the
+    mesh must never be able to change what another node shares about itself.
+    """
     @_builtins.property
     def bounding_box(self) -> Global___BoundingBox:
         """
@@ -3048,19 +3065,25 @@ class Waypoint(_message.Message):
         notify_on_enter: _builtins.bool = ...,
         notify_on_exit: _builtins.bool = ...,
         notify_favorites_only: _builtins.bool = ...,
+        local_only: _builtins.bool = ...,
+        inside_position_precision: _builtins.int | None = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _typing.Literal["_bounding_box", b"_bounding_box", "_latitude_i", b"_latitude_i", "_longitude_i", b"_longitude_i", "bounding_box", b"bounding_box", "latitude_i", b"latitude_i", "longitude_i", b"longitude_i"]  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["_bounding_box", b"_bounding_box", "_inside_position_precision", b"_inside_position_precision", "_latitude_i", b"_latitude_i", "_longitude_i", b"_longitude_i", "bounding_box", b"bounding_box", "inside_position_precision", b"inside_position_precision", "latitude_i", b"latitude_i", "longitude_i", b"longitude_i"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["_bounding_box", b"_bounding_box", "_latitude_i", b"_latitude_i", "_longitude_i", b"_longitude_i", "bounding_box", b"bounding_box", "description", b"description", "expire", b"expire", "geofence_radius", b"geofence_radius", "icon", b"icon", "id", b"id", "latitude_i", b"latitude_i", "locked_to", b"locked_to", "longitude_i", b"longitude_i", "name", b"name", "notify_favorites_only", b"notify_favorites_only", "notify_on_enter", b"notify_on_enter", "notify_on_exit", b"notify_on_exit"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["_bounding_box", b"_bounding_box", "_inside_position_precision", b"_inside_position_precision", "_latitude_i", b"_latitude_i", "_longitude_i", b"_longitude_i", "bounding_box", b"bounding_box", "description", b"description", "expire", b"expire", "geofence_radius", b"geofence_radius", "icon", b"icon", "id", b"id", "inside_position_precision", b"inside_position_precision", "latitude_i", b"latitude_i", "local_only", b"local_only", "locked_to", b"locked_to", "longitude_i", b"longitude_i", "name", b"name", "notify_favorites_only", b"notify_favorites_only", "notify_on_enter", b"notify_on_enter", "notify_on_exit", b"notify_on_exit"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     _WhichOneofReturnType__bounding_box: _TypeAlias = _typing.Literal["bounding_box"]  # noqa: Y015
     _WhichOneofArgType__bounding_box: _TypeAlias = _typing.Literal["_bounding_box", b"_bounding_box"]  # noqa: Y015
+    _WhichOneofReturnType__inside_position_precision: _TypeAlias = _typing.Literal["inside_position_precision"]  # noqa: Y015
+    _WhichOneofArgType__inside_position_precision: _TypeAlias = _typing.Literal["_inside_position_precision", b"_inside_position_precision"]  # noqa: Y015
     _WhichOneofReturnType__latitude_i: _TypeAlias = _typing.Literal["latitude_i"]  # noqa: Y015
     _WhichOneofArgType__latitude_i: _TypeAlias = _typing.Literal["_latitude_i", b"_latitude_i"]  # noqa: Y015
     _WhichOneofReturnType__longitude_i: _TypeAlias = _typing.Literal["longitude_i"]  # noqa: Y015
     _WhichOneofArgType__longitude_i: _TypeAlias = _typing.Literal["_longitude_i", b"_longitude_i"]  # noqa: Y015
     @_typing.overload
     def WhichOneof(self, oneof_group: _WhichOneofArgType__bounding_box) -> _WhichOneofReturnType__bounding_box | None: ...
+    @_typing.overload
+    def WhichOneof(self, oneof_group: _WhichOneofArgType__inside_position_precision) -> _WhichOneofReturnType__inside_position_precision | None: ...
     @_typing.overload
     def WhichOneof(self, oneof_group: _WhichOneofArgType__latitude_i) -> _WhichOneofReturnType__latitude_i | None: ...
     @_typing.overload
