@@ -274,6 +274,10 @@ class _TelemetrySensorTypeEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_T
     """
     TI INA228 20-bit current, voltage and power monitor
     """
+    MAX31865: _TelemetrySensorType.ValueType  # 59
+    """
+    Analog Devices MAX31865 RTD-to-digital converter (PT100/PT1000)
+    """
 
 class TelemetrySensorType(_TelemetrySensorType, metaclass=_TelemetrySensorTypeEnumTypeWrapper):
     """
@@ -515,6 +519,10 @@ AS3935 Franklin lightning sensor
 INA228: TelemetrySensorType.ValueType  # 58
 """
 TI INA228 20-bit current, voltage and power monitor
+"""
+MAX31865: TelemetrySensorType.ValueType  # 59
+"""
+Analog Devices MAX31865 RTD-to-digital converter (PT100/PT1000)
 """
 Global___TelemetrySensorType: _TypeAlias = TelemetrySensorType  # noqa: Y015
 
