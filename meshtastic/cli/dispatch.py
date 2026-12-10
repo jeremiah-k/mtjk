@@ -11,7 +11,6 @@ from typing import Any
 
 from google.protobuf.json_format import MessageToDict
 
-import meshtastic.util
 from meshtastic import key_verification, lockdown
 from meshtastic._core_constants import BROADCAST_ADDR
 from meshtastic.cli import (
@@ -35,7 +34,6 @@ from meshtastic.cli.parser import _MODEM_PRESET_SHORTHANDS
 from meshtastic.cli.values import is_local_destination
 from meshtastic.mesh_interface import MeshInterface
 from meshtastic.remote_hardware import RemoteHardwareClient
-from meshtastic.version import INSTALL_UPGRADE_HINT
 
 logger = logging.getLogger(__name__)
 
@@ -262,8 +260,6 @@ def _build_connected_dispatch_hooks(
                 interface, field, cli_exit=cli_exit
             )
         ),
-        newer_version=meshtastic.util.check_if_newer_version,
-        install_upgrade_hint=INSTALL_UPGRADE_HINT,
         powermon_available=powermon_available,
         powermon_error=powermon_error,
         log_set_factory=log_set_factory,

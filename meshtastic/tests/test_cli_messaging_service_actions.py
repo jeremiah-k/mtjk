@@ -89,8 +89,6 @@ def _hooks(**overrides: Any) -> MessagingServiceHooks:
         "get_pref": MagicMock(return_value=True),
         "validate_cli_show_fields": MagicMock(),
         "validate_cli_sort_field": MagicMock(),
-        "newer_version": MagicMock(return_value=None),
-        "install_upgrade_hint": "pipx upgrade mtjk",
         "powermon_available": MagicMock(return_value=True),
         "powermon_error": MagicMock(return_value=None),
         "log_set_factory": MagicMock(),
@@ -460,27 +458,28 @@ def test_content_reads_fall_back_to_cli_print_without_preference_print() -> None
 def test_information_info_routes_output_through_preference_print(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """--info separators and upgrade banner must reach the injected sink."""
+    """--info output and separators must reach the injected sink."""
     interface = _interface_double()
     interface.getNode.return_value = MagicMock()
     context = _context(interface, info=True, dest="^all")
     sink: list[str] = []
     ordinary_output = MagicMock()
+    interface.getNode.return_value.showInfo.side_effect = (
+        lambda *, cli_print: cli_print("Radio information")
+    )
 
     _handle_information_actions(
         context,
         _hooks(
             cli_print=ordinary_output,
             preference_print=MagicMock(side_effect=sink.append),
-            newer_version=MagicMock(return_value="9.9.9"),
         ),
     )
 
     out, err = capsys.readouterr()
     assert out == ""
     assert err == ""
-    joined = "".join(sink)
-    assert "*** A newer version v9.9.9 is available!" in joined
+    assert "Radio information" in sink
     assert any(line == "" for line in sink)
     interface.showInfo.assert_called_once()
     ordinary_output.assert_not_called()
@@ -831,27 +830,18 @@ def test_gpio_watch_sends_watch_before_propagating_interrupt() -> None:
 
 
 @pytest.mark.unit
-def test_information_actions_info_paths_and_upgrade_notice() -> None:
-    """Local info should include node detail and a discovered upgrade notice."""
+def test_information_actions_show_local_info() -> None:
+    """Local info should include interface and node detail."""
     interface = _interface_double()
     interface.getNode.return_value = MagicMock()
     context = _context(interface, dest="^all", info=True)
     output = MagicMock()
 
-    _handle_information_actions(
-        context,
-        _hooks(
-            cli_print=output,
-            newer_version=MagicMock(return_value="9.9.9"),
-        ),
-    )
+    _handle_information_actions(context, _hooks(cli_print=output))
 
     interface.showInfo.assert_called_once()
     assert "file" in interface.showInfo.call_args.kwargs
     interface.getNode.return_value.showInfo.assert_called_once_with(cli_print=output)
-    assert any(
-        "newer version v9.9.9" in str(call.args[0]) for call in output.call_args_list
-    )
 
 
 @pytest.mark.unit
