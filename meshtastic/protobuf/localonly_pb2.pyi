@@ -16,6 +16,11 @@ if sys.version_info >= (3, 11):
 else:
     from typing_extensions import TypeAlias as _TypeAlias, Never as _Never
 
+if sys.version_info >= (3, 13):
+    from warnings import deprecated as _deprecated
+else:
+    from typing_extensions import deprecated as _deprecated
+
 DESCRIPTOR: _descriptor.FileDescriptor
 
 @_typing.final
@@ -164,9 +169,11 @@ class LocalModuleConfig(_message.Message):
         """
 
     @_builtins.property
+    @_deprecated("""This field has been marked as deprecated using proto field options.""")
     def range_test(self) -> _module_config_pb2.ModuleConfig.RangeTestConfig:
         """
         The part of the config that is specific to the RangeTest module
+        Deprecated in 2.8: the Range Test module is compiled out of every firmware target.
         """
 
     @_builtins.property
