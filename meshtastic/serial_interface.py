@@ -400,8 +400,18 @@ class SerialInterface(StreamInterface):
     def _prepare_for_connect(self) -> None:
         """Track the first protocol response from an auto-detected port."""
         super()._prepare_for_connect()
+        self._autodetect_response_deadline = None
         if self._dev_path_auto_detected and not self.noProto:
             self._receive_pipeline._clear_radio_response()
+
+    def _start_config(self) -> None:
+        """Allow a full response window after sending the config request."""
+        super()._start_config()
+        if (
+            self._dev_path_auto_detected
+            and not self.noProto
+            and self._autodetect_response_deadline is None
+        ):
             self._autodetect_response_deadline = (
                 time.monotonic() + SERIAL_AUTODETECT_RESPONSE_TIMEOUT_SECONDS
             )

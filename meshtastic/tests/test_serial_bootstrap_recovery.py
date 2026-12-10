@@ -143,19 +143,27 @@ def test_serial_autodetection_waits_for_a_valid_response(
     now = 0.0
     monkeypatch.setattr(serial_module, "time", SimpleNamespace(monotonic=lambda: now))
 
+    def _send_config_request(_request: mesh_pb2.ToRadio) -> None:
+        nonlocal now
+        now += 6.0
+
     with (
         patch("meshtastic.util.findPorts", return_value=["/dev/ttyUSB0"]),
         patch.object(SerialInterface, "_open_serial_stream", return_value=MagicMock()),
         SerialInterface(devPath=dev_path, connectNow=False) as interface,
         patch.object(interface._rxThread, "is_alive", return_value=True),
+        patch.object(interface, "_send_to_radio", side_effect=_send_config_request),
     ):
         interface._prepare_for_connect()
+        now += 4.0
+        interface._start_config()
+        now += 4.9
         assert interface._connect_wait_should_abort() is None
 
         if response is not None:
             interface._handle_from_radio(response.SerializeToString())
 
-        now = 6.0
+        now += 0.2
         reason = interface._connect_wait_should_abort()
         if expect_timeout:
             assert reason is not None
@@ -169,7 +177,8 @@ def test_serial_autodetection_waits_for_a_valid_response(
 
         if response is not None and not expect_timeout:
             interface._prepare_for_connect()
-            now = 12.0
+            interface._start_config()
+            now += 6.0
             assert interface._connect_wait_should_abort() is not None
 
 
