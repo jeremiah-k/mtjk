@@ -636,13 +636,17 @@ def test_main_info_with_tcp_interface(capsys: pytest.CaptureFixture[str]) -> Non
         return "inside mocked showInfo"
 
     iface.showInfo.side_effect = _mock_show_info
-    with patch("meshtastic.tcp_interface.TCPInterface", return_value=iface) as mo:
+    with (
+        patch("meshtastic.tcp_interface.TCPInterface", return_value=iface) as mo,
+        patch("meshtastic.util.check_if_newer_version") as version_check,
+    ):
         main()
         out, err = capsys.readouterr()
         assert re.search(r"Connected to radio", out, re.MULTILINE)
         assert re.search(r"inside mocked showInfo", out, re.MULTILINE)
         assert err == ""
         mo.assert_called()
+        version_check.assert_not_called()
 
 
 @pytest.mark.unit
@@ -671,15 +675,19 @@ def test_main_summary(
 
     iface.showSummary.side_effect = _mock_show_summary
     with caplog.at_level(logging.DEBUG):
-        with patch(
-            "meshtastic.serial_interface.SerialInterface", return_value=iface
-        ) as mo:
+        with (
+            patch(
+                "meshtastic.serial_interface.SerialInterface", return_value=iface
+            ) as mo,
+            patch("meshtastic.util.check_if_newer_version") as version_check,
+        ):
             main()
             out, err = capsys.readouterr()
             assert re.search(r"Connected to radio", out, re.MULTILINE)
             assert re.search(r"inside mocked showSummary", out, re.MULTILINE)
             assert err == ""
             mo.assert_called()
+            version_check.assert_not_called()
 
 
 @pytest.mark.unit

@@ -73,8 +73,6 @@ class MessagingServiceHooks:
     get_pref: GetPrefHook
     validate_cli_show_fields: Callable[[Any, list[str]], None]
     validate_cli_sort_field: Callable[[Any, str], None]
-    newer_version: Callable[[], str | None]
-    install_upgrade_hint: str
     powermon_available: Callable[[], bool]
     powermon_error: Callable[[], BaseException | None]
     log_set_factory: Callable[[Any, str | None, Any], Any] | None
@@ -532,12 +530,6 @@ def _handle_information_actions(
             )
             context.outcome.close_now = True
             output("")
-            pypi_version = hooks.newer_version()
-            if pypi_version:
-                output(
-                    f"*** A newer version v{pypi_version} is available!"
-                    f' Consider running "{hooks.install_upgrade_hint}" ***\n'
-                )
         else:
             hooks.cli_print("Showing info of remote node is not supported.")
             hooks.cli_print(
@@ -583,12 +575,6 @@ def _handle_information_actions(
         output("")
         interface.showSummary()
         output("")
-        pypi_version = hooks.newer_version()
-        if pypi_version:
-            output(
-                f"*** A newer version v{pypi_version} is available!"
-                f' Consider running "{hooks.install_upgrade_hint}" ***\n'
-            )
 
     if args.nodes:
         context.outcome.close_now = True

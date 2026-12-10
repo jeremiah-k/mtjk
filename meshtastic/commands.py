@@ -276,7 +276,6 @@ def _execute(
             cli_print=embedded_print,
             preference_print=capture._write,
             cli_exit=terminate,
-            newer_version=lambda: None,
             get_pref=_fresh_get_pref,
         ),
     )
