@@ -829,6 +829,7 @@ def test_ui_query_inherits_operation_deadline(
 def test_reader_rearm_cannot_restore_handler_after_command_timeout(
     client: MeshInterface, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A handler registration still pending at the command deadline must not re-arm."""
     rearming, release = threading.Event(), threading.Event()
     workers: list[threading.Thread] = []
     original = client._add_response_handler
@@ -836,7 +837,9 @@ def test_reader_rearm_cannot_restore_handler_after_command_timeout(
     def register(*args: Any, **kwargs: Any) -> None:
         if threading.current_thread() in workers:
             rearming.set()
-            assert release.wait(2)
+            # The block must outlive the command budget below so the timeout
+            # fires while the handler registration is still pending.
+            assert release.wait(5)
         return original(*args, **kwargs)
 
     def send(envelope: mesh_pb2.ToRadio) -> None:
@@ -858,12 +861,15 @@ def test_reader_rearm_cannot_restore_handler_after_command_timeout(
         )
         workers.append(worker)
         worker.start()
-        assert rearming.wait(1)
+        assert rearming.wait(2)
 
     monkeypatch.setattr(client, "_add_response_handler", register)
     monkeypatch.setattr(client, "_send_to_radio_impl", send)
     try:
-        result = executeCommand(client, ["--traceroute", "!00000002"], timeout=0.2)
+        # A generous budget: under CI load the deadline must not expire before
+        # the request is even transmitted, or the send (and the blocked
+        # registration it is meant to race) never happens.
+        result = executeCommand(client, ["--traceroute", "!00000002"], timeout=1.5)
         assert rearming.is_set()
         assert result.exitCode == 1 and isinstance(result.error, TimeoutError)
         assert client.responseHandlers == {}
