@@ -85,8 +85,8 @@ def test_connect_warns_when_thread_already_alive(
 
 @pytest.mark.unit
 @pytest.mark.usefixtures("reset_mt_config")
-def test_connect_recreates_thread_when_already_started() -> None:
-    """Line 217: connect() should recreate thread when ident is not None."""
+def test_connect_recreates_reader_and_discards_a_partial_frame() -> None:
+    """A new reader should start with an empty frame buffer."""
     iface = StreamInterface(noProto=True, connectNow=False)
     try:
         iface._provides_own_stream = True  # type: ignore[attr-defined]
@@ -96,11 +96,13 @@ def test_connect_recreates_thread_when_already_started() -> None:
         original_thread.ident = 12345  # Non-None ident means it was started
         original_thread.is_alive.return_value = False
         iface._rxThread = original_thread
+        iface._rxBuf.extend([START1, START2, 0, 3, 1])
 
-        with patch.object(iface, "_start_config"):
+        with patch.object(iface, "_start_config"), patch.object(iface, "_reader"):
             iface.connect()
         # Thread should have been recreated (not the same mock object)
         assert iface._rxThread is not original_thread
+        assert not iface._rxBuf
     finally:
         iface.close()
 
