@@ -246,6 +246,9 @@ class ReceivePipeline:
     ) -> _FromRadioContext:
         """Normalize parsed FromRadio data for dispatch and mutation handlers."""
         payload_variant = from_radio.WhichOneof("payload_variant")
+        # Any recognized payload variant (including log_record) proves the port
+        # speaks FromRadio framing; payload-less frames do not count as a
+        # response for the auto-detect window.
         if payload_variant is not None and not self._radio_response_seen.is_set():
             self._radio_response_seen.set()
         logger.debug("Received from radio: %s", payload_variant)

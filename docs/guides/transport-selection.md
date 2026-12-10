@@ -32,6 +32,24 @@ the destination's IP family. Names and assigned addresses depend on the host;
 use the inventory instead of assuming the example names exist. Source binding
 does not override the operating system's routes or enforce a VPN kill switch.
 
+## Serial port selection
+
+Without `--port`, the CLI auto-detects a serial port: it scans for candidate
+ports and connects to the single candidate found, refusing to guess when more
+than one is present. An auto-detected port must produce a Meshtastic response
+within five seconds of the configuration request, so a silent port (radio
+powered off, wrong cable, or a non-Meshtastic device) fails quickly with the
+port named in the error instead of waiting out the full connection timeout.
+A radio that is still booting can miss that window; select its port
+explicitly to use the full timeout:
+
+```bash
+mtjk --port /dev/ttyACM0 --info
+```
+
+`SerialInterface(devPath="/dev/ttyACM0")` is the Python equivalent; construct
+with no `devPath` to auto-detect.
+
 ## WebSocket PhoneAPI
 
 Use the radio's web listener and a `ws://` or `wss://` URL. A bare server URL

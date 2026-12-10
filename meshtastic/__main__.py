@@ -109,6 +109,7 @@ from meshtastic.protobuf import (  # noqa: F401 - legacy __main__ compatibility 
     portnums_pb2,
 )
 from meshtastic.version import (
+    INSTALL_UPGRADE_HINT,
     PROJECT_DISPLAY_NAME,
     get_active_version,
 )
@@ -413,6 +414,7 @@ def supportInfo(*, cli_print: Callable[[str], None] = print) -> None:
         cli_print(
             f" {PROJECT_DISPLAY_NAME}: v{the_version} (*** newer version v{pypi_version} available ***)"
         )
+        cli_print(f"   Consider running: {INSTALL_UPGRADE_HINT}")
     else:
         cli_print(f" {PROJECT_DISPLAY_NAME}: v{the_version}")
     cli_print(f" Executable: {sys.argv[0]}")

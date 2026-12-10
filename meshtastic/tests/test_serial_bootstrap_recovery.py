@@ -1,5 +1,7 @@
 """Regression tests for serial bootstrap and recovery."""
 
+import itertools
+import logging
 import threading
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -194,3 +196,55 @@ def test_serial_config_completion_timeout_names_the_selected_port() -> None:
         ),
     ):
         interface._wait_connected(timeout=0.0)
+
+
+@pytest.mark.unit
+def test_silent_autodetected_port_fails_fast_without_retry(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The full connect path must raise the autodetect error once, unretried."""
+    # Each monotonic() read advances the fake clock by 5s, so the 5s window
+    # elapses at the first abort-check poll without real waiting.
+    fake_clock = itertools.count(step=5.0)
+    release_reader = threading.Event()
+
+    def _reader_blocks() -> None:
+        # Keep the reader alive so the transport abort check passes and the
+        # auto-detect deadline is what terminates the connection attempt.
+        release_reader.wait(1.5)
+
+    with (
+        patch("meshtastic.util.findPorts", return_value=["/dev/ttyUSB0"]),
+        patch.object(SerialInterface, "_open_serial_stream", return_value=MagicMock()),
+        patch.object(SerialInterface, "_reader", staticmethod(_reader_blocks)),
+        patch("meshtastic.stream_interface._connection_sleep"),
+    ):
+        interface = SerialInterface(devPath=None, connectNow=False)
+        try:
+            with (
+                caplog.at_level(logging.DEBUG),
+                patch.object(interface, "_send_to_radio"),
+                patch.object(
+                    serial_module,
+                    "time",
+                    SimpleNamespace(
+                        monotonic=lambda: next(fake_clock),
+                        sleep=lambda _seconds: None,
+                    ),
+                ),
+                pytest.raises(
+                    MeshInterface.MeshInterfaceError,
+                    match=(
+                        "No Meshtastic response on auto-detected serial port "
+                        "/dev/ttyUSB0"
+                    ),
+                ),
+            ):
+                interface.connect()
+            release_reader.set()
+        finally:
+            release_reader.set()
+            interface.close()
+    assert "non-retryable" in caplog.text
+    assert "Retrying in" not in caplog.text
+    assert "attempt 2/" not in caplog.text
