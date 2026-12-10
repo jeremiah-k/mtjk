@@ -14,6 +14,11 @@ if sys.version_info >= (3, 10):
 else:
     from typing_extensions import TypeAlias as _TypeAlias
 
+if sys.version_info >= (3, 13):
+    from warnings import deprecated as _deprecated
+else:
+    from typing_extensions import deprecated as _deprecated
+
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class _PortNum:
@@ -165,12 +170,15 @@ class _PortNumEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_PortNum.Value
     Maintained by Jm Casler (MC Hamster) : jm@casler.org
     ENCODING: Protobuf
     """
-    RANGE_TEST_APP: _PortNum.ValueType  # 66
-    """
-    Optional port for messages for the range test module.
-    ENCODING: ASCII Plaintext
-    NOTE: This portnum traffic is not sent to the public MQTT starting at firmware version 2.2.9
-    """
+    @_builtins.property
+    @_deprecated("""This enum value has been marked as deprecated using proto enum value options.""")
+    def RANGE_TEST_APP(self) -> _PortNum.ValueType:   # 66
+        """
+        Optional port for messages for the range test module.
+        ENCODING: ASCII Plaintext
+        NOTE: This portnum traffic is not sent to the public MQTT starting at firmware version 2.2.9
+        Deprecated in 2.8: the Range Test module is compiled out of every firmware target, so nothing emits this portnum.
+        """
     TELEMETRY_APP: _PortNum.ValueType  # 67
     """
     Provides a format to send and receive telemetry data from the Meshtastic network.
@@ -429,6 +437,7 @@ RANGE_TEST_APP: PortNum.ValueType  # 66
 Optional port for messages for the range test module.
 ENCODING: ASCII Plaintext
 NOTE: This portnum traffic is not sent to the public MQTT starting at firmware version 2.2.9
+Deprecated in 2.8: the Range Test module is compiled out of every firmware target, so nothing emits this portnum.
 """
 TELEMETRY_APP: PortNum.ValueType  # 67
 """

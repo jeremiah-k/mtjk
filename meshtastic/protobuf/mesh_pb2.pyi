@@ -1633,6 +1633,7 @@ class _ExcludedModulesEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_Exclu
     RANGETEST_CONFIG: _ExcludedModules.ValueType  # 16
     """
     Range Test module
+    Always set by firmware 2.8 and later, where the module is compiled out of every target; clients hide the config when it is set.
     """
     TELEMETRY_CONFIG: _ExcludedModules.ValueType  # 32
     """
@@ -1721,6 +1722,7 @@ Store and Forward module
 RANGETEST_CONFIG: ExcludedModules.ValueType  # 16
 """
 Range Test module
+Always set by firmware 2.8 and later, where the module is compiled out of every target; clients hide the config when it is set.
 """
 TELEMETRY_CONFIG: ExcludedModules.ValueType  # 32
 """

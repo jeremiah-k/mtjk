@@ -193,10 +193,12 @@ class AdminMessage(_message.Message):
         """
         TODO: REPLACE
         """
-        RANGETEST_CONFIG: AdminMessage._ModuleConfigType.ValueType  # 4
-        """
-        TODO: REPLACE
-        """
+        @_builtins.property
+        @_deprecated("""This enum value has been marked as deprecated using proto enum value options.""")
+        def RANGETEST_CONFIG(self) -> AdminMessage._ModuleConfigType.ValueType:   # 4
+            """
+            Deprecated in 2.8: the Range Test module is compiled out of every firmware target.
+            """
         TELEMETRY_CONFIG: AdminMessage._ModuleConfigType.ValueType  # 5
         """
         TODO: REPLACE
@@ -269,7 +271,7 @@ class AdminMessage(_message.Message):
     """
     RANGETEST_CONFIG: AdminMessage.ModuleConfigType.ValueType  # 4
     """
-    TODO: REPLACE
+    Deprecated in 2.8: the Range Test module is compiled out of every firmware target.
     """
     TELEMETRY_CONFIG: AdminMessage.ModuleConfigType.ValueType  # 5
     """
