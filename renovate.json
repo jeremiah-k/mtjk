@@ -35,6 +35,26 @@
       "minimumReleaseAge": "1 day"
     },
     {
+      "description": "Update the uv tooling used by CI, containers, and package builds together each Monday",
+      "matchDepNames": ["astral-sh/setup-uv", "astral-sh/uv", "uv", "uv_build"],
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "groupName": "uv toolchain",
+      "schedule": ["* * * * 1"]
+    },
+    {
+      "description": "Update Python test tooling together each Monday",
+      "matchManagers": ["pep621"],
+      "matchPackageNames": [
+        "hypothesis",
+        "pytest",
+        "pytest-cov",
+        "pytest-timeout"
+      ],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "Python test tooling",
+      "schedule": ["* * * * 1"]
+    },
+    {
       "description": "Hold pandas on v2 until Python/compatibility migration is complete",
       "matchPackageNames": ["pandas"],
       "allowedVersions": "<3"
@@ -51,10 +71,11 @@
       "automerge": false
     },
     {
-      "description": "Regenerate protobuf outputs before manually merging submodule updates",
+      "description": "Raise protobuf submodule updates on Mondays and regenerate bindings before manually merging",
       "matchManagers": ["git-submodules"],
       "matchDepNames": ["protobufs"],
       "matchUpdateTypes": ["minor", "patch", "pin", "digest", "pinDigest"],
+      "schedule": ["* * * * 1"],
       "automerge": false,
       "minimumReleaseAgeBehaviour": "timestamp-optional"
     },
@@ -83,15 +104,9 @@
     },
     {
       "customType": "regex",
-      "description": "Keep uv aligned across workflow setup and container builds",
-      "managerFilePatterns": [
-        "/^Containerfile$/",
-        "/^\\.github/workflows/[^/]+\\.ya?ml$/"
-      ],
-      "matchStrings": [
-        "uv==(?<currentValue>[^\\s\"']+)",
-        "astral-sh/setup-uv@[^\\n]+\\n\\s+with:\\n\\s+version: (?<currentValue>[0-9.]+)"
-      ],
+      "description": "Track the uv version installed in the container",
+      "managerFilePatterns": ["/^Containerfile$/"],
+      "matchStrings": ["uv==(?<currentValue>[^\\s\"']+)"],
       "depNameTemplate": "uv",
       "datasourceTemplate": "pypi",
       "versioningTemplate": "pep440"
