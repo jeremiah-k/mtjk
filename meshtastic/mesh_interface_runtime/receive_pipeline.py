@@ -146,6 +146,7 @@ class ReceivePipeline:
             Narrow access to receive-side interface state and compatibility seams.
         """
         self._port = port
+        self._radio_response_seen = threading.Event()
         self._from_radio_dispatch_map_cache: (
             dict[str, Callable[[_FromRadioContext], list[_PublicationIntent]]] | None
         ) = None
@@ -202,6 +203,14 @@ class ReceivePipeline:
         publication_intents = self._dispatch_from_radio_message(context)
         self._emit_publication_intents(publication_intents)
 
+    def _clear_radio_response(self) -> None:
+        """Start tracking replies for a fresh transport connection."""
+        self._radio_response_seen.clear()
+
+    def _has_radio_response(self) -> bool:
+        """Return whether an inbound frame carried a recognized radio payload."""
+        return self._radio_response_seen.is_set()
+
     def _parse_from_radio_bytes(self, from_radio_bytes: bytes) -> mesh_pb2.FromRadio:
         """Parse raw FromRadio bytes into protobuf form."""
         from_radio = mesh_pb2.FromRadio()
@@ -236,9 +245,10 @@ class ReceivePipeline:
         self, from_radio: mesh_pb2.FromRadio
     ) -> _FromRadioContext:
         """Normalize parsed FromRadio data for dispatch and mutation handlers."""
-        logger.debug(
-            "Received from radio: %s", from_radio.WhichOneof("payload_variant")
-        )
+        payload_variant = from_radio.WhichOneof("payload_variant")
+        if payload_variant is not None and not self._radio_response_seen.is_set():
+            self._radio_response_seen.set()
+        logger.debug("Received from radio: %s", payload_variant)
         with self._node_db_lock:
             config_id = self.config_id
         return _FromRadioContext(

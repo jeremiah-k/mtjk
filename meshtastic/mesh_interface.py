@@ -34,6 +34,7 @@ from meshtastic._deadline import (
     _operation_deadline,
     _remaining_timeout,
 )
+from meshtastic._interface_errors import _CONNECTION_WAIT_TIMEOUT_MSG
 from meshtastic._interface_errors import MeshInterfaceError as _MeshInterfaceError
 from meshtastic._publishing import publishing_thread as publishingThread
 from meshtastic._response_types import ResponseHandler
@@ -1832,6 +1833,10 @@ class MeshInterface:  # pylint: disable=R0902
             return logging.DEBUG
         return logging.ERROR
 
+    def _connection_wait_timeout_message(self) -> str:
+        """Return the error message for an incomplete connection handshake."""
+        return _CONNECTION_WAIT_TIMEOUT_MSG
+
     def _wait_connected(self, timeout: float = 30.0) -> None:
         """Wait until the interface is marked connected or the timeout elapses.
 
@@ -1888,16 +1893,16 @@ class MeshInterface:  # pylint: disable=R0902
                         )
                         raise MeshInterface.MeshInterfaceError(abort_reason_str)
                 _remaining_timeout(timeout)
+                message = self._connection_wait_timeout_message()
                 logger.log(
                     self._connect_failure_log_level(),
-                    "Timed out waiting for connection completion (isConnected=%s, failure=%r, last_disconnect_source=%s)",
+                    "%s (isConnected=%s, failure=%r, last_disconnect_source=%s)",
+                    message,
                     self.isConnected.is_set(),
                     self.failure,
                     self._last_disconnect_source or "unknown",
                 )
-                raise MeshInterface.MeshInterfaceError(
-                    "Timed out waiting for connection completion"
-                )
+                raise MeshInterface.MeshInterfaceError(message)
 
         # If we failed while connecting, raise the connection to the client
         if self.failure is not None:

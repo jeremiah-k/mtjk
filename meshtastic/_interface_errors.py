@@ -1,5 +1,7 @@
 """Leaf exception definitions shared across interface-adjacent runtimes."""
 
+_CONNECTION_WAIT_TIMEOUT_MSG = "Timed out waiting for connection completion"
+
 
 class MeshInterfaceError(Exception):
     """General MeshInterface operation error with a human-readable message."""

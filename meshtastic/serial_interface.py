@@ -25,6 +25,7 @@ import serial  # type: ignore[import-untyped]
 
 import meshtastic.util
 from meshtastic._deadline import _remaining_timeout
+from meshtastic._interface_errors import _CONNECTION_WAIT_TIMEOUT_MSG
 from meshtastic.cancellation import (
     ConnectionCancelledError,
     _cancellable_init,
@@ -66,6 +67,9 @@ SERIAL_CONNECT_RETRY_BUDGET_SECONDS = 20.0
 SERIAL_CONNECT_MAX_ATTEMPTS = 12
 """Hard cap on serial connect attempts within the retry window."""
 
+SERIAL_AUTODETECT_RESPONSE_TIMEOUT_SECONDS = 5.0
+"""Time for an auto-detected port to demonstrate that it speaks Meshtastic."""
+
 SERIAL_BOOTSTRAP_DECODE_ERROR_RETRY_THRESHOLD = 2
 """Malformed bootstrap frames tolerated before restarting the serial handshake."""
 
@@ -83,6 +87,7 @@ class SerialInterface(StreamInterface):
     """Interface class for meshtastic devices over a serial link."""
 
     _connect_retry_budget_seconds: float
+    _autodetect_response_deadline: float | None = None
 
     devPath: str | None
     stream: serial.Serial | BinaryIO | None
@@ -392,8 +397,21 @@ class SerialInterface(StreamInterface):
         if self.stream is None or not getattr(self.stream, "is_open", True):
             self.stream = self._open_serial_stream()
 
+    def _prepare_for_connect(self) -> None:
+        """Track the first protocol response from an auto-detected port."""
+        super()._prepare_for_connect()
+        if self._dev_path_auto_detected and not self.noProto:
+            self._receive_pipeline._clear_radio_response()
+            self._autodetect_response_deadline = (
+                time.monotonic() + SERIAL_AUTODETECT_RESPONSE_TIMEOUT_SECONDS
+            )
+
+    def _connection_wait_timeout_message(self) -> str:
+        """Identify the serial port whose configuration handshake timed out."""
+        return f"{_CONNECTION_WAIT_TIMEOUT_MSG} on serial port {self.devPath}"
+
     def _connect_wait_should_abort(self) -> str | None:
-        """Restart bootstrap after repeated malformed protocol frames."""
+        """Check for transport failures, corrupt frames, and a silent auto-detected port."""
         transport_abort = super()._connect_wait_should_abort()
         if transport_abort is not None:
             return transport_abort
@@ -402,6 +420,17 @@ class SerialInterface(StreamInterface):
             return (
                 f"{SERIAL_BOOTSTRAP_DECODE_ERROR_REASON} "
                 f"({decode_errors} decode errors)"
+            )
+        deadline = self._autodetect_response_deadline
+        if (
+            deadline is not None
+            and time.monotonic() >= deadline
+            and not self._receive_pipeline._has_radio_response()
+        ):
+            return (
+                f"No Meshtastic response on auto-detected serial port {self.devPath} "
+                f"within {SERIAL_AUTODETECT_RESPONSE_TIMEOUT_SECONDS:g}s. "
+                "Check that the radio is connected or select its port with --port."
             )
         return None
 
@@ -419,7 +448,7 @@ class SerialInterface(StreamInterface):
         message = str(exc)
         if isinstance(exc, self.MeshInterfaceError):
             return (
-                "Timed out waiting for connection completion" in message
+                _CONNECTION_WAIT_TIMEOUT_MSG in message
                 or "Connection lost while waiting for connection completion" in message
                 or "No serial Meshtastic device detected for reconnect." in message
                 or "does not exist (device disconnected)" in message

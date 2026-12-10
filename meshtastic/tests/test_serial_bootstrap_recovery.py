@@ -1,4 +1,4 @@
-"""Regression tests for serial recovery from malformed bootstrap frames."""
+"""Regression tests for serial bootstrap and recovery."""
 
 import threading
 from types import SimpleNamespace
@@ -7,9 +7,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 from google.protobuf.message import DecodeError
 
+from meshtastic import serial_interface as serial_module
 from meshtastic.mesh_interface import MeshInterface
 from meshtastic.mesh_interface_runtime.ports import _ReceivePipelinePort
 from meshtastic.mesh_interface_runtime.receive_pipeline import ReceivePipeline
+from meshtastic.protobuf import mesh_pb2
 from meshtastic.serial_interface import (
     SERIAL_BOOTSTRAP_DECODE_ERROR_REASON,
     SERIAL_BOOTSTRAP_DECODE_ERROR_RETRY_THRESHOLD,
@@ -119,3 +121,67 @@ def test_prepare_for_connect_clears_previous_decode_failures() -> None:
         interface._prepare_for_connect()  # noqa: SLF001
 
         assert interface._bootstrap_decode_error_count_snapshot() == 0  # noqa: SLF001
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("dev_path", "response", "expect_timeout"),
+    [
+        (None, None, True),
+        (None, mesh_pb2.FromRadio(id=42), True),
+        (None, mesh_pb2.FromRadio(my_info=mesh_pb2.MyNodeInfo(my_node_num=1)), False),
+        ("/dev/ttyUSB0", None, False),
+    ],
+    ids=["silent", "no-payload", "valid-response", "explicit-port"],
+)
+def test_serial_autodetection_waits_for_a_valid_response(
+    dev_path: str | None,
+    response: mesh_pb2.FromRadio | None,
+    expect_timeout: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = 0.0
+    monkeypatch.setattr(serial_module, "time", SimpleNamespace(monotonic=lambda: now))
+
+    with (
+        patch("meshtastic.util.findPorts", return_value=["/dev/ttyUSB0"]),
+        patch.object(SerialInterface, "_open_serial_stream", return_value=MagicMock()),
+        SerialInterface(devPath=dev_path, connectNow=False) as interface,
+        patch.object(interface._rxThread, "is_alive", return_value=True),
+    ):
+        interface._prepare_for_connect()
+        assert interface._connect_wait_should_abort() is None
+
+        if response is not None:
+            interface._handle_from_radio(response.SerializeToString())
+
+        now = 6.0
+        reason = interface._connect_wait_should_abort()
+        if expect_timeout:
+            assert reason is not None
+            assert "No Meshtastic response" in reason
+            assert "/dev/ttyUSB0" in reason
+            assert not interface._is_retryable_connect_error(
+                MeshInterface.MeshInterfaceError(reason)
+            )
+        else:
+            assert reason is None
+
+        if response is not None and not expect_timeout:
+            interface._prepare_for_connect()
+            now = 12.0
+            assert interface._connect_wait_should_abort() is not None
+
+
+@pytest.mark.unit
+def test_serial_config_completion_timeout_names_the_selected_port() -> None:
+    with (
+        patch.object(SerialInterface, "_open_serial_stream", return_value=MagicMock()),
+        SerialInterface(devPath="/dev/ttyUSB0", connectNow=False) as interface,
+        patch.object(interface._rxThread, "is_alive", return_value=True),
+        pytest.raises(
+            MeshInterface.MeshInterfaceError,
+            match="Timed out waiting for connection completion.*?/dev/ttyUSB0",
+        ),
+    ):
+        interface._wait_connected(timeout=0.0)
