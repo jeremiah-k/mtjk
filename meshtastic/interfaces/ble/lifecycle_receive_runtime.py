@@ -228,20 +228,6 @@ class BLEReceiveLifecycleCoordinator:
         return False
 
     @staticmethod
-    def _is_current_receive_thread(thread: ThreadLike | None) -> bool:
-        """Return whether ``thread`` is the current receive thread.
-
-        Treats ThreadLike proxies with the same thread ident as the current
-        receive thread as equivalent to the current thread.
-        """
-        if thread is threading.current_thread():
-            return True
-        if thread is None:
-            return False
-        thread_ident, _ = _thread_start_probe(thread)
-        return isinstance(thread_ident, int) and thread_ident == threading.get_ident()
-
-    @staticmethod
     def _probe_receive_thread(existing: ThreadLike | None) -> _ReceiveThreadProbe:
         """Probe one receive-thread reference without holding lifecycle locks."""
         if existing is None:
