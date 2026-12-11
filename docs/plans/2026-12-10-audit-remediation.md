@@ -656,25 +656,27 @@ git commit -m "refactor: remove unreferenced internal helpers"
 
 - [ ] **Step 1: edit** — remove `,W0611` from the four `# noqa: F401,W0611`
   comments (pylint's `unused-import` is already disabled by the `pylint:
-  disable` above them). Remove the redundant `# noqa: F401` at
-  `cli/configure_actions.py:48`.
+  disable` above them). Leave the `F401` suppressions in place: removing one
+  can change black/isort agreement on the frozen compat re-exports (see the
+  `isort: off` note above them). The redundant `# noqa: F401` in
+  `cli/configure_actions.py` is **not** touched here — that file is also edited
+  by `fix/compat-inventory`, and the branches must stay file-disjoint.
 - [ ] **Step 2: verify**
 
 ```bash
 $V/ruff check meshtastic examples bin
-$V/ruff check meshtastic examples bin --select RUF100,RUF102 --output-format concise
+$V/ruff check meshtastic/__main__.py --select B,D3,D4,E,F,RUF100,RUF102 --ignore E501 --output-format concise
 $V/python -m pytest meshtastic/tests/test_main_commands.py meshtastic/tests/test_cli_configure_edge_cases.py -q
 ```
 
-Expected: repo-scope ruff clean; no `W0611`/`F401` entries for these files; tests
-pass.
+Expected: repo-scope ruff clean; no `RUF102` (`W0611`) entries; tests pass.
+`RUF100` may still report `SLF001` suppressions — those document other tools
+and stay.
 
-- [ ] **Step 3: commit**
-
-```bash
-git add meshtastic/__main__.py meshtastic/cli/configure_actions.py
-git commit -m "style: drop pylint codes and a redundant suppression from ruff noqa directives"
-```
+- [ ] **Step 3: commit** — Tasks 10 and 11 both edit `meshtastic/__main__.py`, so
+  they land as two commits split by file: the deletions in Task 10 (all files but
+  `__main__.py`), then `__main__.py` (its deletions plus this suppression
+  cleanup) with a message naming both.
 
 ---
 
@@ -721,7 +723,7 @@ git commit -m "test: narrow two bare type-ignore comments"
 **Review:** per-task — concurrency
 
 **Files:**
-- Modify: `tests/test_ble_runner_coverage.py:419`
+- Modify: `meshtastic/tests/test_ble_runner_coverage.py:419`
 
 **Interfaces:** none.
 
@@ -731,8 +733,8 @@ git commit -m "test: narrow two bare type-ignore comments"
 - [ ] **Step 2: verify**
 
 ```bash
-$V/python -m pytest tests/test_ble_runner_coverage.py -q
-$V/ruff check tests --select RUF006 --output-format concise
+$V/python -m pytest meshtastic/tests/test_ble_runner_coverage.py -q
+$V/ruff check meshtastic/tests tests --select RUF006 --output-format concise
 ```
 
 Expected: tests pass; RUF006 reports nothing.
@@ -740,7 +742,7 @@ Expected: tests pass; RUF006 reports nothing.
 - [ ] **Step 3: commit**
 
 ```bash
-git add tests/test_ble_runner_coverage.py
+git add meshtastic/tests/test_ble_runner_coverage.py
 git commit -m "test(ble): retain a reference to the created runner task"
 ```
 
