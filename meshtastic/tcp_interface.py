@@ -692,6 +692,14 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
                 return False
             reconnect_ok = False
             connect_failed = False
+            previous_queue = None
+            if threading.current_thread() is getattr(self, "_rxThread", None):
+                snapshot = self._queue_send_runtime._snapshot_reconnect_queue()
+                # A direct dial can win during backoff or the snapshot. In
+                # that case the queue may already include its live sends.
+                with self._reconnect_lock:
+                    if self.socket is None:
+                        previous_queue = snapshot
             # Only myConnect can tell whether this dial won adoption. A
             # concurrent caller may already have installed a live socket.
             try:
@@ -715,32 +723,28 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
                     self._close_socket_if_current(reconnect_sock)
                 else:
                     reconnect_socket = self.socket
-                    # _start_config() can call _send_to_radio(), which drains self.queue and may
-                    # block on queue space. During reader-thread reconnect this can deadlock
-                    # because queue updates are also processed by the reader thread.
-                    if threading.current_thread() is getattr(self, "_rxThread", None):
-                        dropped = 0
-                        notified = 0
+                    # Only the reader owns this cleanup. A replacement
+                    # can accept sends before myConnect returns.
+                    if previous_queue is not None:
                         drop_reason = (
                             f"Queued send dropped during reconnect for {self.hostname}"
                         )
-                        pending_entries: list[Any] = []
-                        with self._queue_lock:
-                            pending_queue = getattr(self, "queue", None)
-                            if isinstance(pending_queue, dict) and pending_queue:
-                                dropped = len(pending_queue)
-                                pending_entries = list(pending_queue.values())
-                                pending_queue.clear()
-                        for pending_entry in pending_entries:
+                        dropped_entries = (
+                            self._queue_send_runtime._drop_queued_entries_for_reconnect(
+                                previous_queue
+                            )
+                        )
+                        notified = 0
+                        for pending_entry in dropped_entries:
                             with contextlib.suppress(Exception):
                                 if self._notify_pending_sender_failure(
                                     pending_entry, drop_reason
                                 ):
                                     notified += 1
-                        if dropped > 0:
+                        if dropped_entries:
                             logger.warning(
                                 "Dropped %d queued packet(s) before reconnect config on %s (notified=%d)",
-                                dropped,
+                                len(dropped_entries),
                                 self.hostname,
                                 notified,
                             )

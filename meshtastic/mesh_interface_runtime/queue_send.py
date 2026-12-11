@@ -235,6 +235,43 @@ class _QueueSendRuntime:
         """Pop the next sendable queue entry while honoring queue free-space state."""
         return self._pop_for_send()
 
+    def _snapshot_reconnect_queue(self) -> dict[int, mesh_pb2.ToRadio | bool]:
+        """Capture queue ownership before dialing, without holding a lock across I/O."""
+        with self._lock:
+            try:
+                queue = self._get_queue()
+            except AttributeError:
+                return {}
+            return dict(queue) if isinstance(queue, dict) else {}
+
+    def _drop_queued_entries_for_reconnect(
+        self, previous: dict[int, mesh_pb2.ToRadio | bool]
+    ) -> list[mesh_pb2.ToRadio | bool]:
+        """Retire only entries still owned by the pre-dial queue.
+
+        Entries admitted after socket installation can reuse a packet ID.
+        Match by identity before touching their capacity or retry records.
+        Active claims and ACK tracking belong to the send loops. Return
+        dropped entries so the caller can notify waiters outside the lock.
+        """
+        dropped: list[mesh_pb2.ToRadio | bool] = []
+        with self._lock:
+            try:
+                queue = self._get_queue()
+            except AttributeError:
+                return dropped
+            if not isinstance(queue, dict):
+                return dropped
+            for key, entry in previous.items():
+                if queue.get(key) is not entry:
+                    continue
+                del queue[key]
+                self._forget_capacity_state_locked(key)
+                if isinstance(entry, mesh_pb2.ToRadio):
+                    self._managed_sends.pop(id(entry), None)
+                dropped.append(entry)
+        return dropped
+
     def _send_capacity_exempt_packets(
         self,
         *,
