@@ -1004,21 +1004,23 @@ def test_receive_controller_hook_resolution_uses_declared_members(
     iface = _make_iface(monkeypatch)
     original_close = iface.close
 
-    class _DynamicHookOwner:
-        public_hook = staticmethod(lambda: "declared")
-
+    class _SynthesizingHookOwner:
         def __getattr__(self, _name: str) -> object:
-            return lambda: "dynamic"
+            return lambda *_args, **_kwargs: True
+
+    class _DeclaredHookOwner:
+        def _has_ever_connected_session(self) -> bool:
+            return True
 
     try:
         controller = iface._get_receive_recovery_controller()
-        hook = controller._resolve_private_public_callable(
-            _DynamicHookOwner(),
-            private_name="private_hook",
-            public_name="public_hook",
-        )
-        assert hook is not None
-        assert hook() == "declared"
+        controller._session.ever_connected = False
+
+        iface._get_lifecycle_controller = lambda: _SynthesizingHookOwner()
+        assert controller._has_ever_connected_session() is False
+
+        iface._get_lifecycle_controller = lambda: _DeclaredHookOwner()
+        assert controller._has_ever_connected_session() is True
     finally:
         original_close()
 
@@ -1068,17 +1070,17 @@ def test_receive_controller_delegates_to_lifecycle_controller(
             return True
 
         iface._get_lifecycle_controller = lambda: SimpleNamespace(
-            has_ever_connected_session=lambda: True,
-            is_connection_closing=lambda: True,
-            should_run_receive_loop=lambda: True,
-            set_receive_wanted=lambda *, want_receive: lifecycle_calls.append(
+            _has_ever_connected_session=lambda: True,
+            _is_connection_closing=lambda: True,
+            _should_run_receive_loop=lambda: True,
+            _set_receive_wanted=lambda *, want_receive: lifecycle_calls.append(
                 ("set", want_receive)
             ),
-            handle_disconnect=_handle_disconnect,
-            start_receive_thread=lambda *, name, reset_recovery: lifecycle_calls.append(
+            _handle_disconnect=_handle_disconnect,
+            _start_receive_thread=lambda *, name, reset_recovery: lifecycle_calls.append(
                 ("start", (name, reset_recovery))
             ),
-            close=lambda **kwargs: lifecycle_calls.append(
+            _close=lambda **kwargs: lifecycle_calls.append(
                 (
                     "close",
                     (
@@ -2206,7 +2208,7 @@ def test_receive_service_remaining_coordinator_and_snapshot_branches(
         )
         assert (
             BLEReceiveRecoveryController._coordinator_wait_for_event(
-                _coordinator_double(wait_for_event=lambda _event, timeout=None: True),
+                _coordinator_double(_wait_for_event=lambda _event, timeout=None: True),
                 "evt",
                 timeout=0.5,
             )
@@ -2219,26 +2221,27 @@ def test_receive_service_remaining_coordinator_and_snapshot_branches(
 
         assert (
             BLEReceiveRecoveryController._coordinator_check_and_clear_event(
-                _coordinator_double(check_and_clear_event=lambda _event: True),
-                "evt",
-            )
-            is True
-        )
-        assert (
-            BLEReceiveRecoveryController._coordinator_check_and_clear_event(
                 _coordinator_double(_check_and_clear_event=lambda _event: True),
                 "evt",
             )
             is True
         )
+        clear_calls: list[tuple[str, ...]] = []
+        single_clear_calls: list[str] = []
         BLEReceiveRecoveryController._coordinator_clear_event(
-            _coordinator_double(clear_events=lambda *_events: None),
-            "evt",
+            _coordinator_double(
+                _clear_events=lambda *events: clear_calls.append(events),
+                _clear_event=single_clear_calls.append,
+            ),
+            "multi-event",
         )
+        assert clear_calls == [("multi-event",)]
+        assert single_clear_calls == []
         BLEReceiveRecoveryController._coordinator_clear_event(
-            _coordinator_double(clear_event=lambda _event: None),
-            "evt",
+            _coordinator_double(_clear_event=single_clear_calls.append),
+            "single-event",
         )
+        assert single_clear_calls == ["single-event"]
 
         iface._state_manager = SimpleNamespace(is_connecting=lambda: True)
         assert (

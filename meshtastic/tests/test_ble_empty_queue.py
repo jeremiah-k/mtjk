@@ -12,10 +12,10 @@ from meshtastic.interfaces.ble.session_state import BLESessionState
 
 
 class _Coordinator:
-    def wait_for_event(self, _name: str, *, timeout: float) -> bool:
+    def _wait_for_event(self, _name: str, *, timeout: float) -> bool:
         return True
 
-    def clear_event(self, _name: str) -> None:
+    def _clear_event(self, _name: str) -> None:
         pass
 
 
