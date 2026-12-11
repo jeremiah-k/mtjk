@@ -109,6 +109,62 @@ def test_connect_recreates_reader_and_discards_a_partial_frame() -> None:
 
 @pytest.mark.unit
 @pytest.mark.usefixtures("reset_mt_config")
+def test_connect_discards_a_torn_log_line() -> None:
+    """connect() discards a partial device log line from the previous connection."""
+    iface = StreamInterface(noProto=True, connectNow=False)
+    try:
+        iface._provides_own_stream = True  # type: ignore[attr-defined]
+        iface.stream = None
+        iface._rxBuf.extend([START1, START2, 0, 3, 1])
+        iface.cur_log_line = "torn partial li"
+
+        with patch.object(iface, "_start_config"), patch.object(iface, "_reader"):
+            iface.connect()
+        assert not iface._rxBuf
+        assert iface.cur_log_line == ""
+    finally:
+        iface.close()
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_reader_keeps_partial_frame_across_idle_reads() -> None:
+    """An idle read on one stream must not discard a partially received frame."""
+    iface = StreamInterface(noProto=True, connectNow=False)
+    try:
+        read_bytes = iter(
+            [
+                bytes([START1]),
+                bytes([START2]),
+                b"\x00",
+                b"\x01",  # header complete, payload still pending
+                b"",  # idle read between the two frame halves
+                b"Z",  # payload completes the frame
+            ]
+        )
+
+        def _fake_read_bytes(_length: int) -> bytes:
+            try:
+                return next(read_bytes)
+            except StopIteration:
+                iface._wantExit = True
+                return b""
+
+        with (
+            patch.object(iface, "_read_bytes", side_effect=_fake_read_bytes),
+            patch.object(iface, "_handle_from_radio") as handle_from_radio,
+            patch.object(iface, "_disconnected"),
+            patch("meshtastic.stream_interface.time.sleep", lambda _seconds: None),
+        ):
+            iface._reader()
+
+        handle_from_radio.assert_called_once_with(b"Z")
+    finally:
+        iface.close()
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
 def test_write_bytes_raises_on_invalid_written_count() -> None:
     """Lines 293-296: _write_bytes should raise when write() returns non-integer."""
     iface = StreamInterface(noProto=True, connectNow=False)
