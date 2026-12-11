@@ -692,6 +692,16 @@ flows. The meshtastic.cli package remains internal implementation machinery.
   `get_attempt_count` (snake_case).
 - `meshtastic.interfaces.ble.runner.get_zombie_runner_count()` remains
   internal snake_case-only.
+- **Transitional:** BLE collaborator methods currently resolve under both a
+  public and an underscore-prefixed name so test doubles may implement either —
+  `connection._dispatch_public_or_underscore` (11 call sites),
+  `interface._compat_dispatch_callable` / `_compat_get_bool_member` (10 pairs,
+  8 wrappers) and `receive_service._resolve_private_public_callable` (7 sites),
+  plus 7 dual-name alias methods in `connection.py`. This layer is internal, is
+  being collapsed to one canonical method per collaborator, and is **not** a
+  standing exemption: no new dual names.
+- Existing `INTERNAL_COMPAT` entries are unchanged by that work and stay until
+  their status is decided individually.
 
 ## Maintenance Checklist
 
