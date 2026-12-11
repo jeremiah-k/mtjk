@@ -11,13 +11,6 @@ from typing import IO, Any, TypeAlias
 
 from google.protobuf.json_format import MessageToDict
 from google.protobuf.message import Message
-
-try:
-    import print_color  # type: ignore[import-untyped]
-except ImportError:
-    print_color = None
-
-from pubsub import pub
 from tabulate import tabulate
 
 import meshtastic.node
@@ -135,54 +128,6 @@ class NodeView:
     def metadata(self) -> mesh_pb2.DeviceMetadata | None:
         """Return device metadata, or None if not yet received."""
         return self._port.metadata
-
-    def _print_log_line(self, line: str) -> None:
-        """Print a formatted device log line to the configured debug output.
-
-        Parameters
-        ----------
-        line : str
-            The raw log text to print.
-        """
-        debug_out = self._port.debug_out
-        if print_color is not None and debug_out == sys.stdout:
-            if "DEBUG" in line:
-                print_color.print(line, color="cyan")
-            elif "INFO" in line:
-                print_color.print(line, color="white")
-            elif "WARN" in line:
-                print_color.print(line, color="yellow")
-            elif "ERR" in line:
-                print_color.print(line, color="red")
-            else:
-                print_color.print(line)
-        elif callable(debug_out):
-            debug_out(line)
-        elif debug_out is not None and hasattr(debug_out, "write"):
-            debug_out.write(line + "\n")
-
-    def _handle_log_line(self, line: str) -> None:
-        """Publish a device log line to the "meshtastic.log.line" topic, normalizing any trailing newline.
-
-        Parameters
-        ----------
-        line : str
-            Log text received from the device; a trailing newline (if present) is removed before publishing.
-        """
-        if line.endswith("\n"):
-            line = line[:-1]
-
-        pub.sendMessage("meshtastic.log.line", line=line, interface=self._port.facade)
-
-    def _handle_log_record(self, record: mesh_pb2.LogRecord) -> None:
-        """Process a protobuf LogRecord by extracting its message text and handling it as a device log line.
-
-        Parameters
-        ----------
-        record : mesh_pb2.LogRecord
-            Protobuf log record containing the `message` field to be processed.
-        """
-        self._handle_log_line(record.message)
 
     def show_info(self, file: IO[str] | None = None) -> str:
         """Return a human-readable JSON summary of the mesh interface including owner, local node info, metadata, and known nodes.

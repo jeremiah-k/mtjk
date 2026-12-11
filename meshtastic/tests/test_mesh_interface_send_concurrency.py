@@ -376,12 +376,18 @@ def test_print_log_line_and_record_handlers(monkeypatch: pytest.MonkeyPatch) -> 
     assert color_printer.print.call_args_list[1].kwargs["color"] == "white"
     assert color_printer.print.call_args_list[2].kwargs["color"] == "yellow"
     assert color_printer.print.call_args_list[3].kwargs["color"] == "red"
+    assert color_printer.print.call_count == 5
+    assert "color" not in color_printer.print.call_args_list[4].kwargs
 
-    sent_lines: list[str] = []
+    sent_messages: list[tuple[str, dict[str, Any]]] = []
+
+    def _capture_send(topic: str, **kwargs: Any) -> None:
+        sent_messages.append((topic, kwargs))
+
     monkeypatch.setattr(
         mesh_interface_module.pub,  # type: ignore[attr-defined]
         "sendMessage",
-        lambda _topic, **kwargs: sent_lines.append(kwargs["line"]),
+        _capture_send,
     )
     with MeshInterface(noProto=True) as iface:
         iface._handle_log_line("line-with-newline\n")
@@ -389,7 +395,15 @@ def test_print_log_line_and_record_handlers(monkeypatch: pytest.MonkeyPatch) -> 
         record.message = "record-line\n"
         iface._handle_log_record(record)
 
-    assert sent_lines == ["line-with-newline", "record-line"]
+    assert [kwargs["line"] for _topic, kwargs in sent_messages] == [
+        "line-with-newline",
+        "record-line",
+    ]
+    assert [topic for topic, _kwargs in sent_messages] == [
+        "meshtastic.log.line",
+        "meshtastic.log.line",
+    ]
+    assert [kwargs["interface"] for _topic, kwargs in sent_messages] == [iface, iface]
 
 
 @pytest.mark.unit
