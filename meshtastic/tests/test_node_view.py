@@ -5,6 +5,7 @@
 import sys
 import threading
 from io import StringIO
+from typing import cast
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -89,6 +90,38 @@ class TestNormalizeJsonSerializableNodeView:
         assert result == "base64:aGVsbG8="
 
     @pytest.mark.unit
+    def test_normalize_memoryview_node_view(self) -> None:
+        """Test that memoryview payloads are base64-encoded like bytes."""
+        result = _normalize_json_serializable(memoryview(b"hello"))
+        assert result == "base64:aGVsbG8="
+
+    @pytest.mark.unit
+    def test_normalize_message_node_view(self) -> None:
+        """Test that protobuf messages are converted through their JSON dict form."""
+        position = mesh_pb2.Position(latitude_i=374560000)
+
+        result = _normalize_json_serializable(position)
+
+        assert isinstance(result, dict)
+        assert result["latitudeI"] == 374560000
+
+    @pytest.mark.unit
+    def test_normalize_excludes_internal_node_fields(self) -> None:
+        """Test that internal node fields are dropped from nested dictionaries."""
+        data = {
+            "user": {"id": "!1234"},
+            "raw": mesh_pb2.MeshPacket(),
+            "adminSessionPassKey": b"secret",
+        }
+
+        result = _normalize_json_serializable(data)
+
+        assert isinstance(result, dict)
+        assert "raw" not in result
+        assert "adminSessionPassKey" not in result
+        assert result["user"] == {"id": "!1234"}
+
+    @pytest.mark.unit
     def test_normalize_dict_node_view(self) -> None:
         """Test that dict values are recursively normalized."""
         data = {"key": b"value", "num": 42}
@@ -101,6 +134,27 @@ class TestNormalizeJsonSerializableNodeView:
         data = [b"item1", "item2", 42]
         result = _normalize_json_serializable(data)
         assert result == ["base64:aXRlbTE=", "item2", 42]
+
+    @pytest.mark.unit
+    def test_normalize_sequences_node_view(self) -> None:
+        """Test that tuples and sets recurse into JSON lists."""
+        result = _normalize_json_serializable({"items": ("a", 1, {3, 4})})
+
+        assert isinstance(result, dict)
+        normalized_items = cast(list[object], result["items"])
+        assert normalized_items[0] == "a"
+        assert normalized_items[1] == 1
+        assert sorted(cast(list[int], normalized_items[2])) == [3, 4]
+
+    @pytest.mark.unit
+    def test_normalize_unknown_object_node_view(self) -> None:
+        """Test that unsupported objects fall back to their string form."""
+
+        class _Unknown:
+            def __str__(self) -> str:
+                return "unknown-value"
+
+        assert _normalize_json_serializable(_Unknown()) == "unknown-value"
 
     @pytest.mark.unit
     def test_normalize_primitives_node_view(self) -> None:

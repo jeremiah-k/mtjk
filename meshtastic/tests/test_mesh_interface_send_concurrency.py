@@ -832,28 +832,6 @@ def test_logger_visible_info_handler_returns_false_for_disabled_or_high_level() 
 
 
 @pytest.mark.unit
-def test_normalize_json_serializable_handles_sequences_and_unknown_values() -> None:
-    """JSON normalization should recurse through sequences and stringify unknown objects."""
-
-    class _Unknown:
-        def __str__(self) -> str:
-            return "unknown-value"
-
-    normalized = mesh_interface_module._normalize_json_serializable(
-        {"items": ("a", 1, {3, 4})}
-    )
-    assert isinstance(normalized, dict)
-    normalized_items = cast(list[object], normalized["items"])
-    assert normalized_items[0] == "a"
-    assert normalized_items[1] == 1
-    assert sorted(cast(list[int], normalized_items[2])) == [3, 4]
-    assert (
-        mesh_interface_module._normalize_json_serializable(_Unknown())
-        == "unknown-value"
-    )
-
-
-@pytest.mark.unit
 @pytest.mark.usefixtures("reset_mt_config")
 def test_send_traceroute_and_response_rendering(
     monkeypatch: pytest.MonkeyPatch,
