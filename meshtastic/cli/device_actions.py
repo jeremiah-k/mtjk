@@ -27,6 +27,7 @@ import meshtastic.tcp_interface
 import meshtastic.util
 from meshtastic._core_constants import BROADCAST_ADDR, BROADCAST_NUM, LOCAL_ADDR
 from meshtastic._topics import LOCKDOWN_STATUS_TOPIC
+from meshtastic.cli.config_io import _yaml_parse_failure_message
 from meshtastic.cli.context import CliContext, CliExit, _terminate_cli
 from meshtastic.key_verification import STAGE_INITIATE as _KV_STAGE_INITIATE
 from meshtastic.key_verification import STAGE_NO_VERIFY as _KV_STAGE_NO_VERIFY
@@ -60,6 +61,7 @@ POSITION_ALTITUDE_MAX = (1 << 31) - 1
 OTA_REBOOT_WAIT_SECONDS: float = 5.0
 OTA_RETRY_DELAY_SECONDS: float = 2.0
 OTA_MAX_RETRIES: int = 5
+_UI_CONFIG_YAML_PARSE_FAILURE_PREFIX = "ERROR: Failed to parse UI config YAML"
 
 
 @dataclass(frozen=True, slots=True)
@@ -1545,6 +1547,11 @@ def _load_ui_config_document(
 ) -> device_ui_pb2.DeviceUIConfig:
     """Load a DeviceUIConfig from a YAML document.
 
+    A YAML parse failure reports the failing line and column only; PyYAML
+    error strings embed the offending source line, which can carry
+    credentials, so that text is never reproduced in the diagnostic. Read
+    failures keep the exception text because it carries no document content.
+
     Parameters
     ----------
     path : str
@@ -1557,11 +1564,22 @@ def _load_ui_config_document(
     device_ui_pb2.DeviceUIConfig
         Parsed configuration ready to store.
     """
+    yaml_failure_message: str | None = None
     try:
         with open(path, encoding="utf8") as file:
             document = yaml.safe_load(file.read())
-    except (OSError, yaml.YAMLError, UnicodeDecodeError) as exc:
+    except (OSError, UnicodeDecodeError) as exc:
+        # Read failures carry no YAML-parsed document text, so the exception
+        # string is safe to surface.
         _terminate_cli(hooks.cli_exit, f"ERROR: Failed to read UI config: {exc}", 1)
+    except yaml.YAMLError as yaml_error:
+        yaml_failure_message = _yaml_parse_failure_message(
+            yaml_error, prefix=_UI_CONFIG_YAML_PARSE_FAILURE_PREFIX
+        )
+    if yaml_failure_message is not None:
+        # Raised outside the YAML exception scope so exit seams that surface
+        # tracebacks cannot chain the offending document into them.
+        _terminate_cli(hooks.cli_exit, yaml_failure_message, 1)
     if not isinstance(document, dict):
         _terminate_cli(
             hooks.cli_exit, "ERROR: UI config YAML must be a mapping/dictionary.", 1

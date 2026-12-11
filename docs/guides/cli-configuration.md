@@ -2,7 +2,7 @@
 
 `--get` prints the stored value of each requested field or section, including credentials such as `network.wifi_psk` and `security.private_key`. A section read such as `mtjk --get security` also includes its secret-bearing fields. Treat captured or redirected preference output as sensitive. Terminal control characters in preference output are escaped.
 
-Preference-formatting debug messages redact secret values. A preference is secret-bearing when its path is in the maintained secret lists or when its schema metadata marks it sensitive. Frame and packet diagnostics record frame length and payload variant rather than raw bytes or payload digests. Whole protocol messages can still appear in full protocol debug logs, so treat `--debug` logs as sensitive too.
+Preference-formatting debug messages redact secret values. A preference is secret-bearing when its path is in the maintained secret lists or when its schema metadata marks it sensitive. Frame and packet diagnostics record frame length and payload variant rather than raw bytes or payload digests. Whole protocol messages can still appear in full protocol debug logs, so treat `--debug` logs as sensitive too. A malformed YAML configure document or UI config document fails with a location-only diagnostic naming the parse-failure line and column; the document text, which can carry credentials, is never reproduced in either diagnostic.
 
 Embedded `executeCommand` preference reads follow the same output policy, including captured `CommandResult.output` and output callbacks. Use [fresh configuration reads](configuration-reads.md) when an application needs typed values rather than CLI text.
 
