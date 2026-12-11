@@ -1066,21 +1066,16 @@ entrypoints and the warning behavior are unchanged.
 
 **Files:** none in the repo; evidence is a run log.
 
-- [ ] **Step 1: run the hardware BLE smoke lane** against a real device:
-
-```bash
-make smoke1                      # or the BLE-specific smoke target the maintainer prefers
-```
-
-- [ ] **Step 2: exercise, at minimum:** discovery of a real peripheral, connect,
-      a forced reconnect, notification delivery, a management operation (pair/trust),
-      and a clean shutdown.
+- [ ] **Step 1: verify discovery and connect over BLE** with
+      `uv run --locked mtjk --ble-scan` and
+      `uv run --locked mtjk --ble <address-or-UUID> --summary`.
+- [ ] **Step 2: exercise the BLE lifecycle** against a test radio. In a client
+      session with BLE auto-reconnect enabled, confirm a notification is
+      delivered, interrupt the connection, confirm recovery and delivery after
+      reconnect, exercise a management operation, and close the session.
+      Record the platform, adapter, firmware version and observed results.
 - [ ] **Step 3: gate** — record a passing hardware run before merging the BLE
       refactor.
-
-> This step cannot be executed by the agent (no BLE hardware). The branch can be
-> prepared and all software gates run; the smoke gate stays open until the
-> maintainer runs it.
 
 ---
 
