@@ -1090,6 +1090,7 @@ def test_main_onReceive_with_text(
     # Note: Some of this is faked below.
     packet = {
         "to": 4294967295,
+        "from": 999,
         "decoded": {"portnum": "TEXT_MESSAGE_APP", "payload": "hello", "text": "faked"},
         "id": 334776977,
         "hop_limit": 3,
@@ -1104,7 +1105,7 @@ def test_main_onReceive_with_text(
     iface = MagicMock(autospec=SerialInterface)
     iface.__enter__ = MagicMock(return_value=iface)
     iface.__exit__ = MagicMock(return_value=None)
-    iface.myInfo.my_node_num = 4294967295
+    iface.myInfo.my_node_num = 123
 
     with patch("meshtastic.serial_interface.SerialInterface", return_value=iface):
         with caplog.at_level(logging.DEBUG):
@@ -1139,7 +1140,7 @@ def test_main_onReceive_reply_uses_rx_channel(
     }
 
     iface = MagicMock(autospec=SerialInterface)
-    iface.myInfo.my_node_num = 4294967295
+    iface.myInfo.my_node_num = 123
 
     onReceive(packet, iface)
 
@@ -1250,6 +1251,461 @@ def test_main_onReceive_auto_reply_echo_no_reply(
     iface.sendText.assert_not_called()
     out, err = capsys.readouterr()
     assert "Sending reply" not in out
+    assert err == ""
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_main_onReceive_direct_message_sends_directed_ack(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A message addressed to this node gets a fixed acknowledgment addressed to the sender."""
+    args = MagicMock()
+    args.sendtext.return_value = ""
+    args.reply = True
+    args.ch_index = None
+    mt_config.args = args
+
+    packet = {
+        "to": 123,
+        "from": 456,
+        "decoded": {"portnum": "TEXT_MESSAGE_APP", "text": "private hello"},
+        "channel": 0,
+        "rxSnr": 6.0,
+        "hopLimit": 3,
+    }
+
+    iface = MagicMock(autospec=SerialInterface)
+    iface.myInfo.my_node_num = 123
+
+    onReceive(packet, iface)
+
+    iface.sendText.assert_called_once_with(
+        main_module._DIRECT_MESSAGE_ACK_TEXT, destinationId=456, channelIndex=0
+    )
+    sent_text = iface.sendText.call_args[0][0]
+    assert "private hello" not in sent_text
+    out, err = capsys.readouterr()
+    assert "Received direct message on channel 0. Sending acknowledgment to 456" in out
+    assert err == ""
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_main_onReceive_direct_message_other_channel_filtered(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """With --ch-index set, direct messages on a different channel are ignored."""
+    args = MagicMock()
+    args.sendtext.return_value = ""
+    args.reply = True
+    args.ch_index = 1
+    mt_config.args = args
+
+    packet = {
+        "to": 123,
+        "from": 456,
+        "decoded": {"portnum": "TEXT_MESSAGE_APP", "text": "hello"},
+        "channel": 5,
+        "rxSnr": 6.0,
+        "hopLimit": 3,
+    }
+
+    iface = MagicMock(autospec=SerialInterface)
+    iface.myInfo.my_node_num = 123
+
+    onReceive(packet, iface)
+
+    iface.sendText.assert_not_called()
+    out, err = capsys.readouterr()
+    assert "Ignored message on channel 5" in out
+    assert err == ""
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_main_onReceive_broadcast_message_keeps_channel_reply(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Broadcast-addressed text keeps the quoted reply on the receiving channel."""
+    args = MagicMock()
+    args.sendtext.return_value = ""
+    args.reply = True
+    args.ch_index = None
+    mt_config.args = args
+
+    packet = {
+        "to": 4294967295,
+        "from": 999,
+        "decoded": {"portnum": "TEXT_MESSAGE_APP", "text": "hello"},
+        "channel": 0,
+        "rxSnr": 6.0,
+        "hopLimit": 3,
+    }
+
+    iface = MagicMock(autospec=SerialInterface)
+    iface.myInfo.my_node_num = 123
+
+    onReceive(packet, iface)
+
+    iface.sendText.assert_called_once_with(
+        "got msg 'hello' with rxSnr: 6.0 and hopLimit: 3", channelIndex=0
+    )
+    assert "destinationId" not in iface.sendText.call_args[1]
+    out, err = capsys.readouterr()
+    assert "Received channel 0. Sending reply" in out
+    assert err == ""
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_main_onReceive_unrelated_destination_no_reply(
+    caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Text addressed to another node produces no reply and no output."""
+    args = MagicMock()
+    args.sendtext.return_value = ""
+    args.reply = True
+    args.ch_index = None
+    mt_config.args = args
+
+    packet = {
+        "to": 777,
+        "from": 456,
+        "decoded": {"portnum": "TEXT_MESSAGE_APP", "text": "overheard hello"},
+        "channel": 0,
+        "rxSnr": 6.0,
+        "hopLimit": 3,
+    }
+
+    iface = MagicMock(autospec=SerialInterface)
+    iface.myInfo.my_node_num = 123
+
+    with caplog.at_level(logging.DEBUG):
+        onReceive(packet, iface)
+
+    iface.sendText.assert_not_called()
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err == ""
+    assert "addressed to another node" in caplog.text
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+@pytest.mark.parametrize("bad_source", ["456", True, None, 0, 1, 3])
+def test_main_onReceive_invalid_source_no_reply(
+    bad_source: object, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Non-integer, boolean, or reserved source ids fail closed without a reply."""
+    args = MagicMock()
+    args.sendtext.return_value = ""
+    args.reply = True
+    args.ch_index = None
+    mt_config.args = args
+
+    packet = {
+        "to": 123,
+        "from": bad_source,
+        "decoded": {"portnum": "TEXT_MESSAGE_APP", "text": "hello"},
+        "channel": 0,
+        "rxSnr": 6.0,
+        "hopLimit": 3,
+    }
+
+    iface = MagicMock(autospec=SerialInterface)
+    iface.myInfo.my_node_num = 123
+
+    onReceive(packet, iface)
+
+    iface.sendText.assert_not_called()
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err == ""
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_main_onReceive_lowest_replyable_source_gets_ack(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The lowest unreserved node number is acknowledged directly to its sender."""
+    args = MagicMock()
+    args.sendtext.return_value = ""
+    args.reply = True
+    args.ch_index = None
+    mt_config.args = args
+
+    packet = {
+        "to": 123,
+        "from": 4,
+        "decoded": {"portnum": "TEXT_MESSAGE_APP", "text": "hello"},
+        "channel": 0,
+        "rxSnr": 6.0,
+        "hopLimit": 3,
+    }
+
+    iface = MagicMock(autospec=SerialInterface)
+    iface.myInfo.my_node_num = 123
+
+    onReceive(packet, iface)
+
+    iface.sendText.assert_called_once_with(
+        main_module._DIRECT_MESSAGE_ACK_TEXT, destinationId=4, channelIndex=0
+    )
+    out, err = capsys.readouterr()
+    assert "Sending acknowledgment to 4" in out
+    assert err == ""
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_main_onReceive_broadcast_from_reserved_source_no_reply(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A broadcast message sourced from a reserved node number is not answered."""
+    args = MagicMock()
+    args.sendtext.return_value = ""
+    args.reply = True
+    args.ch_index = None
+    mt_config.args = args
+
+    packet = {
+        "to": 4294967295,
+        "from": 2,
+        "decoded": {"portnum": "TEXT_MESSAGE_APP", "text": "hello"},
+        "channel": 0,
+        "rxSnr": 6.0,
+        "hopLimit": 3,
+    }
+
+    iface = MagicMock(autospec=SerialInterface)
+    iface.myInfo.my_node_num = 123
+
+    onReceive(packet, iface)
+
+    iface.sendText.assert_not_called()
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err == ""
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+@pytest.mark.parametrize("bad_destination", ["123", True, None])
+def test_main_onReceive_invalid_destination_no_reply(
+    bad_destination: object, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Non-integer or boolean destination ids fail closed without a reply."""
+    args = MagicMock()
+    args.sendtext.return_value = ""
+    args.reply = True
+    args.ch_index = None
+    mt_config.args = args
+
+    packet = {
+        "to": bad_destination,
+        "from": 456,
+        "decoded": {"portnum": "TEXT_MESSAGE_APP", "text": "hello"},
+        "channel": 0,
+        "rxSnr": 6.0,
+        "hopLimit": 3,
+    }
+
+    iface = MagicMock(autospec=SerialInterface)
+    iface.myInfo.my_node_num = 123
+
+    onReceive(packet, iface)
+
+    iface.sendText.assert_not_called()
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err == ""
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_main_onReceive_self_directed_packet_no_self_ack(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A packet sourced from our own node number is never acknowledged."""
+    args = MagicMock()
+    args.sendtext.return_value = ""
+    args.reply = True
+    args.ch_index = None
+    mt_config.args = args
+
+    packet = {
+        "to": 123,
+        "from": 123,
+        "decoded": {"portnum": "TEXT_MESSAGE_APP", "text": "self hello"},
+        "channel": 0,
+        "rxSnr": 6.0,
+        "hopLimit": 3,
+    }
+
+    iface = MagicMock(autospec=SerialInterface)
+    iface.myInfo.my_node_num = 123
+
+    onReceive(packet, iface)
+
+    iface.sendText.assert_not_called()
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err == ""
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_main_onReceive_missing_identity_no_reply(
+    caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Without local node identity, no reply is sent."""
+    args = MagicMock()
+    args.sendtext.return_value = ""
+    args.reply = True
+    args.ch_index = None
+    mt_config.args = args
+
+    packet = {
+        "to": 123,
+        "from": 456,
+        "decoded": {"portnum": "TEXT_MESSAGE_APP", "text": "hello"},
+        "channel": 0,
+        "rxSnr": 6.0,
+        "hopLimit": 3,
+    }
+
+    iface = MagicMock(autospec=SerialInterface)
+    iface.myInfo = None
+
+    with caplog.at_level(logging.DEBUG):
+        onReceive(packet, iface)
+
+    iface.sendText.assert_not_called()
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err == ""
+    assert "local node identity is unavailable" in caplog.text
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_main_onReceive_acknowledgment_echo_no_reply(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The fixed acknowledgment text is dropped by the shared echo prefix guard."""
+    args = MagicMock()
+    args.sendtext.return_value = ""
+    args.reply = True
+    args.ch_index = None
+    mt_config.args = args
+
+    assert main_module._DIRECT_MESSAGE_ACK_TEXT.startswith("got msg '")
+
+    packet = {
+        "to": 123,
+        "from": 456,
+        "decoded": {
+            "portnum": "TEXT_MESSAGE_APP",
+            "text": main_module._DIRECT_MESSAGE_ACK_TEXT,
+        },
+        "channel": 0,
+        "rxSnr": 6.0,
+        "hopLimit": 3,
+    }
+
+    iface = MagicMock(autospec=SerialInterface)
+    iface.myInfo.my_node_num = 123
+
+    onReceive(packet, iface)
+
+    iface.sendText.assert_not_called()
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err == ""
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_main_onReceive_two_reply_peers_converge(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Two --reply peers exchange at most one acknowledgment per original message."""
+    args = MagicMock()
+    args.sendtext.return_value = ""
+    args.reply = True
+    args.ch_index = None
+    mt_config.args = args
+
+    peer_a = MagicMock(autospec=SerialInterface)
+    peer_a.myInfo.my_node_num = 111
+    peer_b = MagicMock(autospec=SerialInterface)
+    peer_b.myInfo.my_node_num = 222
+
+    original = {
+        "to": 222,
+        "from": 111,
+        "decoded": {"portnum": "TEXT_MESSAGE_APP", "text": "hello mesh"},
+        "channel": 0,
+        "rxSnr": 6.0,
+        "hopLimit": 3,
+    }
+    onReceive(original, peer_b)
+
+    peer_b.sendText.assert_called_once_with(
+        main_module._DIRECT_MESSAGE_ACK_TEXT, destinationId=111, channelIndex=0
+    )
+
+    acknowledgment = {
+        "to": 111,
+        "from": 222,
+        "decoded": {
+            "portnum": "TEXT_MESSAGE_APP",
+            "text": main_module._DIRECT_MESSAGE_ACK_TEXT,
+        },
+        "channel": 0,
+        "rxSnr": 6.0,
+        "hopLimit": 3,
+    }
+    onReceive(acknowledgment, peer_a)
+
+    peer_a.sendText.assert_not_called()
+    out, err = capsys.readouterr()
+    assert err == ""
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_main_onReceive_long_unicode_direct_message_fixed_ack(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A long Unicode direct message still gets the same short fixed acknowledgment."""
+    args = MagicMock()
+    args.sendtext.return_value = ""
+    args.reply = True
+    args.ch_index = None
+    mt_config.args = args
+
+    packet = {
+        "to": 123,
+        "from": 456,
+        "decoded": {"portnum": "TEXT_MESSAGE_APP", "text": "\U0001f6f0" * 4000},
+        "channel": 0,
+        "rxSnr": 6.0,
+        "hopLimit": 3,
+    }
+
+    iface = MagicMock(autospec=SerialInterface)
+    iface.myInfo.my_node_num = 123
+
+    onReceive(packet, iface)
+
+    sent_text = iface.sendText.call_args[0][0]
+    assert sent_text == main_module._DIRECT_MESSAGE_ACK_TEXT
+    assert len(sent_text) < 64
+    out, err = capsys.readouterr()
+    assert "Sending acknowledgment to 456" in out
     assert err == ""
 
 

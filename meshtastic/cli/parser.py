@@ -988,7 +988,10 @@ def addRemoteActionArgs(parser: argparse.ArgumentParser) -> argparse.ArgumentPar
     group.add_argument(
         "--reply",
         help="Reply to received messages on the channel they were received. "
-        "If '--ch-index' is set, only messages on that channel are replied to.",
+        "A message addressed to this node gets a short acknowledgment addressed "
+        "to its sender; a broadcast message gets a quoted reply on the channel "
+        "it arrived on. If '--ch-index' is set, only messages on that channel "
+        "are replied to. Directed delivery is not a confidentiality guarantee.",
         action="store_true",
     )
 
