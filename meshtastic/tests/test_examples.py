@@ -88,15 +88,13 @@ def test_examples_example_config_yaml_is_valid() -> None:
 
     owner = config.get("owner")
     owner_short = config.get("owner_short")
-    channel_url = config.get("channel_url")
     assert isinstance(owner, str), "owner should be a string"
     assert owner.strip(), "owner should not be empty/whitespace"
     assert isinstance(owner_short, str), "owner_short should be a string"
     assert owner_short.strip(), "owner_short should not be empty/whitespace"
-    assert isinstance(channel_url, str), "channel_url should be a string"
-    assert channel_url.startswith(
-        "https://meshtastic.org/e/#"
-    ), f"channel_url should start with the Meshtastic share URL, got: {channel_url}"
+    assert (
+        "channel_url" not in config
+    ), "channel provisioning belongs in a separate step, not the settings sample"
     assert "ownerShort" not in config
     assert "channelUrl" not in config
 
@@ -110,9 +108,14 @@ def test_examples_example_config_yaml_is_valid() -> None:
     assert "fixed_pin" not in bluetooth_cfg
     assert "fixedPin" not in bluetooth_cfg
 
-    device_cfg = _require_mapping(config_section.get("device"), label="config.device")
-    assert isinstance(device_cfg.get("serial_enabled"), bool)
-    assert "serialEnabled" not in device_cfg
+    assert (
+        "device" not in config_section
+    ), "config.device carries deprecated fields; use config.security instead"
+    security_cfg = _require_mapping(
+        config_section.get("security"), label="config.security"
+    )
+    assert isinstance(security_cfg.get("serial_enabled"), bool)
+    assert "serialEnabled" not in security_cfg
 
     display_cfg = _require_mapping(
         config_section.get("display"), label="config.display"
@@ -140,8 +143,15 @@ def test_examples_example_config_yaml_is_valid() -> None:
     position_cfg = _require_mapping(
         config_section.get("position"), label="config.position"
     )
-    assert isinstance(position_cfg.get("gps_enabled"), bool)
-    _require_int_strict(position_cfg.get("gps_attempt_time"), label="gps_attempt_time")
+    gps_mode = position_cfg.get("gps_mode")
+    assert isinstance(gps_mode, str), "gps_mode should be a GpsMode enum name"
+    assert gps_mode, "gps_mode should not be empty"
+    assert (
+        "gps_enabled" not in position_cfg
+    ), "position.gps_enabled is deprecated; use position.gps_mode"
+    assert (
+        "gps_attempt_time" not in position_cfg
+    ), "position.gps_attempt_time is deprecated; broadcast intervals cover it"
     _require_int_strict(
         position_cfg.get("gps_update_interval"), label="gps_update_interval"
     )
@@ -151,7 +161,6 @@ def test_examples_example_config_yaml_is_valid() -> None:
     _require_int_strict(position_cfg.get("position_flags"), label="position_flags")
     assert isinstance(position_cfg.get("position_broadcast_smart_enabled"), bool)
     assert "gpsEnabled" not in position_cfg
-    assert "gpsAttemptTime" not in position_cfg
     assert "gpsUpdateInterval" not in position_cfg
     assert "positionBroadcastSecs" not in position_cfg
     assert "positionFlags" not in position_cfg

@@ -1,16 +1,44 @@
 # example config using camelCase keys
+# Provision channels in a separate step (--seturl or a document whose only
+# write is channelUrl); see docs/guides/cli-configuration.md.
 owner: Bob TBeam
 ownerShort: BOB
 
-channelUrl: https://www.meshtastic.org/d/#CgUYAyIBAQ
+canned_messages: Hi|Bye|Yes|No|Ok
+ringtone: 24:d=32,o=5,b=565:f6,p,f6,4p,p,f6,p,f6,2p,p,b6,p,b6,p,b6,p,b6,p,b6,p,b,p,b,p,b,p,b,p,b,p,b,p,b,p,b,1p.,2p.,p
 
 location:
   lat: 35.88888
   lon: -93.88888
   alt: 304
 
-userPrefs:
-  region: 1
-  isAlwaysPowered: "true"
-  screenOnSecs: 31536000
-  waitBluetoothSecs: 31536000
+config:
+  bluetooth:
+    enabled: true
+  security:
+    serialEnabled: true
+  display:
+    screenOnSecs: 600
+  lora:
+    region: US
+    hopLimit: 3
+    txEnabled: true
+    txPower: 30
+  network:
+    ntpServer: 0.pool.ntp.org
+  position:
+    gpsMode: ENABLED
+    gpsUpdateInterval: 120
+    positionBroadcastSecs: 900
+    positionBroadcastSmartEnabled: true
+    positionFlags: 3
+  power:
+    waitBluetoothSecs: 60
+    lsSecs: 300
+    minWakeSecs: 10
+    sdsSecs: 4294967295 # UINT32_MAX disables super deep sleep
+
+module_config:
+  telemetry:
+    deviceUpdateInterval: 900
+    environmentUpdateInterval: 900

@@ -696,15 +696,16 @@ def test_smokevirt_configure() -> None:
     assert re.match(r"Connected to radio", out)
     assert re.search("^Setting device owner to Bob TBeam", out, re.MULTILINE)
     assert re.search("^Fixing altitude at 304 meters", out, re.MULTILINE)
-    assert re.search("^Fixing latitude at 35.8", out, re.MULTILINE)
-    assert re.search("^Fixing longitude at -93.8", out, re.MULTILINE)
-    assert re.search("^Setting device position", out, re.MULTILINE)
-    assert re.search("^Set region to 1", out, re.MULTILINE)
-    assert re.search("^Set is_always_powered to true", out, re.MULTILINE)
-    assert re.search("^Set send_owner_interval to 2", out, re.MULTILINE)
-    assert re.search("^Set screen_on_secs to 31536000", out, re.MULTILINE)
-    assert re.search("^Set wait_bluetooth_secs to 31536000", out, re.MULTILINE)
-    assert re.search("^Writing modified preferences to device", out, re.MULTILINE)
+    assert re.search(r"^Fixing latitude at 35\.88888", out, re.MULTILINE)
+    assert re.search(r"^Fixing longitude at -93\.88888", out, re.MULTILINE)
+    assert "Setting device position" in out
+    assert "Set lora.region to US" in out
+    assert "Set display.screen_on_secs to 600" in out
+    assert "Set power.wait_bluetooth_secs to 60" in out
+    assert (
+        "Configuration transaction committed. Device may reboot to apply changes."
+        in out
+    )
     assert return_value == 0
     # pause for the radio
     time.sleep(PAUSE_AFTER_REBOOT)
@@ -730,7 +731,9 @@ def test_smokevirt_export_config_and_restore_round_trip(tmp_path: Path) -> None:
     )
     assert re.match(r"Connected to radio", configure_out)
     assert re.search(
-        r"Writing modified configuration to device", configure_out, re.MULTILINE
+        r"Configuration transaction committed\. Device may reboot to apply changes\.",
+        configure_out,
+        re.MULTILINE,
     )
     assert configure_return == 0
     time.sleep(PAUSE_AFTER_REBOOT)
