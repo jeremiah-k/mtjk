@@ -609,6 +609,54 @@ Preferred fields for current values are `average_mA`, `max_mA`, and `min_mA`.
 | `meshtastic.remote_hardware`                  | `onGPIOreceive()`    | `onGPIOReceive()` |
 | `meshtastic.supported_device.SupportedDevice` | `usb_ids` property   | `usbIds` property |
 
+## Maintained Public Names (Non-Alias)
+
+These are historical primary names, not aliases. They are maintained as-is:
+none carries a compatibility marker and none is a rename target. New maintained
+public names that are not aliases belong here.
+
+### `meshtastic.util`
+
+`stripnl`, `channel_hash`, `generate_channel_hash`, `hexstr`, `ipstr`,
+`readnet_u16`, `convert_mac_addr`, `snake_to_camel`, `camel_to_snake`,
+`detect_supported_devices`, `detect_windows_needs_driver`,
+`eliminate_duplicate_port`, `is_windows11`, `get_unique_vendor_ids`,
+`get_devices_with_vendor_id`, `active_ports_on_supported_devices`,
+`check_if_newer_version`.
+
+### BLE facade export lists
+
+`meshtastic.interfaces.ble.__all__` and the `meshtastic.ble_interface.__all__`
+that mirrors it are both maintained and must stay in sync:
+
+- classes: `BLEInterface`, `BLEClient`, `BLEConfig`;
+- typed errors: `MeshtasticBLEError`, `BLEDiscoveryError`,
+  `BLEDeviceNotFoundError`, `BLEConnectionSuppressedError`,
+  `BLEConnectionTimeoutError`, `BLEAddressMismatchError`,
+  `BLEDBusTransportError`;
+- UUID constants: `SERVICE_UUID`, `TORADIO_UUID`, `FROMRADIO_UUID`,
+  `FROMNUM_UUID`, `LEGACY_LOGRADIO_UUID`, `LOGRADIO_UUID`;
+- error-message constants: `ERROR_TIMEOUT`, `ERROR_MULTIPLE_DEVICES`,
+  `ERROR_READING_BLE`, `ERROR_NO_PERIPHERAL_FOUND`, `ERROR_WRITING_BLE`,
+  `ERROR_CONNECTION_FAILED`, `ERROR_NO_PERIPHERALS_FOUND`,
+  `BLECLIENT_ERROR_ASYNC_TIMEOUT`;
+- `logger` (legacy export) and `sanitize_address`.
+
+`meshtastic.ble_interface` additionally re-exports the legacy Bleak names listed
+in the BLE tables above.
+
+### Other public names
+
+`meshtastic.admin_response.contract_for_admin_request`,
+`meshtastic.region_presets.decode_region_preset_map`,
+`meshtastic.__main__.main` and `meshtastic.__main__.common`, the
+`meshtastic.analysis.__main__` helpers (`get_pmon_raises`, `get_board_info`,
+`choose_power_column`, `create_argparser`, `create_dash`, `main`), the
+`meshtastic.slog.slog` module attributes `log_defs` and `log_regex`, and the
+`meshtastic.interface_proxy` module functions (`serve`, `bridge`,
+`run_tcp_proxy`, `run_single_endpoint`, `connect_upstream`,
+`parse_tcp_endpoint`, `validate_payload`, `frame`).
+
 ## Fresh configuration reads
 
 Node.readConfig, Node.readModuleConfig, and Node.readPreference are public
@@ -661,6 +709,9 @@ When adding/changing compatibility behavior:
 6. Run full project checks as documented in `docs/contributing.md`.
 7. If a compatibility symbol is listed in both BLE status and module-mapping
    tables, update both entries in the same change to keep inventories aligned.
+8. New maintained public names that are not aliases belong in
+   _Maintained Public Names (Non-Alias)_; markers apply only to maintained
+   public compatibility names.
 
 ## Structured node queries
 
