@@ -1,11 +1,48 @@
 """Node data processing utilities for filtering, sorting, and extraction."""
 
 import math
+from collections.abc import Iterator
 from typing import Any
 
 from google.protobuf.descriptor import Descriptor
 
+from meshtastic._core_constants import NODE_NUM_MASK
 from meshtastic.protobuf import mesh_pb2, telemetry_pb2
+
+
+def iter_node_addresses(
+    nodes: dict[str, dict[str, Any]] | None,
+) -> Iterator[tuple[int, str]]:
+    """Yield usable number and ID pairs in database order.
+
+    The caller must hold the node database lock while consuming the iterator,
+    because the mapping is read live.
+    """
+    if not nodes:
+        return
+    for node in nodes.values():
+        if not isinstance(node, dict):
+            continue
+        number = node.get("num")
+        user = node.get("user")
+        if not isinstance(number, int) or isinstance(number, bool):
+            continue
+        node_id = user.get("id") if isinstance(user, dict) else None
+        if isinstance(node_id, str) and node_id:
+            yield number, node_id
+
+
+def node_id_for_num_suffix(
+    nodes: dict[str, dict[str, Any]] | None, suffix: int
+) -> str | None:
+    """Return the first node ID whose masked node number equals ``suffix``.
+
+    The caller must hold the node database lock for the whole scan.
+    """
+    for number, node_id in iter_node_addresses(nodes):
+        if (number & NODE_NUM_MASK) == suffix:
+            return node_id
+    return None
 
 
 def extract_node_field_value(node_dict: dict[str, Any], field_path: str) -> Any:

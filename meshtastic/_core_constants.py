@@ -21,6 +21,9 @@ LOCAL_ADDR = "^local"
 BROADCAST_NUM: int = 0xFFFFFFFF
 """Numeric broadcast node identifier."""
 
+NODE_NUM_MASK: int = 0xFFFF
+"""Bitmask selecting the low 16 bits of a node number."""
+
 BROADCAST_ADDR = "^all"
 """Special destination identifier for broadcast traffic."""
 

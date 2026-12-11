@@ -4,14 +4,18 @@ import argparse
 import logging
 import re
 import sys
-from collections.abc import Generator
+import threading
+from collections.abc import Generator, Iterator
 from contextlib import contextmanager
+from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import MagicMock
 
 import pytest
 
 from meshtastic import mt_config
 
+from .. import tunnel as tunnel_module
 from ..mesh_interface import MeshInterface
 from ..protobuf import mesh_pb2, portnums_pb2
 from ..tcp_interface import TCPInterface
@@ -21,6 +25,9 @@ pytestmark = pytest.mark.usefixtures("platform_socket_mocks")
 
 # Custom logging level for trace-level logs
 LOG_TRACE = 5
+
+# Generous budget used only to detect a stalled coordinator thread in tests.
+_COORDINATION_TIMEOUT_SECONDS = 5.0
 
 
 @pytest.fixture(autouse=True)
@@ -47,6 +54,65 @@ def _managed_tunnel(iface: MeshInterface) -> Generator[Tunnel, None, None]:
         yield tun
     finally:
         tun.close()
+
+
+def _lock_is_held(lock: threading.Lock) -> bool:
+    """Return whether a non-reentrant lock is currently held by any thread."""
+    acquired = lock.acquire(blocking=False)
+    if acquired:
+        lock.release()
+    return not acquired
+
+
+class _LockAwareNodeMap:
+    """Node mapping double that only iterates under the node database lock.
+
+    Iteration walks the live dictionary, so an interleaved insertion raises
+    the same RuntimeError the receive path can trigger against the real
+    mapping, and every read first requires the database lock the production
+    scan must hold.
+    """
+
+    def __init__(self, lock: threading.Lock) -> None:
+        """Store the database lock the scan is expected to hold."""
+        self._lock = lock
+        self._entries: dict[str, dict[str, Any]] = {}
+        self.iteration_started = threading.Event()
+
+    def seed(self, entries: dict[str, dict[str, Any]]) -> None:
+        """Populate the mapping before the tunnel resolves destinations."""
+        self._entries = dict(entries)
+
+    def insert(self, key: str, node: dict[str, Any]) -> None:
+        """Insert one entry while holding the database lock."""
+        with self._lock:
+            self._entries[key] = node
+
+    def __bool__(self) -> bool:
+        """Report whether the mapping contains node records."""
+        return bool(self._entries)
+
+    def values(self) -> Iterator[dict[str, Any]]:
+        """Iterate the live mapping, requiring the database lock to be held."""
+        if not _lock_is_held(self._lock):
+            raise AssertionError(
+                "nodes.values() scanned without the node database lock held"
+            )
+        self.iteration_started.set()
+        return iter(self._entries.values())
+
+
+def _tunnel_iface_with_node_map(
+    node_map: _LockAwareNodeMap,
+    lock: threading.Lock,
+) -> SimpleNamespace:
+    """Build a minimal no-proto interface double around a node mapping double."""
+    return SimpleNamespace(
+        myInfo=SimpleNamespace(my_node_num=1),
+        nodes=node_map,
+        noProto=True,
+        _node_db_lock=lock,
+    )
 
 
 @pytest.mark.unit
@@ -575,6 +641,171 @@ def test_ip_to_node_id_skips_nodes_without_integer_num(
     with _managed_tunnel(iface) as tun:
         iface.nodes = {"!bad": {"num": "not-an-int", "user": {"id": "!bad"}}}
         assert tun._ip_to_node_id(b"\x00\x00\x12\x34") is None
+
+
+@pytest.mark.unit
+def test_tunnel_startup_snapshots_valid_addresses_before_logging(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Startup and adapter lookup skip malformed records and log outside the lock."""
+    lock = threading.Lock()
+    nodes = _LockAwareNodeMap(lock)
+    nodes.seed(
+        {
+            "missing": {"num": 0x1234},
+            "invalid": {"num": 0x1234, "user": None},
+            "boolean": {"num": True, "user": {"id": "!bad"}},
+            "valid": {"num": 0x1234, "user": {"id": "!valid"}},
+        }
+    )
+    iface = _tunnel_iface_with_node_map(nodes, lock)
+    logged: list[tuple[object, ...]] = []
+
+    def record(message: str, *args: object) -> None:
+        """Capture member logs and require lock-free logging."""
+        assert not _lock_is_held(lock)
+        if message.startswith("Node "):
+            logged.append(args)
+
+    monkeypatch.setattr(tunnel_module.logger, "info", record)
+    tun = Tunnel(iface)
+    try:
+        assert logged == [("!valid", "10.115.18.52")]
+        assert tun._ip_to_node_id(bytes([10, 115, 18, 52])) == "!valid"
+    finally:
+        tun.close()
+
+
+@pytest.mark.unit
+def test_tunnel_accepts_static_adapter_without_database_lock() -> None:
+    """An adapter with a static map needs no private MeshInterface methods."""
+    iface = SimpleNamespace(
+        myInfo=SimpleNamespace(my_node_num=1),
+        nodes={"peer": {"num": 42, "user": {"id": "!peer"}}},
+        noProto=True,
+    )
+    tun = Tunnel(iface)
+    try:
+        assert tun._ip_to_node_id(bytes([10, 115, 0, 42])) == "!peer"
+    finally:
+        tun.close()
+
+
+@pytest.mark.unit
+def test_ip_to_node_id_scans_nodes_under_database_lock(
+    iface_with_nodes: MeshInterface,
+) -> None:
+    """Destination resolution must scan the node mapping under the database lock."""
+    iface = iface_with_nodes
+    iface.noProto = True
+    lock = threading.Lock()
+    node_map = _LockAwareNodeMap(lock)
+    cast(Any, iface).nodes = node_map
+    cast(Any, iface)._node_db_lock = lock
+    tun = Tunnel(iface)
+    try:
+        node_map.seed({"!first": {"num": 0xABCD1234, "user": {"id": "!first"}}})
+        assert tun._ip_to_node_id(b"\x00\x00\x12\x34") == "!first"
+    finally:
+        tun.close()
+
+
+@pytest.mark.unit
+def test_ip_to_node_id_resolves_from_snapshot_under_concurrent_insert(
+    iface_with_nodes: MeshInterface,
+) -> None:
+    """Resolution reflects the snapshot taken during the locked database scan."""
+    iface = iface_with_nodes
+    iface.noProto = True
+    lock = threading.Lock()
+    node_map = _LockAwareNodeMap(lock)
+    cast(Any, iface).nodes = node_map
+    cast(Any, iface)._node_db_lock = lock
+    tun = Tunnel(iface)
+    update_applied = threading.Event()
+
+    def _insert_colliding_node() -> None:
+        """Insert a same-suffix node once the scan has released the lock."""
+        if node_map.iteration_started.wait(timeout=_COORDINATION_TIMEOUT_SECONDS):
+            node_map.insert("!second", {"num": 0xFEED1234, "user": {"id": "!second"}})
+            update_applied.set()
+
+    coordinator = threading.Thread(target=_insert_colliding_node)
+    try:
+        node_map.seed({"!first": {"num": 0xABCD1234, "user": {"id": "!first"}}})
+        coordinator.start()
+        resolved = tun._ip_to_node_id(b"\x00\x00\x12\x34")
+        assert update_applied.wait(
+            timeout=_COORDINATION_TIMEOUT_SECONDS
+        ), "coordinated insert never completed"
+        assert resolved == "!first"
+    finally:
+        coordinator.join(timeout=_COORDINATION_TIMEOUT_SECONDS)
+        tun.close()
+
+
+@pytest.mark.unit
+def test_ip_to_node_id_first_matching_suffix_wins(
+    iface_with_nodes: MeshInterface,
+) -> None:
+    """The first inserted node wins when low 16 address bits collide."""
+    iface = iface_with_nodes
+    iface.noProto = True
+    with _managed_tunnel(iface) as tun:
+        iface.nodes = {
+            "!earlier": {"num": 0x00001234, "user": {"id": "!earlier"}},
+            "!later": {"num": 0xFFFF1234, "user": {"id": "!later"}},
+        }
+        assert tun._ip_to_node_id(b"\x00\x00\x12\x34") == "!earlier"
+
+
+@pytest.mark.unit
+def test_ip_to_node_id_continues_past_match_without_valid_user_id(
+    iface_with_nodes: MeshInterface,
+) -> None:
+    """A matching node without a usable user payload does not hide later matches."""
+    iface = iface_with_nodes
+    iface.noProto = True
+    with _managed_tunnel(iface) as tun:
+        iface.nodes = {
+            "!no_user": {"num": 0x00003344},
+            "!valid": {"num": 0xAABB3344, "user": {"id": "!valid"}},
+        }
+        assert tun._ip_to_node_id(b"\x00\x00\x33\x44") == "!valid"
+
+
+@pytest.mark.unit
+def test_send_packet_resolves_and_sends_outside_both_locks() -> None:
+    """Database resolution and sendData must run with both tunnel locks free."""
+    database_lock = threading.Lock()
+    lookup_lock_states: list[bool] = []
+    send_lock_states: list[tuple[bool, bool]] = []
+
+    def _fake_node_id_for_num_suffix(suffix: int) -> str | None:
+        """Record the tunnel lock state visible while resolving the destination."""
+        _ = suffix
+        lookup_lock_states.append(_lock_is_held(database_lock))
+        return "!resolved"
+
+    def _recording_send(*args: Any, **kwargs: Any) -> None:
+        """Record both lock states visible while the transport send runs."""
+        _ = (args, kwargs)
+        send_lock_states.append(
+            (_lock_is_held(database_lock), _lock_is_held(tunnel_module._tunnel_lock))
+        )
+
+    node_map = _LockAwareNodeMap(database_lock)
+    iface = _tunnel_iface_with_node_map(node_map, database_lock)
+    iface._node_id_for_num_suffix = _fake_node_id_for_num_suffix
+    iface.sendData = _recording_send
+    tun = Tunnel(iface)
+    try:
+        tun._send_packet(b"\x00\x00\x12\x34", b"payload")
+    finally:
+        tun.close()
+
+    assert lookup_lock_states == [False]
+    assert send_lock_states == [(False, False)]
 
 
 @pytest.mark.unit
