@@ -49,16 +49,6 @@ def _is_named_admin_channel_name(channel_name: str) -> bool:
     return channel_name.lower() == NAMED_ADMIN_CHANNEL_NAME
 
 
-def _ordered_admin_indexes(*indexes: int | None) -> list[int]:
-    """Return unique non-None admin channel indexes, preserving input order."""
-    ordered: list[int] = []
-    for index in indexes:
-        if index is None or index in ordered:
-            continue
-        ordered.append(index)
-    return ordered
-
-
 def _delete_file_path_error(path: str) -> str | None:
     """Return a stable validation error for a delete-file path byte payload."""
     try:

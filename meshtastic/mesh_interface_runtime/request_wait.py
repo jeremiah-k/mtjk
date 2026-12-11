@@ -119,14 +119,6 @@ class _RequestWaitRuntime:
         self._response_handler_registered_at: dict[int, float] = {}
         self._managed_response_handlers: dict[int, ResponseHandler] = {}
 
-    def mark_ack_nak_handler(self, request_id: int, *, flag: bool = True) -> None:
-        """Mark or unmark a request_id as an ACK/NAK handler."""
-        with self._lock:
-            if flag:
-                self._ack_nak_handlers[request_id] = True
-            else:
-                self._ack_nak_handlers.pop(request_id, None)
-
     def add_response_handler(
         self,
         request_id: int,
