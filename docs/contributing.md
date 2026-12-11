@@ -56,9 +56,8 @@ Use this policy for all code changes (especially AI-assisted refactors):
   (`meshtastic/cli/*`, `meshtastic/*_runtime/*`, `meshtastic/interfaces/ble/*`)
   may be non-underscore `snake_case`; the module boundary is the privacy
   boundary.
-- Apply `COMPAT_STABLE_SHIM` / `COMPAT_DEPRECATE` only to maintained **public**
-  compatibility names. Private re-exports, aliases inside internal modules and
-  test helpers are covered by the non-public rules in `docs/compatibility.md`.
+- For `COMPAT_STABLE_SHIM` and `COMPAT_DEPRECATE` scope, follow the
+  compatibility inventory in `docs/compatibility.md`.
 - Do not break existing public API names for compatibility.
 - Symbols in internal subsystem modules (like `meshtastic/interfaces/ble/*`) are
   internal by default unless exposed through the primary package facade.

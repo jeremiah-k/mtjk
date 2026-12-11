@@ -78,11 +78,9 @@ Use grep-friendly code comments for compatibility wrappers so future cleanup is 
 - `COMPAT_STABLE_SHIM`: historical/public compatibility shim that should remain callable and should not warn.
 - `COMPAT_DEPRECATE`: compatibility shim that should emit `DeprecationWarning` and is a removal candidate in a future major release.
 
-Apply these markers only to compatibility methods that are intentionally part of
-the maintained public surface. Do not use these markers for new internal helpers.
-Private re-exports, aliases inside internal modules and test helpers are covered
-by the non-public rules in `docs/compatibility.md` instead; markers on them
-should be removed.
+Apply these markers to maintained compatibility entrypoints identified in
+`docs/compatibility.md`, including explicitly retained runtime exports.
+Use plain comments for implementation-only and test-only aliases.
 
 ### Warning discipline
 
