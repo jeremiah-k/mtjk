@@ -33,7 +33,6 @@ import meshtastic.cli.notification_rendering as cli_notification_rendering
 import meshtastic.cli.preference_runtime as cli_preference_runtime
 import meshtastic.cli.runtime as cli_runtime
 import meshtastic.cli.set_actions as cli_set_actions
-import meshtastic.cli.values as cli_values
 import meshtastic.ota
 import meshtastic.serial_interface
 import meshtastic.tcp_interface
@@ -188,10 +187,6 @@ except (ImportError, AttributeError) as exc:
 logger = logging.getLogger(__name__)
 
 _CONFIGURE_PREFLIGHT_MODE = cli_preference_runtime.CONFIGURE_PREFLIGHT_MODE
-_SET_PREF_VALUE_ERRORS_FATAL = cli_preference_runtime.SET_PREF_VALUE_ERRORS_FATAL
-_PREF_VALIDATION_REPORTER = cli_preference_runtime.PREF_VALIDATION_REPORTER
-_PreferenceValueError = cli_preference_runtime.PreferenceValueError
-_fatal_preference_value_errors = cli_preference_runtime.fatal_preference_value_errors
 BITFIELD_ENUMS = cli_preference_runtime.BITFIELD_ENUMS
 
 
@@ -269,8 +264,6 @@ CONFIGURE_DIRECT_SETTINGS_HEADER = (
     cli_configure_actions.CONFIGURE_DIRECT_SETTINGS_HEADER
 )
 """Printed once when --configure starts applying non-transactional values."""
-
-_ALLOWED_CONFIGURE_KEYS = cli_configure_actions.ALLOWED_CONFIGURE_KEYS
 
 # Delay between GPIO watch iterations
 GPIO_WATCH_INTERVAL_SECONDS = 1.0
@@ -794,7 +787,6 @@ def checkChannel(interface: MeshInterface, channelIndex: int) -> bool:
 
 
 _normalize_pref_name = cli_preference_runtime.normalize_pref_name
-_parse_bitfield_value = cli_values.parse_bitfield_value
 
 
 def _display_pref_name(comp_name: str) -> str:
@@ -806,10 +798,7 @@ def _display_pref_name(comp_name: str) -> str:
     )
 
 
-_SECRET_PREF_FIELDS = cli_preference_runtime.SECRET_PREF_FIELDS
-_SECRET_PREF_PATHS = cli_preference_runtime.SECRET_PREF_PATHS
 _REDACTED_PREF_VALUE = cli_preference_runtime.REDACTED_PREF_VALUE
-_SET_VALUE_REJECTED_MESSAGE = cli_preference_runtime.SET_VALUE_REJECTED_MESSAGE
 
 
 _is_secret_pref = cli_preference_runtime.is_secret_pref
@@ -852,7 +841,6 @@ def traverseConfig(
 
 _walk_config_path = cli_preference_runtime.walk_config_path
 _resolve_pref = cli_preference_runtime.resolve_pref
-_protobuf_field_type_label = cli_preference_runtime.protobuf_field_type_label
 
 
 _print_channel_field_choices = cli_channel_contact_actions._print_channel_field_choices
