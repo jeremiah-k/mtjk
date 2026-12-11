@@ -30,7 +30,7 @@ from meshtastic.cli.configure_actions import (
 )
 from meshtastic.cli.context import ActionOutcome, CliContext, CliExit
 from meshtastic.mesh_interface import MeshInterface
-from meshtastic.protobuf import apponly_pb2, clientonly_pb2, localonly_pb2
+from meshtastic.protobuf import apponly_pb2, clientonly_pb2, config_pb2, localonly_pb2
 from meshtastic.tests._node_legacy_support import _encode_channel_set_to_url
 
 _PREFLIGHT_MODE: contextvars.ContextVar[bool] = contextvars.ContextVar(
@@ -1301,3 +1301,224 @@ def test_handle_configure_actions_without_dry_run_keeps_legacy_dispatch() -> Non
     assert context.outcome.wait_for_ack_nak is False
     assert context.outcome.skip_ack_wait is False
     assert PREVIEW_NO_CHANGES_MESSAGE not in "\n".join(_printed_lines(hooks))
+
+
+# ---------------------------------------------------------------------------
+# Mixed region refusal parity with the apply path
+# ---------------------------------------------------------------------------
+
+
+def _region_channel_url(
+    region: config_pb2.Config.LoRaConfig.RegionCode.ValueType,
+) -> str:
+    """Build a decodable shareable URL whose channel set carries a LoRa region."""
+    channel_set = apponly_pb2.ChannelSet()
+    settings = channel_set.settings.add()
+    settings.psk = b"\x01" * 16
+    settings.name = "preview-region"
+    channel_set.lora_config.region = region
+    return _encode_channel_set_to_url(channel_set)
+
+
+def _no_lora_channel_url() -> str:
+    """Build a decodable shareable URL whose channel set has no LoRa section."""
+    channel_set = apponly_pb2.ChannelSet()
+    settings = channel_set.settings.add()
+    settings.psk = b"\x01" * 16
+    settings.name = "preview-regionless"
+    return _encode_channel_set_to_url(channel_set)
+
+
+def _mixed_region_document(tmp_path: Path, channel_url: str) -> Path:
+    """Write a document combining a channel URL with a settings write."""
+    return _write_document(
+        tmp_path,
+        f"channel_url: {channel_url}\nconfig:\n  lora:\n    hop_limit: 7\n",
+    )
+
+
+@pytest.mark.unit
+def test_preview_configure_refuses_region_changing_url_with_writes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A region-changing URL plus a settings write refuses the dry run."""
+    path = _mixed_region_document(
+        tmp_path, _region_channel_url(config_pb2.Config.LoRaConfig.US)
+    )
+    node = _target_node()
+    iface = _interface(node)
+    exits: list[str] = []
+    hooks = _hooks(cli_exit=_recording_exit(exits))
+    sleeps = _install_clock(monkeypatch)
+
+    with pytest.raises(SystemExit):
+        configure_actions._preview_configure_command(
+            hooks, iface, _configure_args(path), {}
+        )
+
+    exit_message = "\n".join(exits)
+    assert "cannot be combined" in exit_message
+    assert "no configuration writes were sent" in exit_message
+    printed = "\n".join(_printed_lines(hooks))
+    assert CONFIGURE_PREVIEW_HEADER not in printed
+    assert "Would set" not in printed
+    iface.getNode.assert_called_once()
+    _assert_no_mutations(node, sleeps)
+
+
+@pytest.mark.unit
+def test_preview_configure_allows_region_matching_url_with_writes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A URL whose region equals the cached device region previews the full plan."""
+    path = _mixed_region_document(
+        tmp_path, _region_channel_url(config_pb2.Config.LoRaConfig.US)
+    )
+    node = _target_node()
+    node.localConfig.lora.region = config_pb2.Config.LoRaConfig.US
+    iface = _interface(node)
+    hooks = _hooks()
+    sleeps = _install_clock(monkeypatch)
+
+    configure_actions._preview_configure_command(
+        hooks, iface, _configure_args(path), {}
+    )
+
+    printed = _printed_lines(hooks)
+    assert printed[0] == CONFIGURE_PREVIEW_HEADER
+    assert "Would set lora.hop_limit = 7 (current: 3)" in printed
+    assert "Would set channel url to <redacted>" in printed
+    _assert_no_mutations(node, sleeps)
+
+
+@pytest.mark.unit
+def test_preview_configure_refuses_unset_region_url_change(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A URL writing region UNSET over a set device region refuses the dry run."""
+    path = _mixed_region_document(
+        tmp_path, _region_channel_url(config_pb2.Config.LoRaConfig.UNSET)
+    )
+    node = _target_node()
+    node.localConfig.lora.region = config_pb2.Config.LoRaConfig.US
+    iface = _interface(node)
+    exits: list[str] = []
+    hooks = _hooks(cli_exit=_recording_exit(exits))
+    sleeps = _install_clock(monkeypatch)
+
+    with pytest.raises(SystemExit):
+        configure_actions._preview_configure_command(
+            hooks, iface, _configure_args(path), {}
+        )
+
+    assert "cannot be combined" in "\n".join(exits)
+    assert CONFIGURE_PREVIEW_HEADER not in "\n".join(_printed_lines(hooks))
+    _assert_no_mutations(node, sleeps)
+
+
+@pytest.mark.unit
+def test_preview_configure_refuses_region_url_when_lora_cache_absent(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Without a cached LoRa section the mixed document refuses fail-closed."""
+    path = _mixed_region_document(
+        tmp_path, _region_channel_url(config_pb2.Config.LoRaConfig.US)
+    )
+    node = MagicMock()
+    node.localConfig = localonly_pb2.LocalConfig()
+    node.moduleConfig = localonly_pb2.LocalModuleConfig()
+    node.localConfig.power.ls_secs = 100
+    iface = _interface(node)
+    exits: list[str] = []
+    hooks = _hooks(cli_exit=_recording_exit(exits))
+    sleeps = _install_clock(monkeypatch)
+
+    with pytest.raises(SystemExit):
+        configure_actions._preview_configure_command(
+            hooks, iface, _configure_args(path), {}
+        )
+
+    assert "cannot be combined" in "\n".join(exits)
+    assert CONFIGURE_PREVIEW_HEADER not in "\n".join(_printed_lines(hooks))
+    # The refusal precedes section loading: the missing lora section the
+    # document writes would otherwise be requested from the device here.
+    node.requestConfig.assert_not_called()
+    _assert_no_mutations(node, sleeps)
+
+
+@pytest.mark.unit
+def test_preview_configure_compares_region_against_staged_set_value(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A URL matching the staged --set region previews even against a stale cache."""
+    path = _mixed_region_document(
+        tmp_path, _region_channel_url(config_pb2.Config.LoRaConfig.EU_868)
+    )
+    node = _target_node()
+    node.localConfig.lora.region = config_pb2.Config.LoRaConfig.US
+    iface = _interface(node)
+    snapshot = ConfigSnapshotCopies.from_node(node)
+    # Mirror an earlier --set lora.region=EU_868 preview chained into this
+    # dry run; the apply path would see that region on the device by the
+    # time the configure step runs.
+    snapshot.local_config.lora.region = config_pb2.Config.LoRaConfig.EU_868
+    hooks = _hooks()
+    sleeps = _install_clock(monkeypatch)
+
+    configure_actions._preview_configure_command(
+        hooks, iface, _configure_args(path), {}, snapshot
+    )
+
+    printed = _printed_lines(hooks)
+    assert printed[0] == CONFIGURE_PREVIEW_HEADER
+    assert "Would set lora.hop_limit = 7 (current: 3)" in printed
+    _assert_no_mutations(node, sleeps)
+
+
+@pytest.mark.unit
+def test_preview_configure_refuses_url_conflicting_with_staged_set_value(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A URL matching the stale cache but conflicting with the staged region refuses."""
+    path = _mixed_region_document(
+        tmp_path, _region_channel_url(config_pb2.Config.LoRaConfig.US)
+    )
+    node = _target_node()
+    node.localConfig.lora.region = config_pb2.Config.LoRaConfig.US
+    iface = _interface(node)
+    snapshot = ConfigSnapshotCopies.from_node(node)
+    snapshot.local_config.lora.region = config_pb2.Config.LoRaConfig.EU_868
+    exits: list[str] = []
+    hooks = _hooks(cli_exit=_recording_exit(exits))
+    sleeps = _install_clock(monkeypatch)
+
+    with pytest.raises(SystemExit):
+        configure_actions._preview_configure_command(
+            hooks, iface, _configure_args(path), {}, snapshot
+        )
+
+    assert "cannot be combined" in "\n".join(exits)
+    assert CONFIGURE_PREVIEW_HEADER not in "\n".join(_printed_lines(hooks))
+    _assert_no_mutations(node, sleeps)
+
+
+@pytest.mark.unit
+def test_preview_configure_allows_no_lora_url_with_writes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A channel URL without a LoRa section is not a region write."""
+    path = _mixed_region_document(tmp_path, _no_lora_channel_url())
+    node = _target_node()
+    iface = _interface(node)
+    hooks = _hooks()
+    sleeps = _install_clock(monkeypatch)
+
+    configure_actions._preview_configure_command(
+        hooks, iface, _configure_args(path), {}
+    )
+
+    printed = _printed_lines(hooks)
+    assert printed[0] == CONFIGURE_PREVIEW_HEADER
+    assert "Would set lora.hop_limit = 7 (current: 3)" in printed
+    assert "Would set channel url to <redacted>" in printed
+    _assert_no_mutations(node, sleeps)
