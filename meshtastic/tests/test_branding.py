@@ -110,6 +110,27 @@ def test_analysis_extra_declares_the_direct_numpy_import() -> None:
 
 
 @pytest.mark.unit
+def test_pandas_type_stubs_stay_in_development() -> None:
+    """pandas-stubs belongs to the dev group, not the published analysis extra."""
+    pyproject = tomllib.loads(
+        (_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    )
+    extra_names = {
+        requirement.name
+        for value in pyproject["project"]["optional-dependencies"]["analysis"]
+        for requirement in (Requirement(value),)
+    }
+    dev_names = {
+        requirement.name
+        for value in pyproject["dependency-groups"]["dev"]
+        for requirement in (Requirement(value),)
+    }
+
+    assert "pandas-stubs" not in extra_names
+    assert "pandas-stubs" in dev_names
+
+
+@pytest.mark.unit
 def test_uv_build_backend_is_exactly_pinned() -> None:
     """Release artifacts must not drift to a newer build backend implicitly."""
     pyproject = tomllib.loads(

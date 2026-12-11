@@ -192,7 +192,8 @@ The CLI is in `meshtastic/__main__.py`, with the implementation in the internal
 ### Optional
 
 - The `cli` extra is a historical no-op; its packages are core dependencies.
-- `analysis` extra: `dash`, `dash-bootstrap-components`, `numpy`, `plotly`, `pandas`, `pandas-stubs`, `pyarrow`, `parse`, `platformdirs`
+- `analysis` extra: `dash`, `dash-bootstrap-components`, `numpy`, `plotly`, `pandas`, `pyarrow`, `parse`, `platformdirs`
+- `pandas-stubs` lives in the `dev` dependency group, not the `analysis` extra; applications that type-check against the analysis module install `pandas-stubs` themselves
 - tunnel support is built in (in-tree `LinuxTunDevice`, stdlib only)
 - `powermon` dependency group (`--group powermon`): `riden`, `ppk2-api`, `parse`, `pyarrow`, `platformdirs`
 

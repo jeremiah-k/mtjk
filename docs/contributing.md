@@ -118,6 +118,9 @@ The published analysis extra is
 selected with `--extra analysis`; the separate `analysis` dependency group
 contains notebook and plotting tools and is selected with `--group analysis`.
 For notebooks, install both with `uv sync --locked --extra analysis --group analysis`.
+The `pandas-stubs` type-checking dependency lives in the `dev` group, so local
+`uv sync` environments type-check analysis code out of the box; applications
+that type-check against the analysis module install `pandas-stubs` themselves.
 
 Project commands use `uv run --locked` so stale lockfiles fail instead of being
 rewritten implicitly. Use `uv add`, `uv remove`, and `uv lock` deliberately when
