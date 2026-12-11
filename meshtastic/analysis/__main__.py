@@ -20,9 +20,6 @@ from pyarrow import feather
 from .. import mesh_pb2, powermon_pb2, util
 from ..slog import rootDir
 
-# Configure panda options
-pd.options.mode.copy_on_write = True
-
 BOARD_ID_INTEGER_RE = re.compile(r"^[+-]?[0-9]+$")
 PMON_MARKER_Y_POSITION = 10.0
 POWER_CHART_HEADING = "Meshtastic power analysis"
