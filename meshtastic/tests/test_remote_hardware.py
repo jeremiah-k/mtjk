@@ -56,6 +56,20 @@ def test_onGPIOreceive_mask_fallback(
 
 
 @pytest.mark.unit
+def test_onGPIOreceive_defaults_omitted_gpio_value_to_zero(
+    caplog: pytest.LogCaptureFixture, mock_gpio_iface: MagicMock
+) -> None:
+    """A reply omitting gpioValue is proto3's zero default and renders as 0."""
+    iface = mock_gpio_iface
+    packet = {"decoded": {"remotehw": {"gpioMask": 7}}}
+    with caplog.at_level(logging.DEBUG):
+        onGPIOreceive(packet, iface)
+        assert re.search(r"gpio_value=0\b", caplog.text)
+        assert re.search(r"\bvalue=0\b", caplog.text)
+    assert iface.gotResponse is True
+
+
+@pytest.mark.unit
 def test_onGPIOreceive_uses_node_watch_mask(
     caplog: pytest.LogCaptureFixture, mock_gpio_iface: MagicMock
 ) -> None:

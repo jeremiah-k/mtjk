@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from typing import IO, Any, cast
+from typing import IO, Any, NoReturn, cast
 from unittest.mock import MagicMock, call, mock_open, patch
 
 import pytest
@@ -23,7 +23,7 @@ from meshtastic.__main__ import (
     printConfig,
     tunnelMain,
 )
-from meshtastic.protobuf import admin_pb2
+from meshtastic.protobuf import admin_pb2, remote_hardware_pb2
 
 # from ..ble_interface import BLEInterface
 from ..node import Node
@@ -32,6 +32,7 @@ from ..node import Node
 # import meshtastic.config_pb2
 from ..ota import OTAError, OTATransportError
 from ..protobuf.channel_pb2 import Channel  # pylint: disable=E0611
+from ..remote_hardware import onGPIOreceive
 from ..serial_interface import SerialInterface
 from ..tcp_interface import TCPInterface
 from ._main_legacy_support import (
@@ -40,7 +41,6 @@ from ._main_legacy_support import (
     _run_main_configure_file,
 )
 
-# from ..remote_hardware import onGPIOreceive
 # from ..config_pb2 import Config
 
 MAIN_LOCAL_ADDR: str = cast(str, main_module.__dict__["LOCAL_ADDR"])
@@ -83,211 +83,139 @@ def test_main_gpio_rd_no_dest(capsys: pytest.CaptureFixture[str]) -> None:
         assert re.search(r"Warning: Must use a destination node ID", combined)
 
 
-# TODO
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# @patch('time.sleep')
-# def test_main_gpio_rd(caplog, capsys):
-#    """Test --gpio_rd with a named gpio channel"""
-#    # Note: On the Heltec v2.1, there is a GPIO pin GPIO 13 that does not have a
-#    # red arrow (meaning ok to use for our purposes)
-#    # See https://resource.heltec.cn/download/WiFi_LoRa_32/WIFI_LoRa_32_V2.pdf
-#    # To find out the mask for GPIO 13, let us assign n as 13.
-#    # 1. Find the 2^n or 2^13 (8192)
-#    # 2. Convert 8192 decimal to hex (0x2000)
-#    # You can use python:
-#    # >>> print(hex(2**13))
-#    # 0x2000
-#    sys.argv = ['', '--gpio-rd', '0x1000', '--dest', '!1234']
-#    mt_config.args = sys.argv  # type: ignore[assignment]
-#
-#    channel = Channel(index=1, role=1)
-#    channel.settings.modem_config = 3
-#    channel.settings.psk = b'\x01'
-#
-#    packet = {
-#
-#            'from': 682968668,
-#            'to': 682968612,
-#            'channel': 1,
-#            'decoded': {
-#                'portnum': 'REMOTE_HARDWARE_APP',
-#                'payload': b'\x08\x05\x18\x80 ',
-#                'requestId': 1629980484,
-#                'remotehw': {
-#                    'typ': 'READ_GPIOS_REPLY',
-#                    'gpioValue': '4096',
-#                    'raw': 'faked',
-#                    'id': 1693085229,
-#                    'rxTime': 1640294262,
-#                    'rxSnr': 4.75,
-#                    'hopLimit': 3,
-#                    'wantAck': True,
-#                    }
-#                }
-#            }
-#
-#    iface = MagicMock(autospec=SerialInterface)
-#    iface.localNode.getChannelByName.return_value = channel
-#    with patch('meshtastic.serial_interface.SerialInterface', return_value=iface) as mo:
-#        with caplog.at_level(logging.DEBUG):
-#            main()
-#            onGPIOreceive(packet, mo)
-#    out, err = capsys.readouterr()
-#    assert re.search(r'Connected to radio', out, re.MULTILINE)
-#    assert re.search(r'Reading GPIO mask 0x1000 ', out, re.MULTILINE)
-#    assert re.search(r'Received RemoteHardware typ=READ_GPIOS_REPLY, gpio_value=4096', out, re.MULTILINE)
-#    assert err == ''
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+@patch("time.sleep")
+def test_main_gpio_rd_reads_mask_from_destination(
+    _mocked_sleep: Any,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """--gpio-rd with a destination stages the mask and logs the reply value.
+
+    The read request carries the parsed mask to the requested destination,
+    the staged mask feeds the reply handler, and a READ_GPIOS_REPLY whose
+    gpioValue falls inside the mask logs the masked value.
+    """
+    sys.argv = ["", "--gpio-rd", "0x1000", "--dest", "!1234"]
+    mt_config.args = sys.argv  # type: ignore[assignment]
+
+    channel = Channel(index=1, role=Channel.Role.SECONDARY)
+    channel.settings.psk = b"\x01"
+    channel.settings.name = "gpio"
+
+    packet = {
+        "from": 682968668,
+        "to": 682968612,
+        "channel": 1,
+        "decoded": {
+            "portnum": "REMOTE_HARDWARE_APP",
+            "remotehw": {
+                "type": "READ_GPIOS_REPLY",
+                "gpioValue": "4096",
+            },
+        },
+    }
+
+    iface = MagicMock(autospec=SerialInterface)
+    iface.__enter__ = MagicMock(return_value=iface)
+    iface.__exit__ = MagicMock(return_value=None)
+    iface.localNode.getChannelByName.return_value = channel
+    iface.localNode.getChannelCopyByName.return_value = channel
+    with patch("meshtastic.serial_interface.SerialInterface", return_value=iface):
+        main()
+        with caplog.at_level(logging.INFO):
+            onGPIOreceive(packet, iface)
+    out, err = capsys.readouterr()
+    assert re.search(r"Connected to radio", out, re.MULTILINE)
+    assert re.search(r"Reading GPIO mask 0x1000 from !1234", out, re.MULTILINE)
+    assert iface.mask == 0x1000
+    iface.sendData.assert_called_once()
+    args, _kwargs = iface.sendData.call_args
+    assert args[0].type == remote_hardware_pb2.HardwareMessage.Type.READ_GPIOS
+    assert args[0].gpio_mask == 0x1000
+    assert args[1] == "!1234"
+    assert "gpio_value=4096 value=4096" in caplog.text
+    assert iface.gotResponse is True
+    assert err == ""
 
 
-# TODO
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# @patch('time.sleep')
-# def test_main_gpio_rd_with_no_gpioMask(caplog, capsys):
-#    """Test --gpio_rd with a named gpio channel"""
-#    sys.argv = ['', '--gpio-rd', '0x1000', '--dest', '!1234']
-#    mt_config.args = sys.argv  # type: ignore[assignment]
-#
-#    channel = Channel(index=1, role=1)
-#    channel.settings.modem_config = 3
-#    channel.settings.psk = b'\x01'
-#
-#    # Note: Intentionally do not have gpioValue in response as that is the
-#    # default value
-#    packet = {
-#            'from': 682968668,
-#            'to': 682968612,
-#            'channel': 1,
-#            'decoded': {
-#                'portnum': 'REMOTE_HARDWARE_APP',
-#                'payload': b'\x08\x05\x18\x80 ',
-#                'requestId': 1629980484,
-#                'remotehw': {
-#                    'typ': 'READ_GPIOS_REPLY',
-#                    'raw': 'faked',
-#                    'id': 1693085229,
-#                    'rxTime': 1640294262,
-#                    'rxSnr': 4.75,
-#                    'hopLimit': 3,
-#                    'wantAck': True,
-#                    }
-#                }
-#            }
-#
-#    iface = MagicMock(autospec=SerialInterface)
-#    iface.localNode.getChannelByName.return_value = channel
-#    with patch('meshtastic.serial_interface.SerialInterface', return_value=iface) as mo:
-#        with caplog.at_level(logging.DEBUG):
-#            main()
-#            onGPIOreceive(packet, mo)
-#    out, err = capsys.readouterr()
-#    assert re.search(r'Connected to radio', out, re.MULTILINE)
-#    assert re.search(r'Reading GPIO mask 0x1000 ', out, re.MULTILINE)
-#    assert re.search(r'Received RemoteHardware typ=READ_GPIOS_REPLY, gpio_value=0', out, re.MULTILINE)
-#    assert err == ''
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_main_gpio_watch_watches_mask_until_interrupted(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """--gpio-watch prints the watch banner and loops until its sleep exits.
+
+    The watch request carries the parsed mask to the requested destination
+    and registers the mask for the reply handler before the process ends.
+    """
+    sys.argv = ["", "--gpio-watch", "0x1000", "--dest", "!1234"]
+    mt_config.args = sys.argv  # type: ignore[assignment]
+
+    channel = Channel(index=1, role=Channel.Role.SECONDARY)
+    channel.settings.psk = b"\x01"
+    channel.settings.name = "gpio"
+
+    iface = MagicMock(autospec=SerialInterface)
+    iface.__enter__ = MagicMock(return_value=iface)
+    iface.__exit__ = MagicMock(return_value=None)
+    iface.localNode.getChannelByName.return_value = channel
+    iface.localNode.getChannelCopyByName.return_value = channel
+
+    def _exit_after_first_tick(_amount: float) -> NoReturn:
+        """End the watch loop the way an interrupted process would."""
+        raise SystemExit(3)
+
+    with patch("time.sleep", side_effect=_exit_after_first_tick):
+        with patch("meshtastic.serial_interface.SerialInterface", return_value=iface):
+            with pytest.raises(SystemExit) as pytest_wrapped_e:
+                main()
+    assert pytest_wrapped_e.type is SystemExit
+    assert pytest_wrapped_e.value.code == 3
+    out, err = capsys.readouterr()
+    assert re.search(r"Connected to radio", out, re.MULTILINE)
+    assert re.search(r"Watching GPIO mask 0x1000 from !1234", out, re.MULTILINE)
+    iface.sendData.assert_called_once()
+    args, _kwargs = iface.sendData.call_args
+    assert args[0].type == remote_hardware_pb2.HardwareMessage.Type.WATCH_GPIOS
+    assert args[0].gpio_mask == 0x1000
+    assert args[1] == "!1234"
+    assert err == ""
 
 
-# TODO
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_gpio_watch(caplog, capsys):
-#    """Test --gpio_watch with a named gpio channel"""
-#    sys.argv = ['', '--gpio-watch', '0x1000', '--dest', '!1234']
-#    mt_config.args = sys.argv  # type: ignore[assignment]
-#
-#    def my_sleep(amount: float) -> None:
-#        print(f'{amount}')
-#        sys.exit(3)
-#
-#    channel = Channel(index=1, role=1)
-#    channel.settings.modem_config = 3
-#    channel.settings.psk = b'\x01'
-#
-#    packet = {
-#
-#            'from': 682968668,
-#            'to': 682968612,
-#            'channel': 1,
-#            'decoded': {
-#                'portnum': 'REMOTE_HARDWARE_APP',
-#                'payload': b'\x08\x05\x18\x80 ',
-#                'requestId': 1629980484,
-#                'remotehw': {
-#                    'typ': 'READ_GPIOS_REPLY',
-#                    'gpioValue': '4096',
-#                    'raw': 'faked',
-#                    'id': 1693085229,
-#                    'rxTime': 1640294262,
-#                    'rxSnr': 4.75,
-#                    'hopLimit': 3,
-#                    'wantAck': True,
-#                    }
-#                }
-#            }
-#
-#    with patch('time.sleep', side_effect=my_sleep):
-#        with pytest.raises(SystemExit) as pytest_wrapped_e:
-#            iface = MagicMock(autospec=SerialInterface)
-#            iface.localNode.getChannelByName.return_value = channel
-#            with patch('meshtastic.serial_interface.SerialInterface', return_value=iface) as mo:
-#                with caplog.at_level(logging.DEBUG):
-#                    main()
-#                    onGPIOreceive(packet, mo)
-#        assert pytest_wrapped_e.type is SystemExit
-#        assert pytest_wrapped_e.value.code == 3
-#        out, err = capsys.readouterr()
-#        assert re.search(r'Connected to radio', out, re.MULTILINE)
-#        assert re.search(r'Watching GPIO mask 0x1000 ', out, re.MULTILINE)
-#        assert err == ''
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_main_gpio_wrb_writes_parsed_bitmask(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """--gpio-wrb parses bit/value pairs into one masked write request."""
+    sys.argv = ["", "--gpio-wrb", "4", "1", "--dest", "!1234"]
+    mt_config.args = sys.argv  # type: ignore[assignment]
 
+    channel = Channel(index=1, role=Channel.Role.SECONDARY)
+    channel.settings.psk = b"\x01"
+    channel.settings.name = "gpio"
 
-# TODO
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_gpio_wrb(caplog, capsys):
-#    """Test --gpio_wrb with a named gpio channel"""
-#    sys.argv = ['', '--gpio-wrb', '4', '1', '--dest', '!1234']
-#    mt_config.args = sys.argv  # type: ignore[assignment]
-#
-#    channel = Channel(index=1, role=1)
-#    channel.settings.modem_config = 3
-#    channel.settings.psk = b'\x01'
-#
-#    packet = {
-#
-#            'from': 682968668,
-#            'to': 682968612,
-#            'channel': 1,
-#            'decoded': {
-#                'portnum': 'REMOTE_HARDWARE_APP',
-#                'payload': b'\x08\x05\x18\x80 ',
-#                'requestId': 1629980484,
-#                'remotehw': {
-#                    'typ': 'READ_GPIOS_REPLY',
-#                    'gpioValue': '16',
-#                    'raw': 'faked',
-#                    'id': 1693085229,
-#                    'rxTime': 1640294262,
-#                    'rxSnr': 4.75,
-#                    'hopLimit': 3,
-#                    'wantAck': True,
-#                    }
-#                }
-#            }
-#
-#
-#    iface = MagicMock(autospec=SerialInterface)
-#    iface.localNode.getChannelByName.return_value = channel
-#    with patch('meshtastic.serial_interface.SerialInterface', return_value=iface) as mo:
-#        with caplog.at_level(logging.DEBUG):
-#            main()
-#            onGPIOreceive(packet, mo)
-#    out, err = capsys.readouterr()
-#    assert re.search(r'Connected to radio', out, re.MULTILINE)
-#    assert re.search(r'Writing GPIO mask 0x10 with value 0x10 to !1234', out, re.MULTILINE)
-#    assert re.search(r'Received RemoteHardware typ=READ_GPIOS_REPLY, gpio_value=16 value=0', out, re.MULTILINE)
-#    assert err == ''
+    iface = MagicMock(autospec=SerialInterface)
+    iface.__enter__ = MagicMock(return_value=iface)
+    iface.__exit__ = MagicMock(return_value=None)
+    iface.localNode.getChannelByName.return_value = channel
+    iface.localNode.getChannelCopyByName.return_value = channel
+    with patch("meshtastic.serial_interface.SerialInterface", return_value=iface):
+        main()
+    out, err = capsys.readouterr()
+    assert re.search(r"Connected to radio", out, re.MULTILINE)
+    assert re.search(
+        r"Writing GPIO mask 0x10 with value 0x10 to !1234", out, re.MULTILINE
+    )
+    iface.sendData.assert_called_once()
+    args, _kwargs = iface.sendData.call_args
+    assert args[0].type == remote_hardware_pb2.HardwareMessage.Type.WRITE_GPIOS
+    assert args[0].gpio_mask == 0x10
+    assert args[0].gpio_value == 0x10
+    assert args[1] == "!1234"
+    assert err == ""
 
 
 # TODO
