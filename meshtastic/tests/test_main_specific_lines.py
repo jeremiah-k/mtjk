@@ -1,6 +1,6 @@
-"""Meshtastic CLI test coverage for specific uncovered lines in __main__.py.
+"""Meshtastic CLI test coverage for specific uncovered code paths in __main__.py.
 
-This module provides targeted tests for specific uncovered code paths:
+This module provides targeted tests for specific behaviors:
 - Import error handling for optional modules
 - Error handling in onReceive
 - Config field display and setting edge cases
@@ -10,8 +10,11 @@ This module provides targeted tests for specific uncovered code paths:
 
 # pylint: disable=C0302,W0613,R0917,C0415
 
+import importlib.util
 import logging
 import sys
+from pathlib import Path
+from types import ModuleType
 from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
@@ -20,6 +23,7 @@ import pytest
 import meshtastic.__main__ as main_module
 import meshtastic.cli.config_io as cli_config_io
 import meshtastic.cli.device_actions as cli_device_actions
+import meshtastic.cli.qr as cli_qr
 from meshtastic import mt_config
 from meshtastic.__main__ import (
     _display_pref_name,
@@ -43,73 +47,157 @@ def _mock_newer_version_check(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 # =============================================================================
-# Import Error Handling Tests (Lines 46-61, 86-99)
+# Import fallback tests for optional CLI dependencies
 # =============================================================================
 
+_MAIN_COPY_MODULE_NAME = "_isolated_cli_main_under_import_failure"
+_QR_COPY_MODULE_NAME = "_isolated_cli_qr_under_import_failure"
+
+
+class _BlockImports:
+    """Meta-path finder that reports selected module names as missing."""
+
+    def __init__(self, blocked: frozenset[str]) -> None:
+        """Record the module names this finder refuses to resolve."""
+        self._blocked = blocked
+
+    def find_spec(self, fullname: str, path: Any = None, target: Any = None) -> Any:
+        """Refuse *fullname* when it is blocked; defer every other name."""
+        if fullname in self._blocked:
+            raise ModuleNotFoundError(f"No module named {fullname!r}", name=fullname)
+        return None
+
+
+def _load_isolated_copy(
+    monkeypatch: pytest.MonkeyPatch,
+    source: ModuleType,
+    copy_name: str,
+    blocked: frozenset[str] = frozenset(),
+) -> ModuleType:
+    """Execute a private copy of *source* with selected imports forced to fail.
+
+    Blocked names are dropped from the module cache and refused by a
+    meta-path finder for the duration of the load, so each fallback path
+    runs as if that dependency were absent. ``monkeypatch`` restores the
+    module cache and the meta-path after each test, and every shared module
+    outside the copy stays untouched for other importers.
+    """
+    for name in blocked:
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    finder = _BlockImports(blocked)
+    sys.meta_path.insert(0, finder)
+    try:
+        spec = importlib.util.spec_from_file_location(
+            copy_name, Path(cast(str, source.__file__)).resolve()
+        )
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        sys.meta_path.remove(finder)
+    return module
+
 
 @pytest.mark.unit
-def test_argcomplete_import_error_handling() -> None:
-    """Test argcomplete ImportError handling (lines 46-47).
+def test_optional_dependency_fallbacks_mirror_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A fresh CLI module binds the same optional dependencies as the real one."""
+    fresh = _load_isolated_copy(monkeypatch, main_module, _MAIN_COPY_MODULE_NAME)
 
-    When argcomplete is not available, the module should set argcomplete to None.
-    """
-    # The argcomplete module should already be None or the actual module
-    # We verify the code structure handles the ImportError gracefully
-    assert main_module.argcomplete is None or hasattr(
-        main_module.argcomplete, "autocomplete"
+    assert fresh.argcomplete is main_module.argcomplete
+    assert fresh.meshtastic_test is main_module.meshtastic_test
+    assert fresh.have_powermon == main_module.have_powermon
+    if main_module.have_powermon:
+        assert fresh.PowerMeter is main_module.PowerMeter
+        assert fresh.LogSet is main_module.LogSet
+        assert fresh.powermon_exception is None
+        assert fresh.MIN_SUPPLY_VOLTAGE_V == main_module.MIN_SUPPLY_VOLTAGE_V
+        assert fresh.MAX_SUPPLY_VOLTAGE_V == main_module.MAX_SUPPLY_VOLTAGE_V
+
+
+@pytest.mark.unit
+def test_argcomplete_import_error_handling(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A missing argcomplete binds None without disturbing the other fallbacks."""
+    fresh = _load_isolated_copy(
+        monkeypatch, main_module, _MAIN_COPY_MODULE_NAME, frozenset({"argcomplete"})
     )
 
-
-@pytest.mark.unit
-def test_segno_import_error_handling() -> None:
-    """Test segno ImportError handling in the QR renderer module.
-
-    When segno is not available, the module should set segno to None so the
-    CLI falls back to the install hint instead of the terminal QR renderer.
-    """
-    from meshtastic.cli import qr as cli_qr
-
-    assert cli_qr.segno is None or hasattr(cli_qr.segno, "make")
+    assert fresh.argcomplete is None
+    assert fresh.meshtastic_test is not None
+    assert fresh.have_powermon is True
 
 
 @pytest.mark.unit
-def test_meshtastic_test_import_error_handling() -> None:
-    """Test meshtastic.test ImportError handling (lines 60-61).
-
-    When meshtastic.test is not available, the module should set meshtastic_test to None.
-    In this environment, the module exists and is imported.
-    """
-    # The meshtastic.test module exists in this environment
-    # Just verify the import worked correctly
-    assert (
-        main_module.meshtastic_test is not None or main_module.meshtastic_test is None
+def test_segno_import_error_handling(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A missing segno binds None in the QR module; unrelated failures re-raise."""
+    fresh_qr = _load_isolated_copy(
+        monkeypatch, cli_qr, _QR_COPY_MODULE_NAME, frozenset({"segno"})
     )
-    # If it exists, it should be a module
-    if main_module.meshtastic_test is not None:
-        assert hasattr(main_module.meshtastic_test, "__file__")
+    assert fresh_qr.segno is None
+
+    def unrelated_missing(name: str) -> object:
+        """Simulate a segno import that fails on a transitive dependency."""
+        _ = name
+        raise ModuleNotFoundError("dependency unavailable", name="segno_dependency")
+
+    monkeypatch.setattr("importlib.import_module", unrelated_missing)
+    with pytest.raises(ModuleNotFoundError, match="dependency unavailable"):
+        cli_qr._load_segno()
 
 
 @pytest.mark.unit
-def test_powermon_import_error_handling() -> None:
-    """Test powermon modules ImportError handling (lines 86-99).
+def test_meshtastic_test_import_error_handling(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A missing meshtastic.test binds None; the installed case binds the module."""
+    fresh = _load_isolated_copy(
+        monkeypatch, main_module, _MAIN_COPY_MODULE_NAME, frozenset({"meshtastic.test"})
+    )
+    assert fresh.meshtastic_test is None
 
-    When powermon/slog modules are not available:
-    - PowerMeter, PowerStress, PPK2PowerSupply, RidenPowerSupply, SimPowerSupply, LogSet should be None
-    - have_powermon should be False
-    - powermon_exception should be set
-    - MIN_SUPPLY_VOLTAGE_V and MAX_SUPPLY_VOLTAGE_V should have fallback values
+    present = _load_isolated_copy(monkeypatch, main_module, _MAIN_COPY_MODULE_NAME)
+    assert present.meshtastic_test is not None
+    assert hasattr(present.meshtastic_test, "__file__")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("blocked_module", "expected_missing_name"),
+    [
+        ("meshtastic.powermon", "meshtastic.powermon"),
+        ("meshtastic.slog", "meshtastic.slog"),
+    ],
+)
+def test_powermon_import_error_handling(
+    monkeypatch: pytest.MonkeyPatch,
+    blocked_module: str,
+    expected_missing_name: str,
+) -> None:
+    """Missing powermon or slog bind fallback sentinels naming the failure.
+
+    Every class binding falls back to None, the voltage constants take their
+    documented fallback values, and the recorded exception names the module
+    that could not be imported. The other optional dependencies stay bound.
     """
-    assert main_module.have_powermon is False or main_module.have_powermon is True
-    if not main_module.have_powermon:
-        assert main_module.PowerMeter is None
-        assert main_module.PowerStress is None
-        assert main_module.PPK2PowerSupply is None
-        assert main_module.RidenPowerSupply is None
-        assert main_module.SimPowerSupply is None
-        assert main_module.LogSet is None
-        assert main_module.MIN_SUPPLY_VOLTAGE_V == 0.8
-        assert main_module.MAX_SUPPLY_VOLTAGE_V == 5.0
-        assert main_module.powermon_exception is not None
+    fresh = _load_isolated_copy(
+        monkeypatch, main_module, _MAIN_COPY_MODULE_NAME, frozenset({blocked_module})
+    )
+
+    assert fresh.have_powermon is False
+    for fallback_name in (
+        "PowerMeter",
+        "PowerStress",
+        "PPK2PowerSupply",
+        "RidenPowerSupply",
+        "SimPowerSupply",
+        "LogSet",
+    ):
+        assert getattr(fresh, fallback_name) is None
+    assert fresh.MIN_SUPPLY_VOLTAGE_V == 0.8
+    assert fresh.MAX_SUPPLY_VOLTAGE_V == 5.0
+    assert fresh.powermon_exception is not None
+    assert getattr(fresh.powermon_exception, "name", None) == expected_missing_name
+    assert fresh.argcomplete is not None
+    assert fresh.meshtastic_test is not None
 
 
 # =============================================================================
