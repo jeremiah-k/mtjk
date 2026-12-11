@@ -98,6 +98,8 @@ jobs:
   ruff-tests:
     name: Ruff Tests (py3.13)
     runs-on: ubuntu-latest
+    env:
+      PYTHON_VERSION: "3.13"
     steps:
       - *checkout_step
       - *setup_python_step
