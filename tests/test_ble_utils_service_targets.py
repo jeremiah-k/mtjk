@@ -7,17 +7,21 @@ import inspect
 import logging
 from queue import Empty, Full
 from threading import Event, RLock
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock
 
 import pytest
 
 import meshtastic.interfaces.ble.compatibility_service as compatibility_mod
+import meshtastic.interfaces.ble.management_runtime as management_runtime
 import meshtastic.interfaces.ble.utils as ble_utils
+from meshtastic.interfaces.ble.client import BLEClient
+from meshtastic.interfaces.ble.compat_adapter import _load_runtime_module
 from meshtastic.interfaces.ble.compatibility_service import (
     BLECompatibilityEventPublisher,
 )
+from meshtastic.interfaces.ble.constants import ERROR_MANAGEMENT_TARGET_CHANGED
 from meshtastic.interfaces.ble.coordination import ThreadCoordinator, _InertThread
 from meshtastic.interfaces.ble.errors import BLEErrorHandler
 from meshtastic.interfaces.ble.management_runtime import (
@@ -62,6 +66,10 @@ def _publisher_with_thread(
 
 class _QueueFailure(Exception):
     """Raised by queue test doubles."""
+
+
+class _OverrideRefusalError(Exception):
+    """Sentinel raised by refusing override hooks in dispatch tests."""
 
 
 def test_call_factory_with_optional_kwarg_handles_signature_and_rejection(
@@ -859,6 +867,215 @@ def test_management_handler_call_iface_override_respects_instance_and_subclass_o
             == "subclass:mesh-node"
         )
         assert fallback_calls == ["fallback", "fallback"]
+    finally:
+        iface.close()
+
+
+def test_management_handler_call_iface_override_propagates_selected_hook_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Selected override hooks propagate errors; lookup failures still fall back.
+
+    A class or instance hook chosen by the dispatcher must reach its caller
+    with the original exception object and without running the default
+    implementation. Lookup and inspection failures keep their non-fatal
+    fallback behavior, and super() delegation keeps the per-thread
+    reentrancy guard clean.
+    """
+    iface = _build_interface(monkeypatch, DummyClient(), start_receive_thread=False)
+    try:
+        handler = BLEManagementCommandHandler(
+            iface,
+            ble_client_factory=cast(Any, DummyClient),
+            connected_elsewhere=lambda *_args, **_kwargs: False,
+        )
+        fallback_calls: list[str] = []
+        dispatch_calls: list[str] = []
+
+        def _fallback(address: str | None) -> str:
+            fallback_calls.append("fallback")
+            return f"fallback:{address}"
+
+        # Lookup failures stay non-fatal: the default implementation runs and
+        # the suppressed inspection error is logged with the method name.
+        def _failing_lookup(module_name: str) -> ModuleType:
+            raise RuntimeError(f"lookup unavailable: {module_name}")
+
+        monkeypatch.setattr(management_runtime, "_load_runtime_module", _failing_lookup)
+        with caplog.at_level(logging.DEBUG, logger="meshtastic.ble"):
+            assert (
+                handler._call_iface_override(
+                    "_resolve_target_address_for_management",
+                    _fallback,
+                    "mesh-node",
+                )
+                == "fallback:mesh-node"
+            )
+        monkeypatch.setattr(
+            management_runtime, "_load_runtime_module", _load_runtime_module
+        )
+        assert fallback_calls == ["fallback"]
+        assert any(
+            record.levelno == logging.DEBUG
+            and "Override lookup fallback suppressed exception" in record.getMessage()
+            and "_resolve_target_address_for_management" in record.getMessage()
+            for record in caplog.records
+        )
+
+        # A selected class hook that raises must surface its exception object
+        # unchanged instead of triggering the default implementation.
+        class_refusal = _OverrideRefusalError("class hook refused")
+
+        class _RefusingInterface(type(iface)):  # type: ignore[misc]
+            def _resolve_target_address_for_management(
+                self, _address: str | None
+            ) -> str:
+                dispatch_calls.append("class")
+                raise class_refusal
+
+        refusing_handler = BLEManagementCommandHandler(
+            object.__new__(_RefusingInterface),
+            ble_client_factory=cast(Any, DummyClient),
+            connected_elsewhere=lambda *_args, **_kwargs: False,
+        )
+        with pytest.raises(_OverrideRefusalError) as class_excinfo:
+            refusing_handler._call_iface_override(
+                "_resolve_target_address_for_management",
+                _fallback,
+                "mesh-node",
+            )
+        assert class_excinfo.value is class_refusal
+        assert refusing_handler._active_iface_override_dispatches() == set()
+
+        # super() delegation keeps working through the dispatcher: the hook
+        # resolves along the base chain and the reentrancy guard is cleaned up.
+        class _SuperCallingInterface(type(iface)):  # type: ignore[misc]
+            def _resolve_target_address_for_management(
+                self, address: str | None
+            ) -> str:
+                dispatch_calls.append("super")
+                return (
+                    "super:"
+                    f"{super()._resolve_target_address_for_management(address)}"
+                )
+
+        iface.__class__ = _SuperCallingInterface
+        assert (
+            handler._call_iface_override(
+                "_resolve_target_address_for_management",
+                _fallback,
+                None,
+            )
+            == "super:dummy"
+        )
+        assert handler._active_iface_override_dispatches() == set()
+
+        # An instance hook raising must propagate the same way even when a
+        # class hook is present, so instance precedence is preserved.
+        instance_refusal = _OverrideRefusalError("instance hook refused")
+
+        def _refusing_instance_override(_address: str | None) -> str:
+            dispatch_calls.append("instance")
+            raise instance_refusal
+
+        monkeypatch.setattr(
+            iface,
+            "_resolve_target_address_for_management",
+            _refusing_instance_override,
+        )
+        with pytest.raises(_OverrideRefusalError) as instance_excinfo:
+            handler._call_iface_override(
+                "_resolve_target_address_for_management",
+                _fallback,
+                "mesh-node",
+            )
+        assert instance_excinfo.value is instance_refusal
+        assert handler._active_iface_override_dispatches() == set()
+
+        assert dispatch_calls == ["class", "super", "instance"]
+        assert fallback_calls == ["fallback"]
+    finally:
+        iface.close()
+
+
+def test_management_handler_refused_revalidation_blocks_command(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A refusing revalidation hook must abort the management command.
+
+    When a class-level revalidation override refuses the implicit target by
+    raising, the error reaches the command caller and the command body never
+    runs; a subsequent valid invocation still executes normally.
+    """
+    iface = _build_interface(monkeypatch, DummyClient(), start_receive_thread=False)
+    try:
+        handler = BLEManagementCommandHandler(
+            iface,
+            ble_client_factory=cast(Any, DummyClient),
+            connected_elsewhere=lambda *_args, **_kwargs: False,
+            session_state=iface._session_state,
+            management_state=iface._management_state,
+            connect_lock=iface._connect_lock,
+            client_closer=iface._client_manager_safe_close_client,
+        )
+        refreshed_client = DummyClient()
+        start_context = SimpleNamespace(
+            expected_implicit_binding=None,
+            target_address="AA:BB:CC:DD:EE:FF",
+            use_existing_client_without_resolved_address=False,
+        )
+        monkeypatch.setattr(iface, "_validate_management_preconditions", MagicMock())
+        monkeypatch.setattr(
+            handler, "_start_management_phase", lambda _address: start_context
+        )
+        monkeypatch.setattr(
+            handler,
+            "_resolve_management_target",
+            lambda _address, _context: ("AA:BB:CC:DD:EE:FF", refreshed_client),
+        )
+        monkeypatch.setattr(handler, "_is_client_connected", lambda _client: True)
+        monkeypatch.setattr(
+            iface,
+            "_management_target_gate",
+            lambda _target: contextlib.nullcontext(),
+        )
+        monkeypatch.setattr(handler, "finish_management_operation", lambda: None)
+
+        refused_error = iface.BLEError(ERROR_MANAGEMENT_TARGET_CHANGED)
+        command_calls: list[BLEClient] = []
+
+        def _command(client: BLEClient) -> BLEClient:
+            command_calls.append(client)
+            return client
+
+        def _refusing_revalidation(
+            _self: Any,
+            _expected_target_address: str,
+            *,
+            expected_binding: str | None = None,
+        ) -> None:
+            raise refused_error
+
+        monkeypatch.setattr(
+            type(iface),
+            "_revalidate_implicit_management_target",
+            _refusing_revalidation,
+        )
+        with pytest.raises(iface.BLEError) as excinfo:
+            handler.execute_management_command(None, _command)
+        assert excinfo.value is refused_error
+        assert command_calls == []
+
+        monkeypatch.setattr(
+            type(iface),
+            "_revalidate_implicit_management_target",
+            lambda _self, _expected_target_address, **_kwargs: None,
+        )
+        assert handler.execute_management_command(None, _command) is cast(
+            Any, refreshed_client
+        )
+        assert command_calls == cast(Any, [refreshed_client])
     finally:
         iface.close()
 
