@@ -269,6 +269,49 @@ def test_ota_update_guards_reject_returning_cli_exit(
 
 
 @pytest.mark.unit
+def test_ota_phase_timeout_error_is_terminal_without_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An exhausted phase budget reports terminally instead of replaying the image."""
+    ota_client = MagicMock()
+    ota_client.hash_bytes.return_value = b"hash"
+    ota_client.update.side_effect = ota.OTAError(
+        ota.OTA_PHASE_TIMEOUT_ERROR.format(
+            stage="wait for OTA completion response",
+            limit=ota.OTA_VERIFY_PHASE_TIMEOUT_SECONDS,
+        )
+    )
+    interface = _prepare_ota(monkeypatch, MagicMock(return_value=ota_client))
+
+    with pytest.raises(AssertionError, match="cli_exit returned unexpectedly"):
+        _run_ota(interface)
+
+    assert ota_client.update.call_count == 1
+
+
+@pytest.mark.unit
+def test_ota_transport_fault_before_erasing_keeps_documented_retries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A transport fault during the ready handshake keeps the documented retries."""
+    ota_client = MagicMock()
+    ota_client.hash_bytes.return_value = b"hash"
+    ota_client.update.side_effect = ota.OTATransportError(
+        ota.OTA_TRANSPORT_ERROR.format(
+            endpoint="192.168.1.1:3232",
+            stage="wait for OTA ready response",
+            error="timed out",
+        )
+    )
+    interface = _prepare_ota(monkeypatch, MagicMock(return_value=ota_client))
+
+    with pytest.raises(AssertionError, match="cli_exit returned unexpectedly"):
+        _run_ota(interface)
+
+    assert ota_client.update.call_count == device_actions.OTA_MAX_RETRIES
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize(
     ("hook_name", "failure"),
     [
