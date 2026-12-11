@@ -132,8 +132,11 @@ class _SetUrlTransactionCoordinator:
                     logger.info(
                         "Transport reconnect hook triggered; waiting for connection event."
                     )
-            except Exception:
-                logger.debug("Transport reconnect hook failed.", exc_info=True)
+            except Exception as exc:
+                logger.warning(
+                    "Transport reconnect hook failed (failure_kind=resume); exception=%s",
+                    type(exc).__name__,
+                )
 
         connect = getattr(iface, "connect", None)
         if callable(connect):
@@ -144,9 +147,10 @@ class _SetUrlTransactionCoordinator:
                 if is_connected is not None and hasattr(is_connected, "is_set"):
                     return bool(is_connected.is_set())
                 return False
-            except Exception:
-                logger.debug(
-                    "Interface connect() reconnect attempt failed.", exc_info=True
+            except Exception as exc:
+                logger.warning(
+                    "Interface connect() reconnect attempt failed (failure_kind=resume); exception=%s",
+                    type(exc).__name__,
                 )
 
         return False
@@ -311,7 +315,7 @@ class _SetUrlTransactionCoordinator:
         try:
             return self._reconnect_and_compute_remaining_impl(plan, failure_stage)
         except Exception as exc:
-            logger.debug(
+            logger.warning(
                 "Replace-all recovery raised (failure_kind=resume); exception=%s",
                 type(exc).__name__,
             )
@@ -437,19 +441,9 @@ class _SetUrlTransactionCoordinator:
                 "still needed" if lora_needed else "already applied",
             )
             if remaining_indices:
-                diff_names: list[str] = []
-                for idx in sorted(remaining_indices):
-                    desired_ch = plan.staged_channels_by_index.get(idx)
-                    channel_name = (
-                        desired_ch.settings.name
-                        if desired_ch and desired_ch.settings
-                        else ""
-                    )
-                    name = channel_name if channel_name else f"index {idx}"
-                    diff_names.append(name)
                 logger.info(
-                    "Channels still needing writes: %s",
-                    ", ".join(diff_names),
+                    "Channel indices still needing writes: %s",
+                    sorted(remaining_indices),
                 )
             return (remaining_indices, lora_needed)
 
@@ -476,10 +470,10 @@ class _SetUrlTransactionCoordinator:
             channel_state=self._channel_state,
         )
         plan = planner.build_plan()
-        for ignored_name in plan.ignored_channel_names:
+        if plan.ignored_channel_names:
             logger.info(
-                'Ignoring existing or empty channel "%s" from add URL',
-                ignored_name,
+                "Ignoring %d existing or empty channel(s) from add URL",
+                len(plan.ignored_channel_names),
             )
         if not plan.channels_to_write and not self._parsed_input.has_lora_update:
             return
@@ -496,10 +490,16 @@ class _SetUrlTransactionCoordinator:
             )
         except Exception as exc:
             logger.error(
-                "setURL addOnly failed (failure_kind=write) after writing %d "
+                "setURL addOnly failed (failure_kind=%s) at stage '%s' after writing %d "
                 "channel(s); device may be partially configured. "
                 "Local caches invalidated — reconnect and reload before further "
                 "operations. exception=%s",
+                execution_state.failure_kind,
+                (
+                    execution_state.stage.value
+                    if execution_state.stage is not None
+                    else "unknown"
+                ),
                 len(execution_state.written_indices),
                 type(exc).__name__,
             )
@@ -577,11 +577,12 @@ class _SetUrlTransactionCoordinator:
                     else "unknown"
                 )
                 logger.warning(
-                    "setURL replace-all attempt %d/%d failed (failure_kind=write) "
+                    "setURL replace-all attempt %d/%d failed (failure_kind=%s) "
                     "at stage '%s'; %d channel writes completed before failure. "
                     "exception=%s",
                     attempt + 1,
                     MAX_REPLACE_ALL_RESUME_ATTEMPTS,
+                    execution_state.failure_kind,
                     _stage_label,
                     len(execution_state.written_channel_indices),
                     type(exc).__name__,
@@ -633,10 +634,11 @@ class _SetUrlTransactionCoordinator:
             else "unknown"
         )
         logger.error(
-            "setURL replace-all failed (failure_kind=write) at stage '%s' after "
+            "setURL replace-all failed (failure_kind=%s) at stage '%s' after "
             "%d attempt(s); device may be partially configured. Local caches "
             "invalidated — reconnect and reload before further operations. "
             "exception=%s",
+            execution_state.failure_kind,
             _stage_label,
             attempts_used,
             type(last_exception).__name__ if last_exception is not None else "none",

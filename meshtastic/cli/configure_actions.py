@@ -584,19 +584,19 @@ def _post_seturl_stability_check(
             try:
                 if reconnect():
                     return _event_is_set()
-            except Exception:
-                logger.debug(
-                    "post-setURL reconnect hook failed.",
-                    exc_info=True,
+            except Exception as exc:
+                logger.warning(
+                    "post-setURL reconnect hook failed (exception=%s)",
+                    type(exc).__name__,
                 )
         connect = getattr(interface, "connect", None)
         if callable(connect):
             try:
                 connect()
-            except Exception:
-                logger.debug(
-                    "post-setURL connect() trigger failed.",
-                    exc_info=True,
+            except Exception as exc:
+                logger.warning(
+                    "post-setURL connect() trigger failed (exception=%s)",
+                    type(exc).__name__,
                 )
         return _event_is_set()
 
