@@ -369,7 +369,7 @@ def test_setURL_add_only_deferred_admin_failure_fails_fast(
 def test_setURL_add_only_skips_lora_clear_when_forward_write_never_started(
     autospec_local_node_iface: Callable[[type[Any]], MagicMock],
 ) -> None:
-    """setURL(addOnly=True) should skip LoRa cache clear when forward write fails before being marked started."""
+    """setURL(addOnly=True) should skip LoRa cache clear when the forward write is skipped before being marked started."""
     anode = Node(autospec_local_node_iface(MeshInterface), "!12345678", noProto=True)
 
     primary = Channel(index=0, role=Channel.Role.PRIMARY)
@@ -381,16 +381,15 @@ def test_setURL_add_only_skips_lora_clear_when_forward_write_never_started(
     ensure_session_key_spy = MagicMock(wraps=anode.ensureSessionKey)
     anode.ensureSessionKey = ensure_session_key_spy  # type: ignore[method-assign]
 
-    failed_lora_send = {"seen": False}
     staged_channel_writes: list[int] = []
     admin_indexes: list[int | None] = []
 
-    def _send_admin_with_lora_failure(
+    def _send_admin_skipping_lora(
         msg: admin_pb2.AdminMessage,
         wantResponse: bool = False,
         onResponse: Callable[[dict[str, Any]], Any] | None = None,
         adminIndex: int | None = None,
-    ) -> mesh_pb2.MeshPacket:
+    ) -> mesh_pb2.MeshPacket | None:
         _ = (wantResponse, onResponse)
         admin_indexes.append(adminIndex)
         if (
@@ -399,16 +398,12 @@ def test_setURL_add_only_skips_lora_clear_when_forward_write_never_started(
         ):
             staged_channel_writes.append(msg.set_channel.index)
         if msg.HasField("set_config") and msg.set_config.HasField("lora"):
-            if (
-                not failed_lora_send["seen"]
-                and adminIndex == 0
-                and msg.set_config.lora.hop_limit == 9
-            ):
-                failed_lora_send["seen"] = True
-                raise OSError("LoRa write failed")
+            # A skipped submission returns None: the forward write never
+            # started, so the LoRa cache must survive the failure.
+            return None
         return mesh_pb2.MeshPacket()
 
-    anode._send_admin = _send_admin_with_lora_failure  # type: ignore[method-assign,assignment]
+    anode._send_admin = _send_admin_skipping_lora  # type: ignore[method-assign,assignment]
 
     channel_set = apponly_pb2.ChannelSet()
     added = channel_set.settings.add()
@@ -417,7 +412,7 @@ def test_setURL_add_only_skips_lora_clear_when_forward_write_never_started(
     channel_set.lora_config.hop_limit = 9
     url = _encode_channel_set_to_url(channel_set)
 
-    with pytest.raises(OSError, match="LoRa write failed"):
+    with pytest.raises(MeshInterface.MeshInterfaceError, match="not started"):
         anode.setURL(url, addOnly=True)
 
     assert ensure_session_key_spy.call_args_list
@@ -716,7 +711,7 @@ def test_setURL_replace_all_invalidates_cache_on_failure(
 def test_setURL_replace_skips_lora_clear_when_forward_write_never_started(
     autospec_local_node_iface: Callable[[type[Any]], MagicMock],
 ) -> None:
-    """setURL(addOnly=False) should skip LoRa cache clear when forward write fails before being marked started."""
+    """setURL(addOnly=False) should skip LoRa cache clear when the forward write is skipped before being marked started."""
     anode = Node(autospec_local_node_iface(MeshInterface), "!12345678", noProto=True)
     anode.iface.localNode = anode
 
@@ -727,22 +722,20 @@ def test_setURL_replace_skips_lora_clear_when_forward_write_never_started(
     anode.channels = [primary, secondary]
     anode.localConfig.lora.hop_limit = 3
 
-    failed_lora_send = {"seen": False}
-
-    def _send_admin_with_lora_failure(
+    def _send_admin_skipping_lora(
         msg: admin_pb2.AdminMessage,
         wantResponse: bool = False,
         onResponse: Callable[[dict[str, Any]], Any] | None = None,
         adminIndex: int | None = None,
-    ) -> mesh_pb2.MeshPacket:
+    ) -> mesh_pb2.MeshPacket | None:
         _ = (wantResponse, onResponse, adminIndex)
         if msg.HasField("set_config") and msg.set_config.HasField("lora"):
-            if not failed_lora_send["seen"] and msg.set_config.lora.hop_limit == 9:
-                failed_lora_send["seen"] = True
-                raise OSError("LoRa replace write failed")
+            # A skipped submission returns None: the forward write never
+            # started, so the LoRa cache must survive the failure.
+            return None
         return mesh_pb2.MeshPacket()
 
-    anode._send_admin = _send_admin_with_lora_failure  # type: ignore[method-assign,assignment]
+    anode._send_admin = _send_admin_skipping_lora  # type: ignore[method-assign,assignment]
 
     channel_set = apponly_pb2.ChannelSet()
     first = channel_set.settings.add()
@@ -754,7 +747,7 @@ def test_setURL_replace_skips_lora_clear_when_forward_write_never_started(
     channel_set.lora_config.hop_limit = 9
     url = _encode_channel_set_to_url(channel_set)
 
-    with pytest.raises(OSError, match="LoRa replace write failed"):
+    with pytest.raises(MeshInterface.MeshInterfaceError, match="not started"):
         anode.setURL(url, addOnly=False)
 
     assert anode.channels is None

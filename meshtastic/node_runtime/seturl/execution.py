@@ -6,7 +6,7 @@ import enum
 import logging
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from meshtastic.node_runtime.channel_state import _NodeChannelState
 from meshtastic.node_runtime.ports import _NodePort
@@ -40,17 +40,15 @@ admin channel topology and need extra settle time."""
 
 
 class _ReplaceAllStage(enum.Enum):
-    """Stage of a replace-all write sequence.
-
-    Tracks which step of ``execute_replace_all`` is currently in progress
-    so that error reporting can identify the exact failure point and a
-    future reconnect-aware wrapper can decide whether resume is safe.
-    """
+    """Stage of a setURL write sequence, used by diagnostics and recovery."""
 
     CHANNEL_WRITES = "channel_writes"
     LORA_CONFIG = "lora_config"
     DEFERRED_NAMED_ADMIN = "deferred_named_admin"
     DEFERRED_PREVIOUS_ADMIN = "deferred_previous_admin"
+
+
+_FailureKind = Literal["preparation", "validation", "write", "cache_update"]
 
 
 @dataclass
@@ -59,6 +57,8 @@ class _SetUrlAddOnlyExecutionState:
 
     written_indices: list[int] = field(default_factory=list)
     lora_write_started: bool = False
+    stage: _ReplaceAllStage | None = None
+    failure_kind: _FailureKind = "preparation"
 
 
 @dataclass
@@ -68,6 +68,7 @@ class _SetUrlReplaceExecutionState:
     written_channel_indices: list[int] = field(default_factory=list)
     lora_write_started: bool = False
     stage: _ReplaceAllStage | None = None
+    failure_kind: _FailureKind = "preparation"
 
 
 class _SetUrlExecutionEngine:
@@ -118,14 +119,19 @@ class _SetUrlExecutionEngine:
             return
         set_lora = admin_pb2.AdminMessage()
         set_lora.set_config.lora.CopyFrom(parsed_input.channel_set.lora_config)
+        state.failure_kind = "preparation"
         self._node.ensureSessionKey(adminIndex=admin_context.admin_index_for_write)
+        state.failure_kind = "write"
+        # An exception during submission does not establish that the radio
+        # ignored the write. Invalidate the LoRa cache on uncertain outcomes.
+        state.lora_write_started = True
         request = self._port.send_admin(
             set_lora,
             admin_index=admin_context.admin_index_for_write,
         )
         if request is None:
+            state.lora_write_started = False
             self._port.raise_interface_error("LoRa config update was not started")
-        state.lora_write_started = True
 
     def _validate_replace_cache(
         self,
@@ -169,15 +175,18 @@ class _SetUrlExecutionEngine:
         expected_channels_fingerprint: tuple[bytes, ...],
     ) -> tuple[bytes, ...]:
         """Write one channel without the state lock, then commit it atomically."""
+        state.failure_kind = "validation"
         self._validate_replace_cache(
             expected_channels_ref,
             expected_channels_fingerprint,
         )
+        state.failure_kind = "write"
         self._port.write_channel_snapshot(
             staged_channel,
             admin_index=admin_index,
         )
         state.written_channel_indices.append(staged_channel.index)
+        state.failure_kind = "cache_update"
         return self._cache_manager.apply_replace_channel_write(
             staged_channel,
             expected_channels_ref=expected_channels_ref,
@@ -194,16 +203,19 @@ class _SetUrlExecutionEngine:
     ) -> None:
         """Execute addOnly writes in transactional order."""
         written_count = 0
-        for staged_channel, channel_name in plan.channels_to_write:
+        state.stage = _ReplaceAllStage.CHANNEL_WRITES
+        for staged_channel, _ in plan.channels_to_write:
             if (
                 plan.deferred_add_only_admin_channel is not None
                 and staged_channel.index
                 == plan.deferred_add_only_admin_channel[0].index
             ):
                 continue
+            state.failure_kind = "preparation"
             if written_count > 0:
                 time.sleep(CHANNEL_WRITE_PACE_SECONDS)
-            logger.info("Adding new channel '%s' to device", channel_name)
+            logger.info("Adding channel at index %s to device", staged_channel.index)
+            state.failure_kind = "write"
             self._port.write_channel_snapshot(
                 staged_channel,
                 admin_index=admin_context.admin_index_for_write,
@@ -211,15 +223,20 @@ class _SetUrlExecutionEngine:
             state.written_indices.append(staged_channel.index)
             written_count += 1
 
+        state.stage = _ReplaceAllStage.LORA_CONFIG
+        state.failure_kind = "preparation"
         if parsed_input.has_lora_update and written_count > 0:
             time.sleep(LORA_WRITE_SETTLE_SECONDS)
         self._write_lora_config(parsed_input, admin_context, state)
 
         if plan.deferred_add_only_admin_channel is not None:
+            state.stage = _ReplaceAllStage.DEFERRED_NAMED_ADMIN
+            state.failure_kind = "preparation"
             if written_count > 0 or state.lora_write_started:
                 time.sleep(DEFERRED_ADMIN_PACE_SECONDS)
-            staged_channel, channel_name = plan.deferred_add_only_admin_channel
-            logger.info("Adding new channel '%s' to device", channel_name)
+            staged_channel, _ = plan.deferred_add_only_admin_channel
+            logger.info("Adding channel at index %s to device", staged_channel.index)
+            state.failure_kind = "write"
             self._port.write_channel_snapshot(
                 staged_channel,
                 admin_index=admin_context.admin_index_for_write,
@@ -252,12 +269,13 @@ class _SetUrlExecutionEngine:
             )
             if channel is not None
         }
+        state.stage = _ReplaceAllStage.CHANNEL_WRITES
         if skip_channel_indices is None:
             cache_ref = plan.replace_original_channels_ref
             cache_fingerprint = plan.replace_original_channels_fingerprint
         else:
+            state.failure_kind = "validation"
             cache_ref, cache_fingerprint = self._capture_replace_cache()
-        state.stage = _ReplaceAllStage.CHANNEL_WRITES
         written_count = 0
         for staged_channel in plan.staged_channels:
             if staged_channel.index in deferred_channel_indexes:
@@ -267,13 +285,13 @@ class _SetUrlExecutionEngine:
                 and staged_channel.index in skip_channel_indices
             ):
                 continue
+            state.failure_kind = "preparation"
             if written_count > 0:
                 time.sleep(CHANNEL_WRITE_PACE_SECONDS)
             logger.debug(
-                "Writing channel index=%s role=%s name=%s",
+                "Writing channel index=%s role=%s",
                 staged_channel.index,
                 self._safe_channel_role_name(staged_channel.role),
-                staged_channel.settings.name if staged_channel.settings else None,
             )
             cache_fingerprint = self._write_replace_channel(
                 staged_channel,
@@ -285,11 +303,13 @@ class _SetUrlExecutionEngine:
             written_count += 1
 
         state.stage = _ReplaceAllStage.LORA_CONFIG
+        state.failure_kind = "preparation"
         if not skip_lora:
             if parsed_input.has_lora_update:
                 time.sleep(LORA_WRITE_SETTLE_SECONDS)
             self._write_lora_config(parsed_input, admin_context, state)
             if parsed_input.has_lora_update:
+                state.failure_kind = "cache_update"
                 self._cache_manager.apply_lora_success(
                     parsed_input.channel_set.lora_config
                 )
@@ -302,17 +322,13 @@ class _SetUrlExecutionEngine:
                 pass
             else:
                 state.stage = _ReplaceAllStage.DEFERRED_NAMED_ADMIN
+                state.failure_kind = "preparation"
                 time.sleep(DEFERRED_ADMIN_PACE_SECONDS)
                 logger.debug(
-                    "Writing deferred admin channel index=%s role=%s name=%s",
+                    "Writing deferred admin channel index=%s role=%s",
                     plan.deferred_new_named_admin_channel.index,
                     self._safe_channel_role_name(
                         plan.deferred_new_named_admin_channel.role
-                    ),
-                    (
-                        plan.deferred_new_named_admin_channel.settings.name
-                        if plan.deferred_new_named_admin_channel.settings
-                        else None
                     ),
                 )
                 cache_fingerprint = self._write_replace_channel(
@@ -332,6 +348,7 @@ class _SetUrlExecutionEngine:
                 pass
             else:
                 state.stage = _ReplaceAllStage.DEFERRED_PREVIOUS_ADMIN
+                state.failure_kind = "preparation"
                 time.sleep(DEFERRED_ADMIN_PACE_SECONDS)
                 updated_admin_index_for_write = admin_context.admin_index_for_write
                 if plan.deferred_new_named_admin_channel is not None:

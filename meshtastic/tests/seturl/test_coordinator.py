@@ -1,5 +1,6 @@
 """Tests for _SetUrlTransactionCoordinator."""
 
+import logging
 from typing import Any, Callable, NoReturn, Sequence
 from unittest.mock import MagicMock, patch
 
@@ -906,3 +907,268 @@ class TestSetUrlTransactionCoordinator:
         }
         remaining = _compute_remaining_channel_writes(actual, desired_by_index)
         assert remaining == {1}
+
+    @pytest.mark.unit
+    def test_add_only_failure_log_names_kind_and_type_without_secrets(
+        self, mock_local_node: MagicMock, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Add-only failure logs name the kind and exception type, never channel material."""
+        mock_local_node.channels = [
+            _make_channel(0, channel_pb2.Channel.Role.PRIMARY, "primary"),
+            _make_channel(1, channel_pb2.Channel.Role.DISABLED),
+        ]
+        channel_set = apponly_pb2.ChannelSet()
+        settings = channel_set.settings.add()
+        settings.name = "newchannel"
+        settings.psk = b"\xde\xad\xbe\xef"
+        parsed_input = _SetUrlParsedInput(
+            channel_set=channel_set,
+            has_lora_update=False,
+        )
+        coordinator = _SetUrlTransactionCoordinator(
+            mock_local_node,
+            parsed_input=parsed_input,
+            channel_state=mock_local_node._test_channel_state,
+        )
+
+        mock_local_node._write_channel_snapshot.side_effect = RuntimeError(
+            f"simulated write timeout {settings.name} {settings.psk!r}"
+        )
+        with caplog.at_level(logging.DEBUG):
+            with pytest.raises(RuntimeError, match="simulated write timeout"):
+                coordinator._apply_add_only()
+
+        text = caplog.text
+        assert "failure_kind=write" in text
+        assert "exception=RuntimeError" in text
+        assert "stage 'channel_writes'" in text
+        assert "simulated write timeout" not in text
+        assert settings.name not in text
+        assert repr(settings.psk) not in text
+        assert settings.psk.hex() not in text.lower()
+        coordinator_records = [
+            record
+            for record in caplog.records
+            if record.name.endswith("seturl.coordinator")
+        ]
+        assert coordinator_records
+        assert all(record.exc_info is None for record in coordinator_records)
+
+    @pytest.mark.unit
+    def test_replace_all_logs_distinguish_write_from_recovery(
+        self,
+        mock_local_node_with_reconnect: MagicMock,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """Replace-all logs identify write and recovery failures independently."""
+        mock_local_node_with_reconnect.channels = [
+            _make_channel(0, channel_pb2.Channel.Role.PRIMARY, "old"),
+        ]
+        channel_set = apponly_pb2.ChannelSet()
+        settings = channel_set.settings.add()
+        settings.name = "private-channel"
+        settings.psk = b"\xde\xad\xbe\xef"
+        parsed_input = _SetUrlParsedInput(
+            channel_set=channel_set,
+            has_lora_update=False,
+        )
+        coordinator = _SetUrlTransactionCoordinator(
+            mock_local_node_with_reconnect,
+            parsed_input=parsed_input,
+            channel_state=mock_local_node_with_reconnect._test_channel_state,
+        )
+
+        mock_local_node_with_reconnect._write_channel_snapshot.side_effect = (
+            RuntimeError(f"transport disconnect {settings.name} {settings.psk!r}")
+        )
+
+        with (
+            patch.object(
+                coordinator,
+                "_reconnect_and_compute_remaining_impl",
+                side_effect=ValueError(f"config reload diagnostic {settings.psk!r}"),
+            ),
+            caplog.at_level(logging.DEBUG),
+            pytest.raises(RuntimeError, match="transport disconnect"),
+        ):
+            coordinator._apply_replace_all()
+
+        coordinator_records = [
+            record
+            for record in caplog.records
+            if record.name.endswith("seturl.coordinator")
+        ]
+        messages = [record.getMessage() for record in coordinator_records]
+        writes = [message for message in messages if "failure_kind=write" in message]
+        recoveries = [
+            message for message in messages if "failure_kind=resume" in message
+        ]
+        assert writes and all("exception=RuntimeError" in message for message in writes)
+        assert any("exception=ValueError" in message for message in recoveries)
+        assert all("exception=RuntimeError" not in message for message in recoveries)
+        assert "transport disconnect" not in caplog.text
+        assert settings.name not in caplog.text
+        assert repr(settings.psk) not in caplog.text
+        assert settings.psk.hex() not in caplog.text.lower()
+        assert all(record.exc_info is None for record in coordinator_records)
+        assert all(
+            record.levelno >= logging.INFO
+            for record in coordinator_records
+            if "exception=ValueError" in record.getMessage()
+        )
+
+    @pytest.mark.unit
+    def test_reconnect_diagnostics_do_not_expose_exception_messages(
+        self,
+        mock_local_node_with_reconnect: MagicMock,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """Both reconnect hooks report their exception types without payloads."""
+        coordinator = _SetUrlTransactionCoordinator(
+            mock_local_node_with_reconnect,
+            parsed_input=_SetUrlParsedInput(apponly_pb2.ChannelSet(), False),
+            channel_state=mock_local_node_with_reconnect._test_channel_state,
+        )
+        iface = mock_local_node_with_reconnect.iface
+        iface._attempt_reconnect.side_effect = RuntimeError("private-hook-payload")
+        iface.connect.side_effect = ValueError("private-connect-payload")
+        with caplog.at_level(logging.INFO):
+            assert coordinator._trigger_transport_reconnect(iface) is False
+        assert "failure_kind=resume" in caplog.text
+        assert "exception=RuntimeError" in caplog.text
+        assert "exception=ValueError" in caplog.text
+        assert "private-hook-payload" not in caplog.text
+        assert "private-connect-payload" not in caplog.text
+        assert all(record.exc_info is None for record in caplog.records)
+
+    @pytest.mark.unit
+    def test_replace_all_cache_validation_has_distinct_failure_kind(
+        self, mock_local_node: MagicMock, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A guard failure before the first channel write is not a write failure."""
+        mock_local_node.channels = [
+            _make_channel(0, channel_pb2.Channel.Role.PRIMARY, "old"),
+        ]
+        channel_set = apponly_pb2.ChannelSet()
+        channel_set.settings.add().name = "new"
+        coordinator = _SetUrlTransactionCoordinator(
+            mock_local_node,
+            parsed_input=_SetUrlParsedInput(channel_set, False),
+            channel_state=mock_local_node._test_channel_state,
+        )
+        engine = coordinator._execution_engine
+        validate = engine._validate_replace_cache
+
+        def lose_cache(*args: Any, **kwargs: Any) -> None:
+            mock_local_node.channels = None
+            validate(*args, **kwargs)
+
+        with (
+            patch.object(engine, "_validate_replace_cache", side_effect=lose_cache),
+            patch.object(
+                coordinator, "_reconnect_and_compute_remaining", return_value=None
+            ),
+            caplog.at_level(logging.WARNING),
+            pytest.raises(Exception, match="interface error"),
+        ):
+            coordinator._apply_replace_all()
+        mock_local_node._write_channel_snapshot.assert_not_called()
+        assert "failure_kind=validation" in caplog.text
+        assert "failure_kind=write" not in caplog.text
+        assert "0 channel writes completed" in caplog.text
+
+    @pytest.mark.unit
+    def test_add_only_lora_submission_error_invalidates_cache(
+        self, mock_local_node: MagicMock, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """An ambiguous LoRa submission cannot leave a trusted cached config."""
+        mock_local_node.channels = [
+            _make_channel(0, channel_pb2.Channel.Role.PRIMARY, "primary"),
+        ]
+        mock_local_node.localConfig.lora.hop_limit = 2
+        channel_set = apponly_pb2.ChannelSet()
+        channel_set.lora_config.hop_limit = 3
+        coordinator = _SetUrlTransactionCoordinator(
+            mock_local_node,
+            parsed_input=_SetUrlParsedInput(channel_set, True),
+            channel_state=mock_local_node._test_channel_state,
+        )
+        error = RuntimeError("transport lost during submission")
+        mock_local_node._send_admin.side_effect = error
+        with caplog.at_level(logging.WARNING), pytest.raises(RuntimeError) as caught:
+            coordinator._apply_add_only()
+        assert caught.value is error
+        assert not mock_local_node.localConfig.HasField("lora")
+        assert "failure_kind=write" in caplog.text
+        assert "stage 'lora_config'" in caplog.text
+
+    @pytest.mark.unit
+    def test_replace_all_admin_context_refresh_preserves_write_failure(
+        self,
+        mock_local_node_with_reconnect: MagicMock,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """Admin routing refresh is part of recovery, not the original write."""
+        node = mock_local_node_with_reconnect
+        node.channels = [_make_channel(0, channel_pb2.Channel.Role.PRIMARY, "old")]
+        channel_set = apponly_pb2.ChannelSet()
+        channel_set.settings.add().name = "new"
+        coordinator = _SetUrlTransactionCoordinator(
+            node,
+            parsed_input=_SetUrlParsedInput(channel_set, False),
+            channel_state=node._test_channel_state,
+        )
+        error = RuntimeError("original write failed")
+        node._write_channel_snapshot.side_effect = error
+
+        def recover(*_args: Any, **_kwargs: Any) -> tuple[set[int], bool]:
+            node.channels = [_make_channel(0, channel_pb2.Channel.Role.PRIMARY, "old")]
+            node._get_admin_channel_index.side_effect = ValueError(
+                "private recovery detail"
+            )
+            return {0}, False
+
+        with (
+            patch.object(
+                coordinator, "_reconnect_and_compute_remaining", side_effect=recover
+            ),
+            caplog.at_level(logging.INFO),
+            pytest.raises(RuntimeError) as caught,
+        ):
+            coordinator._apply_replace_all()
+        assert caught.value is error
+        assert node.channels is None
+        node._write_channel_snapshot.assert_called_once()
+        assert "failure_kind=resume); exception=ValueError" in caplog.text
+        assert "private recovery detail" not in caplog.text
+
+    @pytest.mark.unit
+    def test_add_only_deferred_admin_failure_reports_stage(
+        self, mock_local_node: MagicMock, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Deferred admin writes are identified separately from ordinary channels."""
+        mock_local_node.channels = [
+            _make_channel(0, channel_pb2.Channel.Role.PRIMARY, "primary"),
+            _make_channel(1, channel_pb2.Channel.Role.DISABLED),
+        ]
+        channel_set = apponly_pb2.ChannelSet()
+        settings = channel_set.settings.add()
+        settings.name = "admin"
+        settings.psk = b"\xde\xad\xbe\xef"
+        coordinator = _SetUrlTransactionCoordinator(
+            mock_local_node,
+            parsed_input=_SetUrlParsedInput(channel_set, False),
+            channel_state=mock_local_node._test_channel_state,
+        )
+        mock_local_node._write_channel_snapshot.side_effect = RuntimeError(
+            "write failed"
+        )
+        with (
+            caplog.at_level(logging.DEBUG),
+            pytest.raises(RuntimeError, match="write failed"),
+        ):
+            coordinator._apply_add_only()
+        mock_local_node._write_channel_snapshot.assert_called_once()
+        assert "failure_kind=write" in caplog.text
+        assert "stage 'deferred_named_admin'" in caplog.text
+        assert repr(settings.psk) not in caplog.text
