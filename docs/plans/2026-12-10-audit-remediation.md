@@ -810,12 +810,14 @@ is not callable")`;
 **Canonical choice:** the underscore name (internal helpers are `_snake_case`
 per `AGENTS.md`).
 
-**Corrected site count.** `receive_service.py` holds **11** dual-name resolution
-sites, not 7: seven lifecycle hooks through `_resolve_private_public_callable`
-(`:166,261,356,384,418,450,474`) plus four event hooks resolved directly with
-`_resolve_declared_callable` (`wait_for_event`, `check_and_clear_event`,
-`clear_events`, `clear_event` at `:295,313,326,332`). Total across the three
-modules: **32** resolution sites.
+**Corrected site count (second pass).** The layer is package-wide: 53
+resolution sites across nine modules remain after the receive-service unit,
+and 64 existed before it. `receive_service.py` held 11 of them, not 7: seven
+lifecycle hooks through `_resolve_private_public_callable`
+(`:166,261,356,384,418,450,474`) plus four event hooks resolved directly
+with `_resolve_declared_callable` (`wait_for_event`,
+`check_and_clear_event`, `clear_events`, `clear_event` at
+`:295,313,326,332`).
 
 **Precedence and production spellings.** `_resolve_declared_callable(target,
 *names)` returns the first explicitly declared callable in argument order, so
@@ -913,8 +915,16 @@ migration: the retry-policy `get_delay` in
 `tests/test_ble_interface_receive_runtime.py:107` and any state-manager double
 reached through `_state_manager_is_connected` that declares only `is_connected`.
 
+**Package-wide scope.** Beyond the units above, direct
+`_resolve_declared_callable` sites resolve dual names in `discovery.py` (3),
+`lifecycle_primitives.py` (3), `notifications.py` (3),
+`lifecycle_disconnect_runtime.py` (2), `reconnection.py` (2), `client.py` (1)
+and `utils.py` (1), and `interface.py` resolves 15 more directly. A complete
+collapse is a package-scale refactor, so the unit list is a starting partition
+rather than the whole surface.
+
 **Unit 3 — connection-side dispatch.** `_dispatch_public_or_underscore` adds
-`prefer_instance_type` (which *requires* the public member on real collaborator
+`prefer_instance_type` (which _requires_ the public member on real collaborator
 types), `call_member`, `underscore_attr_type` and `default_if_missing`; its
 eleven call sites cover the validator, state manager, thread coordinator and
 client manager. Collapsing it means one canonical name per collaborator,

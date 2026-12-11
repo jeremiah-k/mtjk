@@ -182,16 +182,29 @@ internal warn-once state. Either the policy text or the markers must move.
 layer exists so test doubles may implement either a public or an
 underscore-prefixed collaborator method. Its real size:
 
-| Piece                          | Location                                                                                                                                                                                                                                                    | Count                  |
-| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
-| Resolver + calls               | `connection.py:828` `_dispatch_public_or_underscore`                                                                                                                                                                                                        | 1 def, **11** calls    |
-| Dual-name alias methods        | `connection.py` ("Internal adapter alias for collaborator migration": `validate_connection_request`, `check_existing_client`, `create_client`, `connect_client`, `update_client_reference`, `safe_close_client`, `establish_connection`)                    | 7                      |
-| Interface-side resolvers       | `interface.py:1884` `_compat_dispatch_callable`, `:1907` `_compat_get_bool_member` (`discover_devices`, `is_connected`, `check_existing_client`, `establish_connection` ×2, `safe_close_client` ×2, `update_client_reference`, `should_retry`, `get_delay`) | 2 helpers, 10 pairs    |
-| Interface-side marked wrappers | `interface.py:1939,1974,2009,2054,2126,2169,2200,2233`                                                                                                                                                                                                      | 8                      |
-| Receive-side resolver          | `receive_service.py:134` `_resolve_private_public_callable` (7 lifecycle hooks) **plus 4 direct** `_resolve_declared_callable` event-hook sites (`wait_for_event`, `check_and_clear_event`, `clear_events`, `clear_event`)                                  | 1 helper, **11** sites |
+| Module                                           | Resolution sites | How                                                                                                        |
+| ------------------------------------------------ | ---------------- | ---------------------------------------------------------------------------------------------------------- |
+| `interfaces/ble/interface.py`                    | 25               | `_compat_dispatch_callable` / `_compat_get_bool_member` (10) plus direct `_resolve_declared_callable` (15) |
+| `interfaces/ble/connection.py`                   | 13               | `_dispatch_public_or_underscore` (11) plus direct `_resolve_declared_callable` (2)                         |
+| `interfaces/ble/discovery.py`                    | 3                | direct                                                                                                     |
+| `interfaces/ble/lifecycle_primitives.py`         | 3                | direct                                                                                                     |
+| `interfaces/ble/notifications.py`                | 3                | direct                                                                                                     |
+| `interfaces/ble/lifecycle_disconnect_runtime.py` | 2                | direct                                                                                                     |
+| `interfaces/ble/reconnection.py`                 | 2                | direct                                                                                                     |
+| `interfaces/ble/client.py`                       | 1                | direct                                                                                                     |
+| `interfaces/ble/utils.py`                        | 1                | direct                                                                                                     |
 
-32 resolution sites, 7 alias methods, 8 marked wrappers — none of it in
-`docs/compatibility.md`. It is in tension with:
+53 resolution sites across nine modules, plus 7 dual-name alias methods in
+`connection.py` and 8 marked wrappers in `interface.py` — none of it in
+`docs/compatibility.md`. The layer is package-wide, not confined to three
+modules: `interface.py` alone resolves collaborator and lifecycle hooks at 25
+places (`set_receive_wanted`, `should_run_receive_loop`, `start_receive_thread`,
+`_handle_disconnect`, `_on_ble_disconnect`, `_schedule_auto_reconnect`,
+`set_event`, `close`, and the connection-verification hooks at
+`:2881,2900,2930,2965,2992`). `receive_service.py` added 11 more before its
+collapse landed on `refactor/ble-canonical-collaborators` (64 in total).
+
+It is in tension with:
 
 - `AGENTS.md`: "Any BLE methods introduced only in the refactored
   `meshtastic/interfaces/ble/*` package are not historical compatibility surface
