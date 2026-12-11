@@ -25,7 +25,9 @@ commitment by default.
   convention unless an existing protocol/library convention makes another name
   more appropriate.
 - Historical compatibility shims remain callable where documented below.
-- Internal helpers prefer underscore-prefixed `snake_case`.
+- Internal helpers prefer underscore-prefixed `snake_case`. Module-level
+  functions in internal packages may use `snake_case` without a leading
+  underscore; see `AGENTS.md`.
 - Naming-only compatibility aliases are silent unless explicitly marked deprecated.
 - Naming-only deprecations must be warn-once.
 - Semantic deprecations may warn on every invalid usage.
@@ -368,32 +370,47 @@ compatibility/patching and are not recommended public surface.
 
 ### Core Package and CLI
 
-| Module                | Compatibility symbol                    | Canonical symbol                                           |
-| --------------------- | --------------------------------------- | ---------------------------------------------------------- |
-| `meshtastic.__init__` | `meshtastic.serial` (lazy module alias) | third-party `serial` (pyserial) module                     |
-| `meshtastic.__init__` | `fixme`                                 | `meshtastic.util.fixme`                                    |
-| `meshtastic.__main__` | `support_info()`                        | `supportInfo()`                                            |
-| `meshtastic.__main__` | `export_config`                         | `exportConfig`                                             |
-| `meshtastic.__main__` | `create_power_meter`                    | `_create_power_meter`                                      |
-| `meshtastic.__main__` | `traverseConfig()`                      | `meshtastic.cli.preference_runtime.traverse_config()`      |
-| `meshtastic.__main__` | `getPref()`                             | `meshtastic.cli.preference_runtime.get_pref()`             |
-| `meshtastic.__main__` | `splitCompoundName()`                   | `meshtastic.cli.preference_runtime.split_compound_name()`  |
-| `meshtastic.__main__` | `setPref()`                             | `meshtastic.cli.preference_runtime.set_pref()`             |
-| `meshtastic.__main__` | `printConfig()`                         | `meshtastic.cli.config_io.print_config()`                  |
-| `meshtastic.__main__` | `printAvailableConfigFields()`          | `meshtastic.cli.config_io.print_available_config_fields()` |
-| `meshtastic.__main__` | `_PREFERENCE_FIELD_ALIASES` legacy keys | canonical protobuf preference names                        |
-| `meshtastic.__main__` | `build_lockdown_auth()`                 | `meshtastic.lockdown.build_lockdown_auth()`                |
-| `meshtastic.__main__` | `read_lockdown_passphrase_file()`       | `meshtastic.lockdown.read_lockdown_passphrase_file()`      |
-| `meshtastic.__main__` | `send_lockdown_auth()`                  | `meshtastic.lockdown.send_lockdown_auth()`                 |
-| `meshtastic.__main__` | `validate_lockdown_passphrase()`        | `meshtastic.lockdown.validate_lockdown_passphrase()`       |
-| `meshtastic.version`  | `get_active_version()`                  | `getActiveVersion()`                                       |
-| `meshtastic.test`     | `subscribe()`                           | `subscribeToNodeUpdates()`                                 |
-| `meshtastic.test`     | `_FallbackDotMap`                       | `DotMap` (in-tree)                                         |
+| Module                | Compatibility symbol                                       | Canonical symbol                                                                      |
+| --------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `meshtastic.__init__` | `meshtastic.serial` (lazy module alias)                    | third-party `serial` (pyserial) module                                                |
+| `meshtastic.__init__` | `fixme`                                                    | `meshtastic.util.fixme`                                                               |
+| `meshtastic.__init__` | `publishingThread`                                         | `meshtastic._publishing.publishing_thread`                                            |
+| `meshtastic.__init__` | `REDACTED_TEXT`, `REDACTED_BYTES`                          | `meshtastic._protocol_runtime` equivalents                                            |
+| `meshtastic.__init__` | `DECODE_ERROR_KEY`                                         | `meshtastic._core_constants.DECODE_ERROR_KEY`                                         |
+| `meshtastic.__init__` | `ResponseCallback`, `ResponseHandler`                      | `meshtastic._response_types` equivalents                                              |
+| `meshtastic.__init__` | `ProtobufFactory`, `OnReceive`, `KnownProtocol`            | `meshtastic._protocol_runtime` equivalents                                            |
+| `meshtastic.__init__` | `protocols`                                                | `meshtastic._protocol_runtime.protocols`                                              |
+| `meshtastic.__main__` | `support_info()`                                           | `supportInfo()`                                                                       |
+| `meshtastic.__main__` | `export_config`                                            | `exportConfig`                                                                        |
+| `meshtastic.__main__` | `create_power_meter`                                       | `_create_power_meter`                                                                 |
+| `meshtastic.__main__` | `traverseConfig()`                                         | `meshtastic.cli.preference_runtime.traverse_config()`                                 |
+| `meshtastic.__main__` | `getPref()`                                                | `meshtastic.cli.preference_runtime.get_pref()`                                        |
+| `meshtastic.__main__` | `splitCompoundName()`                                      | `meshtastic.cli.preference_runtime.split_compound_name()`                             |
+| `meshtastic.__main__` | `setPref()`                                                | `meshtastic.cli.preference_runtime.set_pref()`                                        |
+| `meshtastic.__main__` | `printConfig()`                                            | `meshtastic.cli.config_io.print_config()`                                             |
+| `meshtastic.__main__` | `printAvailableConfigFields()`                             | `meshtastic.cli.config_io.print_available_config_fields()`                            |
+| `meshtastic.__main__` | `_PREFERENCE_FIELD_ALIASES` legacy keys                    | canonical protobuf preference names                                                   |
+| `meshtastic.__main__` | `build_lockdown_auth()`                                    | `meshtastic.lockdown.build_lockdown_auth()`                                           |
+| `meshtastic.__main__` | `read_lockdown_passphrase_file()`                          | `meshtastic.lockdown.read_lockdown_passphrase_file()`                                 |
+| `meshtastic.__main__` | `send_lockdown_auth()`                                     | `meshtastic.lockdown.send_lockdown_auth()`                                            |
+| `meshtastic.__main__` | `validate_lockdown_passphrase()`                           | `meshtastic.lockdown.validate_lockdown_passphrase()`                                  |
+| `meshtastic.__main__` | `BROADCAST_ADDR`, `LOCAL_ADDR`                             | `meshtastic._core_constants`                                                          |
+| `meshtastic.__main__` | legacy `cli.parser` imports (`add*Args`, `parse_cli_args`) | `meshtastic.cli.parser` equivalents                                                   |
+| `meshtastic.version`  | `get_active_version()`                                     | `getActiveVersion()`                                                                  |
+| `meshtastic.version`  | `PACKAGE_NAME`, `PROJECT_DISPLAY_NAME`                     | `meshtastic._branding.DISTRIBUTION_NAME`, `meshtastic._branding.PROJECT_DISPLAY_NAME` |
+| `meshtastic.test`     | `subscribe()`                                              | `subscribeToNodeUpdates()`                                                            |
+| `meshtastic.test`     | `_FallbackDotMap`                                          | `DotMap` (in-tree)                                                                    |
 
 `traverseConfig`, `getPref`, `setPref`, `splitCompoundName`, `printConfig`, and
 `printAvailableConfigFields` are historical public module-level names of
 `meshtastic.__main__` and remain importable; their implementations live in the
 `meshtastic.cli` runtime packages.
+
+The legacy `meshtastic.__main__` parser imports are `addChannelConfigArgs`,
+`addConfigArgs`, `addConnectionArgs`, `addImportExportArgs`,
+`addLocalActionArgs`, `addPositionConfigArgs`, `addRemoteActionArgs`,
+`addRemoteAdminArgs`, `addSelectionArgs` and `parse_cli_args`. `BROADCAST_ADDR`
+and `LOCAL_ADDR` are re-exported from `meshtastic._core_constants`.
 
 ### `meshtastic.__main__` internal wrapper layer
 
@@ -452,31 +469,41 @@ terminal drain returns false.
 
 ### Node and Tunnel
 
-| Module                                   | Compatibility symbol                                   | Canonical symbol                        |
-| ---------------------------------------- | ------------------------------------------------------ | --------------------------------------- |
-| `meshtastic.mesh_interface`              | `_generatePacketId()`                                  | `_generate_packet_id()`                 |
-| `meshtastic.mesh_interface`              | `_sendPacket()`                                        | `_send_packet()`                        |
-| `meshtastic.node`                        | `position_flags_list()`                                | `positionFlagsList()`                   |
-| `meshtastic.node`                        | `excluded_modules_list()`                              | `excludedModulesList()`                 |
-| `meshtastic.node`                        | `module_available()`                                   | `moduleAvailable()`                     |
-| `meshtastic.node`                        | `get_ringtone()`                                       | `getRingtone()`                         |
-| `meshtastic.node`                        | `set_ringtone()`                                       | `setRingtone()`                         |
-| `meshtastic.node`                        | `get_canned_message()`                                 | `getCannedMessage()`                    |
-| `meshtastic.node`                        | `set_canned_message()`                                 | `setCannedMessage()`                    |
-| `meshtastic.node`                        | `get_channels_with_hash()`                             | `getChannelsWithHash()`                 |
-| `meshtastic.node`                        | `startOTA(ota_mode=..., ota_hash=..., hash=...)`       | `startOTA(mode=..., ota_file_hash=...)` |
-| `meshtastic.node`                        | live-channel semantics of `getChannelByChannelIndex()` | historical mutate-then-write behavior   |
-| `meshtastic.node_runtime.seturl_runtime` | historical module path                                 | `meshtastic.node_runtime.seturl`        |
-| `meshtastic.tunnel`                      | `udpBlacklist`                                         | `UDP_BLACKLIST`                         |
-| `meshtastic.tunnel`                      | `tcpBlacklist`                                         | `TCP_BLACKLIST`                         |
-| `meshtastic.tunnel`                      | `protocolBlacklist`                                    | `PROTOCOL_BLACKLIST`                    |
-| `meshtastic.tunnel`                      | `_shouldFilterPacket()`                                | `_should_filter_packet()`               |
-| `meshtastic.tunnel`                      | `_ipToNodeId()`                                        | `_ip_to_node_id()`                      |
-| `meshtastic.tunnel`                      | `_nodeNumToIp()`                                       | `_node_num_to_ip()`                     |
-| `meshtastic.tunnel`                      | `sendPacket()`                                         | `_send_packet()`                        |
+| Module                                   | Compatibility symbol                                   | Canonical symbol                             |
+| ---------------------------------------- | ------------------------------------------------------ | -------------------------------------------- |
+| `meshtastic.mesh_interface`              | `_generatePacketId()`                                  | `_generate_packet_id()`                      |
+| `meshtastic.mesh_interface`              | `_sendPacket()`                                        | `_send_packet()`                             |
+| `meshtastic.node`                        | `position_flags_list()`                                | `positionFlagsList()`                        |
+| `meshtastic.node`                        | `excluded_modules_list()`                              | `excludedModulesList()`                      |
+| `meshtastic.node`                        | `module_available()`                                   | `moduleAvailable()`                          |
+| `meshtastic.node`                        | `get_ringtone()`                                       | `getRingtone()`                              |
+| `meshtastic.node`                        | `set_ringtone()`                                       | `setRingtone()`                              |
+| `meshtastic.node`                        | `get_canned_message()`                                 | `getCannedMessage()`                         |
+| `meshtastic.node`                        | `set_canned_message()`                                 | `setCannedMessage()`                         |
+| `meshtastic.node`                        | `get_channels_with_hash()`                             | `getChannelsWithHash()`                      |
+| `meshtastic.node`                        | `startOTA(ota_mode=..., ota_hash=..., hash=...)`       | `startOTA(mode=..., ota_file_hash=...)`      |
+| `meshtastic.node`                        | 13 re-exported constants (see below)                   | `meshtastic.node_runtime.shared` equivalents |
+| `meshtastic.node`                        | live-channel semantics of `getChannelByChannelIndex()` | historical mutate-then-write behavior        |
+| `meshtastic.node_runtime.seturl_runtime` | historical module path                                 | `meshtastic.node_runtime.seturl`             |
+| `meshtastic.tunnel`                      | `udpBlacklist`                                         | `UDP_BLACKLIST`                              |
+| `meshtastic.tunnel`                      | `tcpBlacklist`                                         | `TCP_BLACKLIST`                              |
+| `meshtastic.tunnel`                      | `protocolBlacklist`                                    | `PROTOCOL_BLACKLIST`                         |
+| `meshtastic.tunnel`                      | `_shouldFilterPacket()`                                | `_should_filter_packet()`                    |
+| `meshtastic.tunnel`                      | `_ipToNodeId()`                                        | `_ip_to_node_id()`                           |
+| `meshtastic.tunnel`                      | `_nodeNumToIp()`                                       | `_node_num_to_ip()`                          |
+| `meshtastic.tunnel`                      | `sendPacket()`                                         | `_send_packet()`                             |
+
+The 13 constants re-exported from `meshtastic.node` are `EMPTY_LONG_NAME_MSG`,
+`EMPTY_SHORT_NAME_MSG`, `MAX_CANNED_MESSAGE_LENGTH`,
+`FACTORY_RESET_REQUEST_VALUE`, `MAX_CHANNELS`, `MAX_DELETE_FILE_PATH_BYTES`,
+`MAX_LONG_NAME_LEN`, `MAX_RINGTONE_LENGTH`, `MAX_SHORT_NAME_LEN`,
+`MAX_INPUT_EVENT_CODE`, `MAX_INPUT_KB_CHAR`, `MAX_INPUT_TOUCH_X` and
+`MAX_INPUT_TOUCH_Y`; their owners live in `meshtastic.node_runtime.shared`.
 
 For `Node.startOTA`, use canonical call style in first-party code and docs:
-`startOTA(mode=..., ota_file_hash=...)`. Legacy aliases (`ota_mode`, `ota_hash`,
+`startOTA(mode=..., ota_file_hash=...)`. The legacy `hash` keyword is resolved
+in `meshtastic.node_runtime.settings_runtime.admin.start_ota` (`legacy_hash`).
+Legacy aliases (`ota_mode`, `ota_hash`,
 and legacy `hash`) remain accepted silently for compatibility. On the local
 node, required arguments and unknown keyword arguments are validated inside
 the call before any packet is sent (raising `TypeError` for missing or
@@ -586,6 +613,61 @@ Preferred fields for current values are `average_mA`, `max_mA`, and `min_mA`.
 | `meshtastic.remote_hardware`                  | `onGPIOreceive()`    | `onGPIOReceive()` |
 | `meshtastic.supported_device.SupportedDevice` | `usb_ids` property   | `usbIds` property |
 
+## Maintained Public Names (Non-Alias)
+
+These are historical primary names, not aliases. They are maintained as-is:
+none carries a compatibility marker and none is a rename target. New maintained
+public names that are not aliases belong here.
+
+### `meshtastic.util`
+
+`quoteBooleans`, `genPSK256`, `fromPSK`, `fromStr`, `toStr`, `pskToString`,
+`stripnl`, `fixme`, `FixmeError`, `ourExit`, `catchAndIgnore`, `findPorts`,
+`DotDict`, `Timeout`, `Acknowledgment`, `DeferredExecution`,
+`removeKeysFromDict`, `detectWindowsPort`, `messageToJson`, `toNodeNum`,
+`flagsToList`, `flagsFromList`, `channel_hash`, `generate_channel_hash`, `hexstr`, `ipstr`,
+`readnet_u16`, `convert_mac_addr`, `snake_to_camel`, `camel_to_snake`,
+`detect_supported_devices`, `detect_windows_needs_driver`,
+`eliminate_duplicate_port`, `is_windows11`, `get_unique_vendor_ids`,
+`get_devices_with_vendor_id`, `active_ports_on_supported_devices`,
+`check_if_newer_version`.
+
+### BLE facade export lists
+
+The BLE package and compatibility facade both list these names in `__all__`:
+
+- classes: `BLEInterface`, `BLEClient`, `BLEConfig`;
+- typed errors: `MeshtasticBLEError`, `BLEDiscoveryError`,
+  `BLEDeviceNotFoundError`, `BLEConnectionSuppressedError`,
+  `BLEConnectionTimeoutError`, `BLEAddressMismatchError`,
+  `BLEDBusTransportError`;
+- UUID constants: `SERVICE_UUID`, `TORADIO_UUID`, `FROMRADIO_UUID`,
+  `FROMNUM_UUID`, `LEGACY_LOGRADIO_UUID`, `LOGRADIO_UUID`;
+- error-message constants: `ERROR_TIMEOUT`, `ERROR_MULTIPLE_DEVICES`,
+  `ERROR_READING_BLE`, `ERROR_NO_PERIPHERAL_FOUND`, `ERROR_WRITING_BLE`,
+  `ERROR_CONNECTION_FAILED`, `ERROR_NO_PERIPHERALS_FOUND`,
+  `BLECLIENT_ERROR_ASYNC_TIMEOUT`;
+- `logger` (legacy export) and `sanitize_address`.
+
+`meshtastic.ble_interface` additionally re-exports the legacy Bleak names listed
+in the BLE tables above.
+
+### Other public names
+
+`meshtastic.admin_response.contract_for_admin_request`,
+`meshtastic.region_presets.decode_region_preset_map`,
+`meshtastic.__main__.main` and `meshtastic.__main__.common`, the
+`meshtastic.analysis.__main__` helpers (`get_pmon_raises`, `get_board_info`,
+`choose_power_column`, `create_argparser`, `create_dash`, `main`), the
+`meshtastic.slog.slog` module attributes `log_defs` and `log_regex`.
+
+The experimental interface proxy supports its CLI, not an import-level API.
+Its implementation helpers live in `meshtastic.interface_proxy.server`
+(`serve`, `bridge`, `run_tcp_proxy`, `run_single_endpoint`),
+`meshtastic.interface_proxy.channels` (`connect_upstream`, `parse_tcp_endpoint`),
+and `meshtastic.interface_proxy.wire` (`validate_payload`, `frame`). These
+are internal functions, not package-root exports or stability commitments.
+
 ## Fresh configuration reads
 
 Node.readConfig, Node.readModuleConfig, and Node.readPreference are public
@@ -621,6 +703,10 @@ flows. The meshtastic.cli package remains internal implementation machinery.
   `get_attempt_count` (snake_case).
 - `meshtastic.interfaces.ble.runner.get_zombie_runner_count()` remains
   internal snake_case-only.
+- **Transitional:** some internal BLE collaborators accept both naming
+  spellings for test doubles. Use one canonical name for new internal hooks.
+- Existing `INTERNAL_COMPAT` entries are unchanged by that work and stay until
+  their status is decided individually.
 
 ## Maintenance Checklist
 
@@ -638,6 +724,9 @@ When adding/changing compatibility behavior:
 6. Run full project checks as documented in `docs/contributing.md`.
 7. If a compatibility symbol is listed in both BLE status and module-mapping
    tables, update both entries in the same change to keep inventories aligned.
+8. List maintained public primary names in _Maintained Public Names
+   (Non-Alias)_. Use markers for maintained compatibility entrypoints,
+   including the explicitly retained runtime-module export above.
 
 ## Structured node queries
 

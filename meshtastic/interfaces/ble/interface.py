@@ -1887,7 +1887,8 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
         raise AttributeError(error_message)
 
     def _discover_devices(self, address: str | None) -> list[BLEDevice]:
-        # COMPAT_STABLE_SHIM: compatibility wrapper for collaborator API migration.
+        # Transitional collaborator wrapper; see docs/compatibility.md
+        # (Non-Public and Boundary Rules).
         """Discover devices via discovery-manager compatibility dispatch.
 
         Parameters
@@ -1922,7 +1923,8 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
         )
 
     def _state_manager_is_connected(self) -> bool:
-        # COMPAT_STABLE_SHIM: compatibility wrapper for collaborator API migration.
+        # Transitional collaborator wrapper; see docs/compatibility.md
+        # (Non-Public and Boundary Rules).
         """Read connected-state flag through compatibility member dispatch.
 
         Returns
@@ -1957,7 +1959,8 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
         normalized_request: str | None,
         last_connection_request: str | None,
     ) -> bool:
-        # COMPAT_STABLE_SHIM: compatibility wrapper for collaborator API migration.
+        # Transitional collaborator wrapper; see docs/compatibility.md
+        # (Non-Public and Boundary Rules).
         """Check whether an existing client matches the requested connection target.
 
         Parameters
@@ -2002,7 +2005,8 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
         pair_on_connect: bool = False,
         connect_timeout: float | None = None,
     ) -> BLEClient:
-        # COMPAT_STABLE_SHIM: compatibility wrapper for collaborator API migration.
+        # Transitional collaborator wrapper; see docs/compatibility.md
+        # (Non-Public and Boundary Rules).
         """Establish a BLE connection through orchestrator compatibility dispatch.
 
         Parameters
@@ -2074,7 +2078,8 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
         *,
         disconnect_timeout: float | None = None,
     ) -> None:
-        # COMPAT_STABLE_SHIM: compatibility wrapper for collaborator API migration.
+        # Transitional collaborator wrapper; see docs/compatibility.md
+        # (Non-Public and Boundary Rules).
         """Close a BLE client via client-manager compatibility dispatch.
 
         Parameters
@@ -2117,7 +2122,8 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
     def _client_manager_update_client_reference(
         self, client: BLEClient, previous_client: BLEClient
     ) -> None:
-        # COMPAT_STABLE_SHIM: compatibility wrapper for collaborator API migration.
+        # Transitional collaborator wrapper; see docs/compatibility.md
+        # (Non-Public and Boundary Rules).
         """Update active-client reference via manager compatibility dispatch.
 
         Parameters
@@ -2148,7 +2154,8 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
 
     @staticmethod
     def _retry_policy_should_retry(policy: object, attempt: int) -> bool:
-        # COMPAT_STABLE_SHIM: compatibility wrapper for collaborator API migration.
+        # Transitional collaborator wrapper; see docs/compatibility.md
+        # (Non-Public and Boundary Rules).
         """Evaluate retry permission via policy compatibility dispatch.
 
         Parameters
@@ -2181,7 +2188,8 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
 
     @staticmethod
     def _retry_policy_get_delay(policy: object, attempt: int) -> float:
-        # COMPAT_STABLE_SHIM: compatibility wrapper for collaborator API migration.
+        # Transitional collaborator wrapper; see docs/compatibility.md
+        # (Non-Public and Boundary Rules).
         """Resolve retry delay via policy compatibility dispatch.
 
         Parameters

@@ -45,7 +45,8 @@ from meshtastic._branding import (
     _format_cli_version,
 )
 
-# COMPAT_STABLE_SHIM: LOCAL_ADDR remains importable from meshtastic.__main__.
+# COMPAT_STABLE_SHIM: BROADCAST_ADDR and LOCAL_ADDR remain importable from
+# meshtastic.__main__; see docs/compatibility.md (Core Package and CLI).
 # pylint: disable=unused-import
 from meshtastic._core_constants import BROADCAST_ADDR  # noqa: F401
 from meshtastic._core_constants import LOCAL_ADDR  # noqa: F401
@@ -116,7 +117,7 @@ from meshtastic.version import (
 # pylint: enable=unused-import
 
 
-# COMPAT_STABLE_SHIM: Preserve legacy private imports while runtime owns behavior.
+# Legacy private imports retained while the CLI runtime owns behavior.
 MAIN_LOOP_IDLE_SLEEP_SECONDS = cli_runtime.MAIN_LOOP_IDLE_SLEEP_SECONDS
 SERIAL_RECONNECT_RETRY_SECONDS = cli_runtime.SERIAL_RECONNECT_RETRY_SECONDS
 SERIAL_LISTEN_CONNECTED_SLEEP_SECONDS = (
@@ -1021,7 +1022,7 @@ def subscribe() -> None:
     # pub.subscribe(onNode, "meshtastic.node")
 
 
-# COMPAT_STABLE_SHIM: preserve historical private helper imports.
+# Historical private helper imports retained for the CLI facade.
 _is_repeated_field = cli_config_io.is_repeated_field
 _set_missing_flags_false = cli_config_io.set_missing_flags_false
 _prefix_base64_bytes_fields = cli_config_io.prefix_base64_bytes_fields

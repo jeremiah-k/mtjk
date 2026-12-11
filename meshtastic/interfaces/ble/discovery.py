@@ -471,8 +471,8 @@ class DiscoveryManager:
         """
         return self._discover_devices(address)
 
-    # COMPAT_STABLE_SHIM: retained compatibility entrypoint for callers still
-    # using underscore-prefixed discovery manager APIs.
+    # Transitional: internal alias for callers still using underscore-prefixed
+    # discovery manager APIs; see docs/compatibility.md (Non-Public rules).
     def _discover_devices(self, address: str | None) -> list[BLEDevice]:
         """Discover BLE devices advertising the configured service UUID.
 

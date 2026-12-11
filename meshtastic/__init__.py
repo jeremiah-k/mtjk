@@ -180,9 +180,11 @@ callbacks are serialized on the worker thread.
 
 logger = logging.getLogger(__name__)
 
-# COMPAT_STABLE_SHIM: preserve historical package-root runtime names after moving
-# their implementations to internal owner modules. These aliases must remain
-# available without deprecation warnings.
+# COMPAT_STABLE_SHIM: historical package-root runtime names REDACTED_TEXT,
+# REDACTED_BYTES, DECODE_ERROR_KEY, ResponseCallback, ResponseHandler,
+# ProtobufFactory, OnReceive and KnownProtocol; see docs/compatibility.md
+# (Core Package and CLI). They must remain available without deprecation
+# warnings after their implementations moved to internal owner modules.
 REDACTED_TEXT = _protocol_runtime.REDACTED_TEXT
 REDACTED_BYTES = _protocol_runtime.REDACTED_BYTES
 DECODE_ERROR_KEY = _DECODE_ERROR_KEY
@@ -193,6 +195,7 @@ ProtobufFactory = _protocol_runtime.ProtobufFactory
 OnReceive = _protocol_runtime.OnReceive
 KnownProtocol = _protocol_runtime.KnownProtocol
 
+# Private re-exports for internal publishers; not compatibility surface.
 _packet_debug_summary = _protocol_runtime._packet_debug_summary
 _sanitize_last_received = _protocol_runtime._sanitize_last_received
 _on_text_receive = _protocol_runtime._on_text_receive
@@ -203,5 +206,7 @@ _on_telemetry_receive = _protocol_runtime._on_telemetry_receive
 _receive_info_update = _protocol_runtime._receive_info_update
 _on_admin_receive = _protocol_runtime._on_admin_receive
 
+# COMPAT_STABLE_SHIM: historical package-root decoder registry; see
+# docs/compatibility.md (Core Package and CLI).
 # Well known message payloads can register decoders for automatic protobuf parsing.
 protocols = _protocol_runtime.protocols

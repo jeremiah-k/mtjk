@@ -52,7 +52,12 @@ Use this policy for all code changes (especially AI-assisted refactors):
 - Existing public compatibility names must remain callable, including legacy BLE
   `snake_case` names documented in `docs/compatibility.md`.
 - Internal helpers should be underscore-prefixed `snake_case` (for example
-  `_send_packet`).
+  `_send_packet`). Module-level functions inside internal packages
+  (`meshtastic/cli/*`, `meshtastic/*_runtime/*`, `meshtastic/interfaces/ble/*`)
+  may be non-underscore `snake_case`; the module boundary is the privacy
+  boundary.
+- For `COMPAT_STABLE_SHIM` and `COMPAT_DEPRECATE` scope, follow the
+  compatibility inventory in `docs/compatibility.md`.
 - Do not break existing public API names for compatibility.
 - Symbols in internal subsystem modules (like `meshtastic/interfaces/ble/*`) are
   internal by default unless exposed through the primary package facade.

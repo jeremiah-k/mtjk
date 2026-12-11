@@ -22,7 +22,12 @@ This document tracks coding standards and API refactoring decisions for the Mesh
 
 ### Internal Helpers (\_snake_case)
 
-- All internal methods and helpers should be prefixed with an underscore and use `snake_case` (e.g., `_send_packet`, `_handle_disconnect`).
+- Internal methods and helpers should use underscore-prefixed `snake_case`
+  (e.g., `_send_packet`, `_handle_disconnect`), subject to the internal
+  package exception below.
+- Module-level functions inside internal packages (`meshtastic/cli/*`,
+  `meshtastic/*_runtime/*`, `meshtastic/interfaces/ble/*`) may be non-underscore
+  `snake_case`: the module boundary is the privacy boundary.
 - Exception for BLE compatibility: underscore-prefixed wrappers listed in the BLE
   2.7.7 compatibility matrix (for example `_async_await`, `_async_run`,
   `_from_num_handler`, `_log_radio_handler`, `_legacy_log_radio_handler`) are
@@ -75,8 +80,9 @@ Use grep-friendly code comments for compatibility wrappers so future cleanup is 
 - `COMPAT_STABLE_SHIM`: historical/public compatibility shim that should remain callable and should not warn.
 - `COMPAT_DEPRECATE`: compatibility shim that should emit `DeprecationWarning` and is a removal candidate in a future major release.
 
-Apply these markers only to compatibility methods that are intentionally part of
-the maintained public surface. Do not use these markers for new internal helpers.
+Apply these markers to maintained compatibility entrypoints identified in
+`docs/compatibility.md`, including explicitly retained runtime exports.
+Use plain comments for implementation-only and test-only aliases.
 
 ### Warning discipline
 
