@@ -370,7 +370,8 @@ class MeshInterface:  # pylint: disable=R0902
         #   + _response_wait_acks + _active_wait_request_ids
         #   + _retired_wait_request_ids
         # - _heartbeat_lock: _closing, heartbeatTimer, _heartbeat_inflight,
-        #   _connection_generation, isConnected, _bootstrap_decode_error_count
+        #   _heartbeat_session, _connection_generation, isConnected,
+        #   _bootstrap_decode_error_count
         # - _packet_id_lock: currentPacketId generation
         # - _queue_lock: queue + queueStatus
         # - _node_db_lock: nodes/nodesByNum/_localChannels plus myInfo/metadata
@@ -407,6 +408,14 @@ class MeshInterface:  # pylint: disable=R0902
         # Track heartbeat sends that have passed the _closing gate but have not
         # finished I/O yet. close() waits on this to avoid post-close sends.
         self._heartbeat_inflight = 0
+        # Identity token for the active heartbeat schedule. Claimed when a
+        # connected session marks itself connected and retired when that
+        # session ends, so a callback waiting to start can never adopt a
+        # session it does not belong to. Deliberately independent of the
+        # transport generation: bare generation bumps happen without a
+        # session transition (for example an automatic TCP reconnect keeps
+        # the same connected session alive).
+        self._heartbeat_session = 0
         # Monotonic connection-lifetime counter. Bumped when close() begins and
         # when a reconnect starts binding a new transport, so a heartbeat send
         # fenced to an older generation can never write into a replacement
@@ -1945,17 +1954,30 @@ class MeshInterface:  # pylint: disable=R0902
     def _disconnected(self) -> None:
         """Mark the interface as disconnected and publish meshtastic.connection.lost once per connection.
 
-        Clears the internal connected flag and publishes a lost-connection
-        notification only if the interface was previously connected. This keeps
+        Clears the internal connected flag, retires the heartbeat schedule of
+        the ended connected session (its pending callbacks can then neither
+        reschedule nor send), and publishes a lost-connection notification
+        only if the interface was previously connected. This keeps
         shutdown/retry paths from publishing duplicate "lost" events.
         """
         retired_generation = None
+        detached_timer: threading.Timer | None = None
         with self._heartbeat_lock:
             was_connected = self.isConnected.is_set()
             self.isConnected.clear()
             if was_connected:
                 retired_generation = self._connection_generation
                 self._connection_generation += 1
+                # The connected session ends here: retire its heartbeat
+                # schedule and detach the active timer so it cannot fire into
+                # the next session.
+                self._heartbeat_session += 1
+                detached_timer = self.heartbeatTimer
+                self.heartbeatTimer = None
+        if detached_timer is not None:
+            # Cancellation joins nothing and takes no interface locks; keep it
+            # outside the heartbeat lock, like close() does for its timer.
+            detached_timer.cancel()
         if retired_generation is not None:
             self._delivery_runtime._disconnect(retired_generation)
         if was_connected:
@@ -2110,32 +2132,48 @@ class MeshInterface:  # pylint: disable=R0902
         p.heartbeat.CopyFrom(mesh_pb2.Heartbeat())
         self._send_to_radio(p)
 
-    def _start_heartbeat(self) -> None:
+    def _start_heartbeat(self, schedule: int | None = None) -> None:
         """Start a recurring daemon timer that sends a heartbeat to the radio every 300 seconds.
 
         Schedules and runs the first heartbeat immediately and then re-schedules a daemon
         threading.Timer to invoke subsequent heartbeats at a fixed 300-second interval. The
-        scheduler respects shutdown by checking self._closing and uses self._heartbeat_lock to
-        avoid scheduling or storing timers after shutdown begins. Heartbeat sends are tracked
-        as in-flight so close() can wait for quiescence and guarantee no post-close sends. Each
-        send also captures the connection generation in the same critical section and fences
-        its transport write with it, so a send parked past close() and a reconnect cannot write
-        into the replacement transport. The actual call to self.sendHeartbeat() is still
-        performed outside the lock.
+        schedule belongs to one connected session: `schedule` carries the session token
+        claimed by _connected() (or a freshly claimed one for a direct start), and the
+        scheduler respects shutdown by checking self._closing and uses self._heartbeat_lock
+        to avoid scheduling or storing timers after shutdown begins. Heartbeat sends are
+        tracked as in-flight so close() can wait for quiescence and guarantee no post-close
+        sends. Each send also captures the connection generation in the same critical
+        section and fences its transport write with it, so a send parked past close() and a
+        reconnect cannot write into the replacement transport. The actual call to
+        self.sendHeartbeat() is still performed outside the lock.
+
+        Parameters
+        ----------
+        schedule : int | None
+            Session token of the connected session claiming this schedule. When None,
+            a direct start claims its own schedule and its callbacks retire at the
+            next session transition.
         """
+        with self._heartbeat_lock:
+            if schedule is None:
+                self._heartbeat_session += 1
+                schedule = self._heartbeat_session
 
         def callback() -> None:
-            """Schedule the next heartbeat and emit one unless the interface is shutting down.
+            """Schedule the next heartbeat and emit one for the captured session.
 
             Schedules a daemon timer to re-run this callback after a fixed interval and then calls
-            self.sendHeartbeat(). If self._closing is set, no timer is scheduled and no heartbeat is sent.
+            self.sendHeartbeat(). If self._closing is set, or the captured schedule was
+            retired before this callback could start, no timer is scheduled, the active
+            timer of a successor session is left untouched, and no heartbeat is sent.
             """
             interval = HEARTBEAT_INTERVAL_SECONDS
             logger.debug("Sending heartbeat, interval %s seconds", interval)
             with self._heartbeat_lock:
                 # Keep timer update/start in one critical section for simpler
-                # state reasoning while still honoring shutdown.
-                if self._closing:
+                # state reasoning while still honoring shutdown and session
+                # ownership.
+                if self._closing or schedule != self._heartbeat_session:
                     return
                 self.heartbeatTimer = None
                 timer = threading.Timer(interval, callback)
@@ -2171,10 +2209,13 @@ class MeshInterface:  # pylint: disable=R0902
         """Mark the interface as connected, start the heartbeat timer, and publish a connection-established event.
 
         If the interface is shutting down, do nothing. Otherwise set the
-        internal connected event, start periodic heartbeats, and enqueue a
-        "meshtastic.connection.established" publication.
+        internal connected event, claim and start the heartbeat schedule of
+        this connected session, and enqueue a
+        "meshtastic.connection.established" publication when the session is
+        still the active one.
         """
         start_heartbeat = False
+        session: int | None = None
         with self._heartbeat_lock:
             if self._closing:
                 logger.debug("Skipping _connected(): interface is closing")
@@ -2185,12 +2226,22 @@ class MeshInterface:  # pylint: disable=R0902
             if not self.isConnected.is_set():
                 self.isConnected.set()
                 start_heartbeat = True
+                # Claim the heartbeat schedule while still holding the lock, so
+                # a disconnect arriving before the initial scheduling already
+                # retires this session's callbacks.
+                self._heartbeat_session += 1
+                session = self._heartbeat_session
         if start_heartbeat:
-            self._start_heartbeat()
-        # Check _closing again before publishing to avoid race with close()
+            self._start_heartbeat(session)
+        # Recheck session ownership after the initial send: a disconnect can
+        # end the session between marking connected and this publication, so
+        # the established event must not outlive the session it belongs to.
         with self._heartbeat_lock:
-            # Publish once per disconnected->connected transition.
-            should_publish = start_heartbeat and not self._closing
+            should_publish = (
+                session is not None
+                and not self._closing
+                and session == self._heartbeat_session
+            )
         if should_publish:
             publishingThread.queueWork(
                 lambda: pub.sendMessage(
