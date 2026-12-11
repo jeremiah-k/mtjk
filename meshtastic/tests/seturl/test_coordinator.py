@@ -1078,6 +1078,31 @@ class TestSetUrlTransactionCoordinator:
         assert "0 channel writes completed" in caplog.text
 
     @pytest.mark.unit
+    def test_add_only_lora_submission_error_invalidates_cache(
+        self, mock_local_node: MagicMock, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """An ambiguous LoRa submission cannot leave a trusted cached config."""
+        mock_local_node.channels = [
+            _make_channel(0, channel_pb2.Channel.Role.PRIMARY, "primary"),
+        ]
+        mock_local_node.localConfig.lora.hop_limit = 2
+        channel_set = apponly_pb2.ChannelSet()
+        channel_set.lora_config.hop_limit = 3
+        coordinator = _SetUrlTransactionCoordinator(
+            mock_local_node,
+            parsed_input=_SetUrlParsedInput(channel_set, True),
+            channel_state=mock_local_node._test_channel_state,
+        )
+        error = RuntimeError("transport lost during submission")
+        mock_local_node._send_admin.side_effect = error
+        with caplog.at_level(logging.WARNING), pytest.raises(RuntimeError) as caught:
+            coordinator._apply_add_only()
+        assert caught.value is error
+        assert not mock_local_node.localConfig.HasField("lora")
+        assert "failure_kind=write" in caplog.text
+        assert "stage 'lora_config'" in caplog.text
+
+    @pytest.mark.unit
     def test_add_only_deferred_admin_failure_reports_stage(
         self, mock_local_node: MagicMock, caplog: pytest.LogCaptureFixture
     ) -> None:

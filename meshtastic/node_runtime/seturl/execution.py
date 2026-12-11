@@ -122,13 +122,16 @@ class _SetUrlExecutionEngine:
         state.failure_kind = "preparation"
         self._node.ensureSessionKey(adminIndex=admin_context.admin_index_for_write)
         state.failure_kind = "write"
+        # An exception during submission does not establish that the radio
+        # ignored the write. Invalidate the LoRa cache on uncertain outcomes.
+        state.lora_write_started = True
         request = self._port.send_admin(
             set_lora,
             admin_index=admin_context.admin_index_for_write,
         )
         if request is None:
+            state.lora_write_started = False
             self._port.raise_interface_error("LoRa config update was not started")
-        state.lora_write_started = True
 
     def _validate_replace_cache(
         self,
