@@ -7,10 +7,17 @@ import pytest
 import serial  # type: ignore[import-untyped]
 
 from meshtastic.stream_interface import (
+    _DEVICE_LOG_LINE_MAX_INPUT_BYTES,
+    _DEVICE_LOG_LINE_TRUNCATION_MARKER,
     MAX_TO_FROM_RADIO_SIZE,
     START1,
     START2,
     StreamInterface,
+)
+from meshtastic.tests.test_tcp_interface_reconnect_ownership import (
+    _make_reconnect_test_interface,
+    _reader_patches,
+    _scripted_socket,
 )
 
 
@@ -829,6 +836,234 @@ def test_handle_log_byte_accumulates_characters() -> None:
             # After newline, should have dispatched and cleared
             assert iface.cur_log_line == ""
             mock_handle.assert_called_once_with("Hello")
+    finally:
+        iface.close()
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+@pytest.mark.parametrize(
+    ("encoded", "expected"),
+    [
+        (b"\xc3\xa9", "\xe9"),
+        (b"\xef\xbf\xbd", "\ufffd"),
+        (b"\xe6\x97\xa9", "\u65e9"),
+        (b"\xf0\x9f\x98\x80", "\U0001f600"),
+    ],
+)
+def test_handle_log_byte_joins_split_multibyte_sequence(
+    encoded: bytes, expected: str
+) -> None:
+    """A multi-byte character split across calls decodes to one character."""
+    iface = StreamInterface(noProto=True, connectNow=False)
+    try:
+        with patch.object(iface, "_handle_log_line") as handle_log_line:
+            for byte in encoded[:-1]:
+                iface._handle_log_byte(bytes([byte]))
+                assert iface.cur_log_line == ""
+            iface._handle_log_byte(encoded[-1:])
+            assert iface.cur_log_line == expected
+            iface._handle_log_byte(b"\n")
+        handle_log_line.assert_called_once_with(expected)
+        assert iface.cur_log_line == ""
+    finally:
+        iface.close()
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [(b"\xe6\r", "?"), (b"\xe6A", "?A"), (b"\xe6\xc3\xa9", "?é")],
+)
+def test_invalid_prefix_preserves_next_log_character(
+    payload: bytes, expected: str
+) -> None:
+    """An invalid prefix does not consume a new character or leak a CR."""
+    iface = StreamInterface(noProto=True, connectNow=False)
+    try:
+        with patch.object(iface, "_handle_log_line") as handle_log_line:
+            for byte in payload + b"\n":
+                iface._handle_log_byte(bytes([byte]))
+        handle_log_line.assert_called_once_with(expected)
+    finally:
+        iface.close()
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_handle_log_byte_maps_invalid_sequence_to_question_mark() -> None:
+    """Each invalid byte maps to one '?'."""
+    iface = StreamInterface(noProto=True, connectNow=False)
+    try:
+        with patch.object(iface, "_handle_log_line") as handle_log_line:
+            iface._handle_log_byte(b"\xff")
+            iface._handle_log_byte(b"\xfe")
+            assert iface.cur_log_line == "??"
+            iface._handle_log_byte(b"\n")
+        handle_log_line.assert_called_once_with("??")
+        assert iface.cur_log_line == ""
+    finally:
+        iface.close()
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_handle_log_byte_flushes_incomplete_sequence_at_newline() -> None:
+    """An incomplete trailing sequence flushes as one '?' and recovery follows.
+
+    Two bytes of a three-byte character arrive without a completion byte; the
+    terminating newline publishes the line with a single replacement mark, and
+    the next line starts on a fresh decoder.
+    """
+    iface = StreamInterface(noProto=True, connectNow=False)
+    try:
+        with patch.object(iface, "_handle_log_line") as handle_log_line:
+            iface._handle_log_byte(b"\xe6")
+            iface._handle_log_byte(b"\x97")
+            assert iface.cur_log_line == ""
+            iface._handle_log_byte(b"\n")
+            handle_log_line.assert_called_once_with("?")
+            handle_log_line.reset_mock()
+            iface._handle_log_byte(b"o")
+            iface._handle_log_byte(b"k")
+            iface._handle_log_byte(b"\n")
+            handle_log_line.assert_called_once_with("ok")
+        assert iface.cur_log_line == ""
+    finally:
+        iface.close()
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_handle_log_byte_dispatches_empty_line_after_carriage_return() -> None:
+    """A carriage return stays ignored and a bare line end publishes an empty line."""
+    iface = StreamInterface(noProto=True, connectNow=False)
+    try:
+        with patch.object(iface, "_handle_log_line") as handle_log_line:
+            iface._handle_log_byte(b"\r")
+            iface._handle_log_byte(b"\n")
+        handle_log_line.assert_called_once_with("")
+        assert iface.cur_log_line == ""
+    finally:
+        iface.close()
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_handle_log_byte_keeps_line_at_exact_input_cap() -> None:
+    """A line ending exactly at the input cap is published without truncation."""
+    iface = StreamInterface(noProto=True, connectNow=False)
+    try:
+        with patch.object(iface, "_handle_log_line") as handle_log_line:
+            for _ in range(_DEVICE_LOG_LINE_MAX_INPUT_BYTES):
+                iface._handle_log_byte(b"a")
+            assert len(iface.cur_log_line) == _DEVICE_LOG_LINE_MAX_INPUT_BYTES
+            iface._handle_log_byte(b"\n")
+        handle_log_line.assert_called_once_with("a" * _DEVICE_LOG_LINE_MAX_INPUT_BYTES)
+    finally:
+        iface.close()
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_handle_log_byte_truncates_oversized_line_once_and_recovers() -> None:
+    """Input beyond the cap is discarded through LF after one marker.
+
+    Storage stays bounded while the line overflows, the terminating newline
+    publishes only the retained prefix and the single marker, and the next
+    line accumulates normally again.
+    """
+    iface = StreamInterface(noProto=True, connectNow=False)
+    try:
+        with patch.object(iface, "_handle_log_line") as handle_log_line:
+            for _ in range(_DEVICE_LOG_LINE_MAX_INPUT_BYTES + 64):
+                iface._handle_log_byte(b"a")
+            assert iface.cur_log_line == (
+                "a" * _DEVICE_LOG_LINE_MAX_INPUT_BYTES
+                + _DEVICE_LOG_LINE_TRUNCATION_MARKER
+            )
+            iface._handle_log_byte(b"\n")
+            handle_log_line.assert_called_once_with(
+                "a" * _DEVICE_LOG_LINE_MAX_INPUT_BYTES
+                + _DEVICE_LOG_LINE_TRUNCATION_MARKER
+            )
+            handle_log_line.reset_mock()
+            iface._handle_log_byte(b"o")
+            iface._handle_log_byte(b"k")
+            iface._handle_log_byte(b"\n")
+            handle_log_line.assert_called_once_with("ok")
+        assert iface.cur_log_line == ""
+    finally:
+        iface.close()
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_reader_keeps_framing_during_log_line_overflow() -> None:
+    """An overflowing log line truncates once while binary framing stays intact.
+
+    The overflow tail contains a START1 START2 pair followed by a complete
+    frame and then the terminating newline. The frame must still dispatch, and
+    the line must publish only the retained prefix and the single marker.
+    """
+    iface = StreamInterface(noProto=True, connectNow=False)
+    try:
+        reads = iter(
+            [b"a"] * _DEVICE_LOG_LINE_MAX_INPUT_BYTES
+            + [b"b", b"c"]
+            + [bytes([START1]), bytes([START2]), b"\x00", b"\x01", b"Z"]
+            + [b"\n"]
+        )
+
+        def _fake_read_bytes(_length: int) -> bytes:
+            try:
+                return next(reads)
+            except StopIteration:
+                iface._wantExit = True
+                return b""
+
+        with (
+            patch.object(iface, "_read_bytes", side_effect=_fake_read_bytes),
+            patch.object(iface, "_handle_from_radio") as handle_from_radio,
+            patch.object(iface, "_handle_log_line") as handle_log_line,
+            patch.object(iface, "_disconnected"),
+            patch("meshtastic.stream_interface.time.sleep", lambda _seconds: None),
+        ):
+            iface._reader()
+
+        handle_from_radio.assert_called_once_with(b"Z")
+        handle_log_line.assert_called_once_with(
+            "a" * _DEVICE_LOG_LINE_MAX_INPUT_BYTES + _DEVICE_LOG_LINE_TRUNCATION_MARKER
+        )
+        assert iface.cur_log_line == ""
+    finally:
+        iface.close()
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_reader_does_not_straddle_split_character_across_socket_replacement() -> None:
+    """A partial character cannot combine across socket replacement.
+
+    The retired socket delivers the first byte of a three-byte character and
+    the replacement delivers the remaining two bytes plus a newline. The
+    decoder reset at the adoption boundary must start the replacement on a
+    fresh decoder, so the split sequence publishes replacement marks instead
+    of joining into a character from two lifetimes.
+    """
+    iface = _make_reconnect_test_interface()
+    try:
+        torn_socket = _scripted_socket([b"\xe6"])
+        replacement_socket = _scripted_socket(
+            [b"\x97", b"\xa9", b"\n"],
+            on_eof=lambda: setattr(iface, "_wantExit", True),
+        )
+        iface.socket = torn_socket
+        with _reader_patches(iface, replacement_socket):
+            with patch.object(iface, "_handle_log_line") as handle_log_line:
+                iface._reader()
+        handle_log_line.assert_called_once_with("??")
     finally:
         iface.close()
 

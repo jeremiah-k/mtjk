@@ -1,6 +1,7 @@
 """Stream Interface base class."""
 
 import atexit
+import codecs
 import contextlib
 import glob
 import logging
@@ -31,6 +32,11 @@ START1 = 0x94
 START2 = 0xC3
 HEADER_LEN = 4
 MAX_TO_FROM_RADIO_SIZE = 512
+
+# Device log lines share the stream with protocol frames; a line without a
+# newline must not grow without bound.
+_DEVICE_LOG_LINE_MAX_INPUT_BYTES = 16384
+_DEVICE_LOG_LINE_TRUNCATION_MARKER = "...[truncated]"
 
 # Stream timing constants
 DEVICE_WAKE_DELAY = 0.1  # Delay after wake bytes to allow device startup.
@@ -412,6 +418,11 @@ class StreamInterface(MeshInterface):
 
         self.is_windows11 = is_windows11()
         self.cur_log_line = ""
+        self._log_line_decoder: codecs.IncrementalDecoder = (
+            codecs.getincrementaldecoder("utf-8")()
+        )
+        self._log_line_input_bytes = 0
+        self._log_line_truncated = False
         self._stable_path: str | None = None
 
         # daemon=True so the reader thread does not prevent process exit;
@@ -842,46 +853,78 @@ class StreamInterface(MeshInterface):
                 logger.warning("Reader thread did not exit within shutdown timeout")
 
     def _handle_log_byte(self, b: bytes) -> None:
-        r"""Accumulate device log bytes into the current log line and dispatch completed lines.
+        r"""Decode one device log byte into the incremental line accumulator.
 
-        Decodes the single-byte input as UTF-8, using '?' for undecodable bytes. Ignores
-        carriage return ('\r'); on newline ('\n') calls self._handle_log_line with the
-        accumulated line and clears the accumulator; otherwise appends the decoded
-        character to the accumulator.
+        Feeds the byte through the per-connection incremental UTF-8 decoder so a
+        multi-byte character split across reader calls decodes to one character,
+        and maps undecodable input to '?', one mark per failed sequence.
+        Carriage returns are ignored; a newline flushes an
+        incomplete trailing sequence as a single '?', publishes the line
+        through _handle_log_line, and starts a fresh decoder and input bound
+        for the next line. Input beyond _DEVICE_LOG_LINE_MAX_INPUT_BYTES bytes
+        for one line keeps only the decoded prefix plus one
+        _DEVICE_LOG_LINE_TRUNCATION_MARKER and discards the rest through the
+        terminating newline; framing bytes keep their reader-loop handling, so
+        a START1 START2 pair inside an overflowing line is still recognized as
+        a frame start. A log byte equal to START1 or START2 cannot be carried
+        by this framing because the reader treats it as a frame candidate.
 
         Parameters
         ----------
         b : bytes
             A single-byte bytes object from the device log stream.
         """
-
-        utf = "?"  # assume we might fail
-        try:
-            utf = b.decode("utf-8")
-        except UnicodeDecodeError:
-            logger.debug("Non-UTF8 log byte encountered: %r", b)
-
-        if utf == "\r":
-            return
-        if utf == "\n":
+        if b == b"\n":
+            if not self._log_line_truncated and self._log_line_decoder.getstate()[0]:
+                # The decoder holds an incomplete sequence at the line boundary.
+                self.cur_log_line += "?"
             self._handle_log_line(self.cur_log_line)
-            self.cur_log_line = ""
+            self._reset_log_line_state()
             return
-        self.cur_log_line += utf
+        self._log_line_input_bytes += len(b)
+        if self._log_line_truncated:
+            return
+        if self._log_line_input_bytes > _DEVICE_LOG_LINE_MAX_INPUT_BYTES:
+            self._log_line_truncated = True
+            self.cur_log_line += _DEVICE_LOG_LINE_TRUNCATION_MARKER
+            return
+        # A valid U+FFFD must survive unchanged. Only decoding errors
+        # produce a question mark. An invalid continuation can itself
+        # start the next character, so retry any unconsumed suffix.
+        while b:
+            try:
+                decoded = self._log_line_decoder.decode(b)
+            except UnicodeDecodeError as error:
+                logger.debug("Non-UTF8 log byte encountered: %r", b)
+                self.cur_log_line += "?"
+                self._log_line_decoder.reset()
+                b = error.object[error.end :]
+            else:
+                if decoded != "\r":
+                    self.cur_log_line += decoded
+                break
 
     def _reset_connection_decoder(self) -> None:
         """Discard all per-connection stream decoder state.
 
-        Clears the pending frame buffer and the device log line accumulator so
-        decoding restarts on a frame boundary. StreamInterface.connect() calls
-        this before a new reader starts, and transports that replace their
-        stream on the reader thread (for example the automatic TCP reconnect)
-        call it when the reader adopts the replacement connection, so bytes
-        from two connection lifetimes can never combine into one frame or one
-        log line.
+        Clears the pending frame buffer and the device log line accumulator
+        (including its incremental decoder, input bound, and truncation state)
+        so decoding restarts on a frame boundary. StreamInterface.connect()
+        calls this before a new reader starts, and transports that replace
+        their stream on the reader thread (for example the automatic TCP
+        reconnect) call it when the reader adopts the replacement connection,
+        so bytes from two connection lifetimes can never combine into one
+        frame, one log line, or one partial character.
         """
         self._rxBuf.clear()
+        self._reset_log_line_state()
+
+    def _reset_log_line_state(self) -> None:
+        """Start a fresh bounded device log line, decoder, and input bound."""
         self.cur_log_line = ""
+        self._log_line_decoder.reset()
+        self._log_line_input_bytes = 0
+        self._log_line_truncated = False
 
     def _reader(self) -> None:
         """Background reader loop that reads from the configured stream and dispatches device log bytes and framed radio messages.
