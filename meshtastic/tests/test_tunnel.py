@@ -587,7 +587,7 @@ def test_should_filter_packet_alias_delegates(
     with _managed_tunnel(iface) as tun:
         tun._should_filter_packet = MagicMock(return_value=True)  # type: ignore[method-assign]
         assert tun._shouldFilterPacket(b"\x00" * 20) is True
-        tun._should_filter_packet.assert_called_once()
+        tun._should_filter_packet.assert_called_once_with(b"\x00" * 20)
 
 
 @pytest.mark.unit
@@ -609,3 +609,7 @@ def test_documented_tunnel_compat_aliases(
         tun._node_num_to_ip = MagicMock(return_value="10.0.0.1")  # type: ignore[method-assign]
         assert tun._nodeNumToIp(0x1234) == "10.0.0.1"
         tun._node_num_to_ip.assert_called_once_with(0x1234)
+
+        tun._send_packet = MagicMock()  # type: ignore[method-assign]
+        tun.sendPacket(b"\xaa\xbb\xcc\xdd", b"payload")
+        tun._send_packet.assert_called_once_with(b"\xaa\xbb\xcc\xdd", b"payload")
