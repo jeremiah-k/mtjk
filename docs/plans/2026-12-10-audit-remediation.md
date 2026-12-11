@@ -770,6 +770,62 @@ Canonical mapping — one method per collaborator, underscore names win:
 | reconnect policy | `_should_retry`, `_get_delay` | `should_retry`, `get_delay` | `interface.py:2221,2253`; wrapper `:2233` |
 | interface receive hooks | `_has_ever_connected_session`, `_is_connection_closing`, `_should_run_receive_loop`, `_set_receive_wanted`, `_handle_disconnect`, `_start_receive_thread`, `_close` | public hook names | `receive_service.py:166,261,356,384,418,450,474` |
 
+### C execution notes (recorded 2026-12-10, before implementation)
+
+**Resolver semantics that the collapse must preserve** (`connection.py:828`
+`_dispatch_public_or_underscore`):
+
+- with `prefer_instance_type` set and the target an instance of that type, the
+  **public** member is *required*: missing → `AttributeError("<Type> is missing
+  required member '<public>'")`; non-callable → `AttributeError("<Type>.<public>
+  is not callable")`;
+- otherwise the public member wins when callable/typed, then the underscore
+  member; when neither resolves and no default is given →
+  `AttributeError("<Type> has neither '<public>' nor '<underscore>'")`;
+- production collaborator classes define **both** names, and the public alias
+  delegates to the underscore implementation, so calling the underscore member
+  directly is behavior-identical for real collaborators.
+
+**Canonical choice:** the underscore name (internal helpers are `_snake_case`
+per `AGENTS.md`). To keep error behavior, each collapsed site resolves the
+canonical member through one small helper that raises the *historical* message
+when it is absent, instead of letting a bare `AttributeError: ... has no
+attribute '_x'` escape.
+
+**Keep, do not collapse:** the documented `INTERNAL_COMPAT` aliases on
+`BLEStateManager` (`current_state`, `is_connected`, `is_closing`, `can_connect`,
+`is_connecting`, `is_active`, `transition_to`, `reset_to_disconnected`, `_lock`)
+and on `BLEManagementCommandHandler`. Only the *dispatch* that reaches them
+collapses; the aliases themselves stay.
+
+**Doubles that implement a public name and must migrate** (counts from the
+2026-12-10 pass, `def <public>(` in `meshtastic/tests` + `tests`):
+`create_client` ×3, `get_delay` ×1, `set_event` ×2, `current_state` ×2,
+`is_closing` ×4, `transition_to` ×1, `reset_to_disconnected` ×1,
+`handle_disconnect` ×1. Production defines both names for every collaborator
+method (`_establish_connection` and `_discover_devices` appear twice because the
+interface-side wrapper and the collaborator both define them).
+
+**Before-evidence captured on `develop` `c1dc9fdf`** (re-run to compare):
+
+```bash
+V=/tmp/mtjk-audit/venv/bin
+$V/python bin/extract_api_surface.py meshtastic | jq -S . > /tmp/ble-api-before.json   # 10377 bytes
+$V/python -m pytest tests/test_ble_naming_compatibility.py tests/test_ble_service_shims_retired.py \
+  meshtastic/tests/test_import_compatibility.py -q                                    # 45 passed
+$V/python -m pytest tests/test_ble_interface_discovery_compat.py \
+  tests/test_ble_connection_discovery_client_targets.py tests/test_ble_interface_connect_lifecycle.py \
+  tests/test_ble_interface_connect_concurrency.py tests/test_ble_connection_edge_cases.py \
+  tests/test_ble_integration_scenarios.py meshtastic/tests/test_ble_reconnection_coverage.py \
+  tests/test_ble_notifications.py tests/test_ble_interface_receive_runtime.py \
+  tests/test_ble_interface_management_core.py tests/test_ble_interface_trust_management.py \
+  tests/test_ble_interface_shutdown_notifications.py meshtastic/tests/test_ble_shutdown_runtime.py -q   # 458 passed
+```
+
+(`tests/test_ble_reconnection_coverage.py` does not exist; reconnection coverage
+in the root tree lives in `tests/test_ble_connection_edge_cases.py` and
+`tests/test_ble_integration_scenarios.py`, which are included above.)
+
 ### Task 14: collapse the dispatch layer in production code
 
 **Review:** per-task — concurrency
