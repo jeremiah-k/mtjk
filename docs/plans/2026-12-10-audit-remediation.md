@@ -55,7 +55,7 @@ ruff 0.17.6, pytest 9.2.0, hypothesis.
 - Targeted tests only — never the full suite.
 - Commit only the files a task names (`git add <paths>`; never `-a`/`-A`).
 - Tooling: use an environment synced with `uv sync --locked --all-extras --group
-  powermon`. The repo `.mypy_cache` can fabricate `import-not-found` errors
+powermon`. The repo `.mypy_cache` can fabricate `import-not-found` errors
   after a dependency change — pass a fresh `--cache-dir` (audit §1).
 
 Gate commands used by every task below (adapt `V` to the environment):
@@ -99,6 +99,7 @@ handoff until the real BLE smoke gate (Task 17) has been run on hardware.
 ### Task 1: commit the audit, design and plan
 
 **Files:**
+
 - Create: `docs/audits/2026-12-10-mtjk-audit.md` (written)
 - Create: `docs/specs/2026-12-10-audit-remediation-design.md` (written)
 - Create: `docs/plans/2026-12-10-audit-remediation.md` (this file)
@@ -154,11 +155,13 @@ Owns `docs/compatibility.md`, `AGENTS.md`, `docs/contributing.md`,
 ### Task 2: complete the tunnel and `startOTA` markers (audit A1)
 
 **Files:**
+
 - Modify: `meshtastic/tunnel.py:205`, `:629` (comment text only)
 - Modify: `meshtastic/node.py:1486` (marker above `def startOTA(`)
 - Test: `meshtastic/tests/test_tunnel.py`
 
 **Interfaces:**
+
 - Produces: marker comments that name the symbols they cover and point at the
   `docs/compatibility.md` table. No signature, attribute or behavior change.
 
@@ -234,6 +237,7 @@ git commit -m "docs(compat): name the symbols each tunnel marker covers; mark st
 ### Task 3: reconcile the 21 undocumented production markers (audit A2)
 
 **Files:**
+
 - Modify: `docs/compatibility.md`, `meshtastic/__init__.py:172,183`,
   `meshtastic/__main__.py:49,55,120,1069`, `meshtastic/version.py:11`,
   `meshtastic/node.py:140`, `meshtastic/node_runtime/settings_runtime/admin.py:172`
@@ -245,36 +249,37 @@ git commit -m "docs(compat): name the symbols each tunnel marker covers; mark st
   `meshtastic/tests/cli_test_utils.py:143,149`
 
 **Interfaces:**
+
 - Consumes: the marker style from Task 2.
 - Produces: inventory rows for the public groups; the dropped markers leave no
   trace except the transitional/internal sentences added in Task 5.
 
 - [ ] **Step 1: document the public groups** — add rows (status
-  `COMPAT_STABLE_SHIM`, silent) to the matching tables in
-  `docs/compatibility.md`:
+      `COMPAT_STABLE_SHIM`, silent) to the matching tables in
+      `docs/compatibility.md`:
 
-| Module | Symbols |
-| --- | --- |
-| `meshtastic.__init__` | `publishingThread`; `REDACTED_TEXT`, `REDACTED_BYTES`, `DECODE_ERROR_KEY`, `ResponseCallback`, `ResponseHandler`, `ProtobufFactory`, `OnReceive`, `KnownProtocol`, `protocols` |
-| `meshtastic.__main__` | `BROADCAST_ADDR`, `LOCAL_ADDR`; the nine legacy `cli.parser` imports (`addChannelConfigArgs`, `addConfigArgs`, `addConnectionArgs`, `addImportExportArgs`, `addLocalActionArgs`, `addPositionConfigArgs`, `addRemoteActionArgs`, `addRemoteAdminArgs`, `addSelectionArgs`, `parse_cli_args`) |
-| `meshtastic.version` | `PACKAGE_NAME`, `PROJECT_DISPLAY_NAME` |
-| `meshtastic.node` | the 13 constants at `node.py:140` |
-| `meshtastic.node_runtime.settings_runtime.admin` | note on the existing `startOTA` row: `legacy_hash` implements the documented legacy `hash=` alias |
+| Module                                           | Symbols                                                                                                                                                                                                                                                                                      |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `meshtastic.__init__`                            | `publishingThread`; `REDACTED_TEXT`, `REDACTED_BYTES`, `DECODE_ERROR_KEY`, `ResponseCallback`, `ResponseHandler`, `ProtobufFactory`, `OnReceive`, `KnownProtocol`, `protocols`                                                                                                               |
+| `meshtastic.__main__`                            | `BROADCAST_ADDR`, `LOCAL_ADDR`; the nine legacy `cli.parser` imports (`addChannelConfigArgs`, `addConfigArgs`, `addConnectionArgs`, `addImportExportArgs`, `addLocalActionArgs`, `addPositionConfigArgs`, `addRemoteActionArgs`, `addRemoteAdminArgs`, `addSelectionArgs`, `parse_cli_args`) |
+| `meshtastic.version`                             | `PACKAGE_NAME`, `PROJECT_DISPLAY_NAME`                                                                                                                                                                                                                                                       |
+| `meshtastic.node`                                | the 13 constants at `node.py:140`                                                                                                                                                                                                                                                            |
+| `meshtastic.node_runtime.settings_runtime.admin` | note on the existing `startOTA` row: `legacy_hash` implements the documented legacy `hash=` alias                                                                                                                                                                                            |
 
 - [ ] **Step 2: split the `__init__.py:183` marker** — keep it over the public
-  names; move the nine private assignments (`_packet_debug_summary`,
-  `_sanitize_last_received`, the `_on_*_receive` handlers) under a plain comment
-  with no `COMPAT_*` token.
+      names; move the nine private assignments (`_packet_debug_summary`,
+      `_sanitize_last_received`, the `_on_*_receive` handlers) under a plain comment
+      with no `COMPAT_*` token.
 - [ ] **Step 3: clarify the `__main__.py:49` scope** — the marker covers the two
-  `_core_constants` re-exports; the adjacent `cli.context` import is not part of
-  it (add a blank line or move the comment).
+      `_core_constants` re-exports; the adjacent `cli.context` import is not part of
+      it (add a blank line or move the comment).
 - [ ] **Step 4: drop the non-public markers** (keep the code):
-  `meshtastic/__main__.py:120`, `meshtastic/__main__.py:1069`,
-  `meshtastic/cli/config_io.py:573`, `meshtastic/cli/configure_actions.py:44`,
-  `meshtastic/interfaces/ble/discovery.py:474`,
-  `meshtastic/interfaces/ble/interface.py:1939,1974,2009,2054,2126,2169,2200,2233`,
-  `meshtastic/powermon/power_supply.py:15`,
-  `meshtastic/tests/cli_test_utils.py:143,149`.
+      `meshtastic/__main__.py:120`, `meshtastic/__main__.py:1069`,
+      `meshtastic/cli/config_io.py:573`, `meshtastic/cli/configure_actions.py:44`,
+      `meshtastic/interfaces/ble/discovery.py:474`,
+      `meshtastic/interfaces/ble/interface.py:1939,1974,2009,2054,2126,2169,2200,2233`,
+      `meshtastic/powermon/power_supply.py:15`,
+      `meshtastic/tests/cli_test_utils.py:143,149`.
 - [ ] **Step 5: verify**
 
 ```bash
@@ -304,14 +309,16 @@ git commit -m "docs(compat): align COMPAT markers with the compatibility invento
 ### Task 4: enumerate the maintained non-alias public surface (audit A3)
 
 **Files:**
+
 - Modify: `docs/compatibility.md`
 
 **Interfaces:**
+
 - Consumes: the row style from Task 3.
 - Produces: a new `## Maintained Public Names (Non-Alias)` section.
 
 - [ ] **Step 1: add the section** — three subsections, each stating these are
-  historical primary names (status `PRIMARY`), not aliases, and unchanged:
+      historical primary names (status `PRIMARY`), not aliases, and unchanged:
 
 1. `meshtastic.util` historical snake_case API — `stripnl`, `channel_hash`,
    `generate_channel_hash`, `hexstr`, `ipstr`, `readnet_u16`,
@@ -332,7 +339,7 @@ git commit -m "docs(compat): align COMPAT markers with the compatibility invento
    the `meshtastic.interface_proxy` module functions.
 
 - [ ] **Step 2: update the Maintenance Checklist** — "New maintained public
-  names that are not aliases belong in *Maintained Public Names (Non-Alias)*."
+      names that are not aliases belong in _Maintained Public Names (Non-Alias)_."
 - [ ] **Step 3: verify**
 
 ```bash
@@ -352,26 +359,28 @@ git commit -m "docs(compat): enumerate maintained non-alias public names and bot
 ### Task 5: align the policy documents (audit A4, B1, F4)
 
 **Files:**
+
 - Modify: `AGENTS.md`, `docs/contributing.md`, `docs/compatibility.md`
   (Non-Public and Boundary Rules)
 
 **Interfaces:**
+
 - Consumes: the marker set from Tasks 2–4.
 - Produces: the marker-scope rule, the internal-naming wording, and the
   transitional description of the BLE collaborator layer that Task 6 mirrors in
   `.github/copilot-instructions.md`.
 
 - [ ] **Step 1: marker scope** — `AGENTS.md` and `docs/contributing.md` both
-  gain: "Apply `COMPAT_STABLE_SHIM` / `COMPAT_DEPRECATE` only to maintained
-  **public** compatibility names. Private re-exports, aliases inside internal
-  modules, and test helpers are covered by the non-public rules instead."
+      gain: "Apply `COMPAT_STABLE_SHIM` / `COMPAT_DEPRECATE` only to maintained
+      **public** compatibility names. Private re-exports, aliases inside internal
+      modules, and test helpers are covered by the non-public rules instead."
 - [ ] **Step 2: internal-naming wording** — both documents: "Internal helpers are
-  `_snake_case`. Module-level functions in internal packages
-  (`meshtastic/cli/*`, `meshtastic/*_runtime/*`, `meshtastic/interfaces/ble/*`)
-  may be non-underscore `snake_case`; the module boundary is the privacy
-  boundary."
-- [ ] **Step 3: transitional BLE layer** — `docs/compatibility.md` → *Non-Public
-  and Boundary Rules* gains one bullet:
+      `_snake_case`. Module-level functions in internal packages
+      (`meshtastic/cli/*`, `meshtastic/*_runtime/*`, `meshtastic/interfaces/ble/*`)
+      may be non-underscore `snake_case`; the module boundary is the privacy
+      boundary."
+- [ ] **Step 3: transitional BLE layer** — `docs/compatibility.md` → _Non-Public
+      and Boundary Rules_ gains one bullet:
 
   "**Transitional:** BLE collaborator methods currently resolve under both a
   public and an underscore-prefixed name so test doubles may implement either —
@@ -383,12 +392,13 @@ git commit -m "docs(compat): enumerate maintained non-alias public names and bot
   **not** a standing exemption: no new dual names."
 
   Do not add an exemption to `AGENTS.md` or `docs/contributing.md`.
+
 - [ ] **Step 4: INTERNAL_COMPAT note** — one line in the same section: the
-  existing `INTERNAL_COMPAT` entries are unchanged by this work and stay until
-  their status is decided individually.
+      existing `INTERNAL_COMPAT` entries are unchanged by this work and stay until
+      their status is decided individually.
 - [ ] **Step 5: verify** — no code change; re-read the three documents against
-  each other and against the marker set: no sentence may contradict another
-  document or the code.
+      each other and against the marker set: no sentence may contradict another
+      document or the code.
 - [ ] **Step 6: commit**
 
 ```bash
@@ -403,39 +413,41 @@ git commit -m "docs(policy): define marker scope and internal naming; mark the B
 ### Task 6: correct and shorten `.github/copilot-instructions.md` (audit F1)
 
 **Files:**
+
 - Modify: `.github/copilot-instructions.md`
 
 **Interfaces:**
+
 - Consumes: the policy wording from Task 5 (marker scope; transitional BLE
   layer). `docs/compatibility.md` stays authoritative.
 
 - [ ] **Step 1: add a source-of-truth preamble** — canonical policy lives in
-  `AGENTS.md`, `docs/contributing.md`, `docs/compatibility.md` and
-  `docs/architecture.md`; this file is orientation only and must not restate
-  policy.
+      `AGENTS.md`, `docs/contributing.md`, `docs/compatibility.md` and
+      `docs/architecture.md`; this file is orientation only and must not restate
+      policy.
 - [ ] **Step 2: fix the contradictions**
 
-| Current | Replacement |
-| --- | --- |
-| "Type Checking: mypy (working toward strict mode)" | "mypy `--strict`, enforced in CI and `make ci`" |
-| "Documentation: pdoc3" | "pdoc 16 (`make docs`)" |
-| "`cli` extra: `segno`, `print-color`, `argcomplete`, `wcwidth`" | "`cli` extra is a historical no-op; those packages are core dependencies" |
-| "The nodedb (`interface.nodes`) is read-only" | "the node database stays mutable for historical callers; `queryNodes()` returns detached observations" |
-| "Tests are in `meshtastic/tests/`" | "tests live in `meshtastic/tests/` and `tests/`" |
-| 13-module BLE tree | pointer to `meshtastic/interfaces/ble/` (no hardcoded list) |
-| "uv sync --locked --all-extras" | "uv sync --locked --all-extras --group powermon" |
+| Current                                                         | Replacement                                                                                            |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| "Type Checking: mypy (working toward strict mode)"              | "mypy `--strict`, enforced in CI and `make ci`"                                                        |
+| "Documentation: pdoc3"                                          | "pdoc 16 (`make docs`)"                                                                                |
+| "`cli` extra: `segno`, `print-color`, `argcomplete`, `wcwidth`" | "`cli` extra is a historical no-op; those packages are core dependencies"                              |
+| "The nodedb (`interface.nodes`) is read-only"                   | "the node database stays mutable for historical callers; `queryNodes()` returns detached observations" |
+| "Tests are in `meshtastic/tests/`"                              | "tests live in `meshtastic/tests/` and `tests/`"                                                       |
+| 13-module BLE tree                                              | pointer to `meshtastic/interfaces/ble/` (no hardcoded list)                                            |
+| "uv sync --locked --all-extras"                                 | "uv sync --locked --all-extras --group powermon"                                                       |
 
 - [ ] **Step 3: align the alias sentence** — replace "aliases are strictly for
-  historically public APIs" with the marker-scope rule plus one line pointing at
-  the transitional BLE layer in `docs/compatibility.md`.
-- [ ] **Step 4: shorten** — *Naming Conventions*, *Testing → Test Organization /
-  Running Tests* and *Development Workflow* become two-line pointers to the
-  canonical documents; keep the sections that carry orientation value (Project
-  Overview, Technology Stack, Project Structure, Type Annotations, Error
-  Handling, Pub/Sub Events, Protocol Buffers, Common Patterns, CLI Development,
-  Dependencies, Important Notes).
+      historically public APIs" with the marker-scope rule plus one line pointing at
+      the transitional BLE layer in `docs/compatibility.md`.
+- [ ] **Step 4: shorten** — _Naming Conventions_, _Testing → Test Organization /
+      Running Tests_ and _Development Workflow_ become two-line pointers to the
+      canonical documents; keep the sections that carry orientation value (Project
+      Overview, Technology Stack, Project Structure, Type Annotations, Error
+      Handling, Pub/Sub Events, Protocol Buffers, Common Patterns, CLI Development,
+      Dependencies, Important Notes).
 - [ ] **Step 5: verify** — no relative link breaks; re-read against `AGENTS.md`,
-  `docs/contributing.md` and `docs/compatibility.md` for contradictions.
+      `docs/contributing.md` and `docs/compatibility.md` for contradictions.
 - [ ] **Step 6: commit**
 
 ```bash
@@ -446,6 +458,7 @@ git commit -m "docs: correct copilot instructions and defer policy to canonical 
 ### Task 7: fix the `api-baseline.yml` labels (audit F2)
 
 **Files:**
+
 - Modify: `.github/workflows/api-baseline.yml`
 
 **Interfaces:** none. Consumer check already done: nothing in the repo
@@ -453,8 +466,8 @@ references the display names; the only cross-reference is the job id
 `needs: api-baseline-master`.
 
 - [ ] **Step 1: edit** — job names "API Baseline vs Upstream Master (py3.14)" /
-  "API Baseline vs Develop (py3.14)" → "(py3.15)"; step names "Install Python
-  3.14" → "Install Python 3.15". `python-version: "3.15"` stays.
+      "API Baseline vs Develop (py3.14)" → "(py3.15)"; step names "Install Python
+      3.14" → "Install Python 3.15". `python-version: "3.15"` stays.
 - [ ] **Step 2: verify**
 
 ```bash
@@ -472,19 +485,20 @@ git commit -m "ci: align api-baseline job names with the Python version they run
 ```
 
 - [ ] **Step 4: report the caveat** — if GitHub branch protection lists the old
-  display name as a required check, update it in the same change; that setting
-  is not visible from the repo.
+      display name as a required check, update it in the same change; that setting
+      is not visible from the repo.
 
 ### Task 8: date the runtime-state audit record (audit F3)
 
 **Files:**
+
 - Modify: `docs/maintainers/runtime-state-ownership-audit.md`
 
 **Interfaces:** none.
 
 - [ ] **Step 1: edit** — one line under the status line: "Module paths below are
-  as of 2026-11-06; several referenced modules have since been renamed or
-  removed."
+      as of 2026-11-06; several referenced modules have since been renamed or
+      removed."
 - [ ] **Step 2: verify** — no relative link breaks.
 - [ ] **Step 3: commit**
 
@@ -500,6 +514,7 @@ git commit -m "docs: note that the runtime-state audit records paths as of its d
 ### Task 9: give the setURL partial-failure logs context (audit D1)
 
 **Files:**
+
 - Modify: `meshtastic/node_runtime/seturl/coordinator.py` — the add-only
   `except Exception:` block (~`:496`), the replace-all per-attempt
   `logger.warning` (~`:577`), the reconnect-failure `logger.error` (~`:598`),
@@ -508,6 +523,7 @@ git commit -m "docs: note that the runtime-state audit records paths as of its d
 - Test: `meshtastic/tests/test_node_seturl.py` (or `meshtastic/tests/seturl/test_coordinator.py`)
 
 **Interfaces:**
+
 - Produces: log records carrying failure kind, stage, counts and the exception
   **type name**. No `exc_info`, no `str(exc)`, no URL, no channel settings, no
   admin key. The original exception object and the existing re-raise
@@ -573,6 +589,7 @@ git commit -m "fix(seturl): log failure kind, stage and exception type on partia
 **Review:** per-task — destructive operation
 
 **Files:**
+
 - Modify: `meshtastic/interfaces/ble/policies.py:214` (`_sleep_with_backoff`),
   `meshtastic/interfaces/ble/receive_service.py:206` (`_call_bool_hook`),
   `meshtastic/interfaces/ble/interface.py:1658` (`_begin_management_operation_locked`),
@@ -588,6 +605,7 @@ git commit -m "fix(seturl): log failure kind, stage and exception type on partia
   (`mark_ack_nak_handler`)
 
 **Interfaces:**
+
 - Produces: nothing. Every name has zero references in code, tests, `bin/`,
   `docs/`, `examples/` and workflows; is in no `__all__`; is declared in no
   `Protocol`/`ABC`; has no string-literal mention; and is unreferenced on both
@@ -614,9 +632,9 @@ Expected: no output for any name. If any name has a reference, stop and report
 it instead of deleting.
 
 - [ ] **Step 2: delete the members** — remove each definition and any import
-  that becomes unused. Do not touch `ports.py`, `session_state.py`,
-  `client.py`, `interface.py`'s compat wrappers, `serial_interface.py`, or any
-  INTERNAL_COMPAT entry.
+      that becomes unused. Do not touch `ports.py`, `session_state.py`,
+      `client.py`, `interface.py`'s compat wrappers, `serial_interface.py`, or any
+      INTERNAL_COMPAT entry.
 - [ ] **Step 3: verify**
 
 ```bash
@@ -649,18 +667,19 @@ git commit -m "refactor: remove unreferenced internal helpers"
 ### Task 11: drop pylint codes from ruff `noqa` directives (audit C3)
 
 **Files:**
+
 - Modify: `meshtastic/__main__.py:68,86,88,91`,
   `meshtastic/cli/configure_actions.py:48`
 
 **Interfaces:** none.
 
 - [ ] **Step 1: edit** — remove `,W0611` from the four `# noqa: F401,W0611`
-  comments (pylint's `unused-import` is already disabled by the `pylint:
-  disable` above them). Leave the `F401` suppressions in place: removing one
-  can change black/isort agreement on the frozen compat re-exports (see the
-  `isort: off` note above them). The redundant `# noqa: F401` in
-  `cli/configure_actions.py` is **not** touched here — that file is also edited
-  by `fix/compat-inventory`, and the branches must stay file-disjoint.
+      comments (pylint's `unused-import` is already disabled by the `pylint:
+disable` above them). Leave the `F401` suppressions in place: removing one
+      can change black/isort agreement on the frozen compat re-exports (see the
+      `isort: off` note above them). The redundant `# noqa: F401` in
+      `cli/configure_actions.py` is **not** touched here — that file is also edited
+      by `fix/compat-inventory`, and the branches must stay file-disjoint.
 - [ ] **Step 2: verify**
 
 ```bash
@@ -674,9 +693,9 @@ Expected: repo-scope ruff clean; no `RUF102` (`W0611`) entries; tests pass.
 and stay.
 
 - [ ] **Step 3: commit** — Tasks 10 and 11 both edit `meshtastic/__main__.py`, so
-  they land as two commits split by file: the deletions in Task 10 (all files but
-  `__main__.py`), then `__main__.py` (its deletions plus this suppression
-  cleanup) with a message naming both.
+      they land as two commits split by file: the deletions in Task 10 (all files but
+      `__main__.py`), then `__main__.py` (its deletions plus this suppression
+      cleanup) with a message naming both.
 
 ---
 
@@ -685,6 +704,7 @@ and stay.
 ### Task 12: code the two bare `type: ignore` comments (audit C1)
 
 **Files:**
+
 - Modify: `meshtastic/tests/test_ble_lifecycle.py:2367,2378`
 
 **Interfaces:** none.
@@ -700,7 +720,7 @@ each error code. (Run the full gate, not a single file — a scoped run resolves
 imports differently.)
 
 - [ ] **Step 2: re-add narrowly coded ignores** (`# type: ignore[<code>]`). If a
-  line produces no error, leave the comment off.
+      line produces no error, leave the comment off.
 - [ ] **Step 3: verify**
 
 ```bash
@@ -723,13 +743,14 @@ git commit -m "test: narrow two bare type-ignore comments"
 **Review:** per-task — concurrency
 
 **Files:**
+
 - Modify: `meshtastic/tests/test_ble_runner_coverage.py:419`
 
 **Interfaces:** none.
 
 - [ ] **Step 1: store the task** — assign the `loop.create_task(...)` result to a
-  name that stays alive for the rest of the test, so the event loop cannot
-  garbage-collect it mid-flight.
+      name that stays alive for the rest of the test, so the event loop cannot
+      garbage-collect it mid-flight.
 - [ ] **Step 2: verify**
 
 ```bash
@@ -757,18 +778,18 @@ until decided individually).
 
 Canonical mapping — one method per collaborator, underscore names win:
 
-| Collaborator | Canonical | Names removed | Sites |
-| --- | --- | --- | --- |
-| `connection.validator` | `_validate_connection_request` | `validate_connection_request` alias | `connection.py:934`, alias at `:245` |
-| `connection.state_manager` | `_current_state`, `_is_closing`, `_transition_to`, `_reset_to_disconnected` | none (INTERNAL_COMPAT aliases stay) — only the dispatch goes | `:944,955,968,980` |
-| `connection.thread_coordinator` | `_set_event` | `set_event` | `:992` |
-| `connection.client_manager` | `_create_client`, `_connect_client`, `_safe_close_client` | `create_client`, `connect_client`, `safe_close_client` aliases | `:1028,1054,1066,1084,1096`; aliases at `:493,569,733` |
-| `connection` orchestrator | `_establish_connection` | `establish_connection` alias | alias at `:2164` |
-| discovery manager | `_discover_devices` | `discover_devices` | `interface.py:1963`; wrapper `:1939` |
-| state manager (interface side) | `_is_connected` | none (INTERNAL_COMPAT) — dispatch only | `interface.py:1987`; wrapper `:1974` |
-| validator / orchestrator / client manager (interface side) | `_check_existing_client`, `_establish_connection`, `_safe_close_client`, `_update_client_reference` | public names | `interface.py:2033,2093,2109,2145,2157,2189`; wrappers `:2009,2054,2126,2169,2200` |
-| reconnect policy | `_should_retry`, `_get_delay` | `should_retry`, `get_delay` | `interface.py:2221,2253`; wrapper `:2233` |
-| interface receive hooks | `_has_ever_connected_session`, `_is_connection_closing`, `_should_run_receive_loop`, `_set_receive_wanted`, `_handle_disconnect`, `_start_receive_thread`, `_close` | public hook names | `receive_service.py:166,261,356,384,418,450,474` |
+| Collaborator                                               | Canonical                                                                                                                                                           | Names removed                                                  | Sites                                                                              |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `connection.validator`                                     | `_validate_connection_request`                                                                                                                                      | `validate_connection_request` alias                            | `connection.py:934`, alias at `:245`                                               |
+| `connection.state_manager`                                 | `_current_state`, `_is_closing`, `_transition_to`, `_reset_to_disconnected`                                                                                         | none (INTERNAL_COMPAT aliases stay) — only the dispatch goes   | `:944,955,968,980`                                                                 |
+| `connection.thread_coordinator`                            | `_set_event`                                                                                                                                                        | `set_event`                                                    | `:992`                                                                             |
+| `connection.client_manager`                                | `_create_client`, `_connect_client`, `_safe_close_client`                                                                                                           | `create_client`, `connect_client`, `safe_close_client` aliases | `:1028,1054,1066,1084,1096`; aliases at `:493,569,733`                             |
+| `connection` orchestrator                                  | `_establish_connection`                                                                                                                                             | `establish_connection` alias                                   | alias at `:2164`                                                                   |
+| discovery manager                                          | `_discover_devices`                                                                                                                                                 | `discover_devices`                                             | `interface.py:1963`; wrapper `:1939`                                               |
+| state manager (interface side)                             | `_is_connected`                                                                                                                                                     | none (INTERNAL_COMPAT) — dispatch only                         | `interface.py:1987`; wrapper `:1974`                                               |
+| validator / orchestrator / client manager (interface side) | `_check_existing_client`, `_establish_connection`, `_safe_close_client`, `_update_client_reference`                                                                 | public names                                                   | `interface.py:2033,2093,2109,2145,2157,2189`; wrappers `:2009,2054,2126,2169,2200` |
+| reconnect policy                                           | `_should_retry`, `_get_delay`                                                                                                                                       | `should_retry`, `get_delay`                                    | `interface.py:2221,2253`; wrapper `:2233`                                          |
+| interface receive hooks                                    | `_has_ever_connected_session`, `_is_connection_closing`, `_should_run_receive_loop`, `_set_receive_wanted`, `_handle_disconnect`, `_start_receive_thread`, `_close` | public hook names                                              | `receive_service.py:166,261,356,384,418,450,474`                                   |
 
 ### C execution notes (recorded 2026-12-10, before implementation)
 
@@ -776,9 +797,9 @@ Canonical mapping — one method per collaborator, underscore names win:
 `_dispatch_public_or_underscore`):
 
 - with `prefer_instance_type` set and the target an instance of that type, the
-  **public** member is *required*: missing → `AttributeError("<Type> is missing
-  required member '<public>'")`; non-callable → `AttributeError("<Type>.<public>
-  is not callable")`;
+  **public** member is _required_: missing → `AttributeError("<Type> is missing
+required member '<public>'")`; non-callable → `AttributeError("<Type>.<public>
+is not callable")`;
 - otherwise the public member wins when callable/typed, then the underscore
   member; when neither resolves and no default is given →
   `AttributeError("<Type> has neither '<public>' nor '<underscore>'")`;
@@ -813,14 +834,14 @@ every production collaborator.
 load-bearing only for doubles that expose the public spelling — those are the
 ones to migrate (`tests/test_ble_interface_coverage.py:1650 handle_disconnect`
 is the known one; re-scan before editing). To keep error behavior, each collapsed site resolves the
-canonical member through one small helper that raises the *historical* message
+canonical member through one small helper that raises the _historical_ message
 when it is absent, instead of letting a bare `AttributeError: ... has no
 attribute '_x'` escape.
 
 **Keep, do not collapse:** the documented `INTERNAL_COMPAT` aliases on
 `BLEStateManager` (`current_state`, `is_connected`, `is_closing`, `can_connect`,
 `is_connecting`, `is_active`, `transition_to`, `reset_to_disconnected`, `_lock`)
-and on `BLEManagementCommandHandler`. Only the *dispatch* that reaches them
+and on `BLEManagementCommandHandler`. Only the _dispatch_ that reaches them
 collapses; the aliases themselves stay.
 
 **Doubles that implement a public name and must migrate** (counts from the
@@ -856,6 +877,7 @@ in the root tree lives in `tests/test_ble_connection_edge_cases.py` and
 **Review:** per-task — concurrency
 
 **Files:**
+
 - Modify: `meshtastic/interfaces/ble/connection.py` (resolver at `:828`,
   11 call sites, 7 alias methods), `meshtastic/interfaces/ble/interface.py`
   (`_compat_dispatch_callable`, `_compat_get_bool_member`, 10 call sites,
@@ -863,6 +885,7 @@ in the root tree lives in `tests/test_ble_connection_edge_cases.py` and
   (`_resolve_private_public_callable`, 7 call sites)
 
 **Interfaces:**
+
 - Consumes: the mapping table above.
 - Produces: direct calls to the canonical collaborator method; the
   missing-collaborator error messages and their fallback behavior are preserved
@@ -879,11 +902,11 @@ $V/python bin/extract_api_surface.py meshtastic | jq -S . > /tmp/api-before.json
 ```
 
 - [ ] **Step 2: replace each resolver call with a direct canonical call**, keeping
-  the missing-collaborator error behavior (raise the same error type/message when
-  the collaborator lacks the canonical method).
+      the missing-collaborator error behavior (raise the same error type/message when
+      the collaborator lacks the canonical method).
 - [ ] **Step 3: delete the 7 alias methods and the 8 interface wrappers**; keep
-  every INTERNAL_COMPAT alias on `BLEStateManager` and
-  `BLEManagementCommandHandler`.
+      every INTERNAL_COMPAT alias on `BLEStateManager` and
+      `BLEManagementCommandHandler`.
 - [ ] **Step 4: verify**
 
 ```bash
@@ -908,10 +931,12 @@ git commit -m "refactor(ble): call canonical collaborator methods directly"
 ### Task 15: migrate the test doubles
 
 **Files:**
+
 - Modify: the BLE test modules whose doubles implement the removed public names
   (discover with `rg -l "validate_connection_request|check_existing_client|create_client|connect_client|update_client_reference|safe_close_client|establish_connection|discover_devices|should_retry|get_delay|has_ever_connected_session|is_connection_closing|should_run_receive_loop|set_receive_wanted|handle_disconnect|start_receive_thread" tests meshtastic/tests`)
 
 **Interfaces:**
+
 - Consumes: the canonical names from Task 14.
 
 - [ ] **Step 1: list the doubles**
@@ -921,7 +946,7 @@ rg -ln "validate_connection_request|check_existing_client|create_client|connect_
 ```
 
 - [ ] **Step 2: rename each double's method to the canonical name** — same
-  behavior, no new assertions.
+      behavior, no new assertions.
 - [ ] **Step 3: verify**
 
 ```bash
@@ -943,6 +968,7 @@ git commit -m "test(ble): migrate doubles to canonical collaborator method names
 ### Task 16: before/after compatibility and lifecycle evidence
 
 **Files:**
+
 - Test: `tests/test_ble_naming_compatibility.py` (existing), plus one new
   lifecycle evidence module if the existing suites do not already cover a row
   below.
@@ -961,23 +987,23 @@ both facade export lists, the legacy Bleak imports, the retained underscore
 entrypoints and the warning behavior are unchanged.
 
 - [ ] **Step 2: run and record the lifecycle suites** covering discovery,
-  connect and reconnect, notifications, management operations and shutdown, and
-  compare against the "before" captures from Task 14 Step 1. Required modules
-  (extend if a row is uncovered):
-  `tests/test_ble_interface_discovery_compat.py`,
-  `tests/test_ble_connection_discovery_client_targets.py`,
-  `tests/test_ble_interface_connect_lifecycle.py`,
-  `tests/test_ble_interface_connect_concurrency.py`,
-  `tests/test_ble_reconnection_coverage.py`,
-  `meshtastic/tests/test_ble_reconnection_coverage.py`,
-  `tests/test_ble_notifications.py`,
-  `tests/test_ble_interface_receive_runtime.py`,
-  `tests/test_ble_interface_management_core.py`,
-  `tests/test_ble_interface_trust_management.py`,
-  `tests/test_ble_interface_shutdown_notifications.py`,
-  `meshtastic/tests/test_ble_shutdown_runtime.py`.
+      connect and reconnect, notifications, management operations and shutdown, and
+      compare against the "before" captures from Task 14 Step 1. Required modules
+      (extend if a row is uncovered):
+      `tests/test_ble_interface_discovery_compat.py`,
+      `tests/test_ble_connection_discovery_client_targets.py`,
+      `tests/test_ble_interface_connect_lifecycle.py`,
+      `tests/test_ble_interface_connect_concurrency.py`,
+      `tests/test_ble_reconnection_coverage.py`,
+      `meshtastic/tests/test_ble_reconnection_coverage.py`,
+      `tests/test_ble_notifications.py`,
+      `tests/test_ble_interface_receive_runtime.py`,
+      `tests/test_ble_interface_management_core.py`,
+      `tests/test_ble_interface_trust_management.py`,
+      `tests/test_ble_interface_shutdown_notifications.py`,
+      `meshtastic/tests/test_ble_shutdown_runtime.py`.
 - [ ] **Step 3: record the comparison** in the branch summary: per suite, the
-  before/after counts and any test whose meaning changed.
+      before/after counts and any test whose meaning changed.
 - [ ] **Step 4: commit** any test additions with the branch.
 
 ### Task 17: real BLE smoke gate (hardware required)
@@ -991,11 +1017,11 @@ make smoke1                      # or the BLE-specific smoke target the maintain
 ```
 
 - [ ] **Step 2: exercise, at minimum:** discovery of a real peripheral, connect,
-  a forced reconnect, notification delivery, a management operation (pair/trust),
-  and a clean shutdown.
+      a forced reconnect, notification delivery, a management operation (pair/trust),
+      and a clean shutdown.
 - [ ] **Step 3: gate** — option C does **not** enter the 2.8.x handoff until this
-  run is green. Static checks and the API baseline cannot verify these
-  behaviors.
+      run is green. Static checks and the API baseline cannot verify these
+      behaviors.
 
 > This step cannot be executed by the agent (no BLE hardware). The branch can be
 > prepared and all software gates run; the smoke gate stays open until the
