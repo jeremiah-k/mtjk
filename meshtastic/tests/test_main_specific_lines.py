@@ -14,7 +14,7 @@ import importlib.util
 import logging
 import sys
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
@@ -221,39 +221,80 @@ def test_support_info_with_newer_version(capsys: pytest.CaptureFixture[str]) -> 
 
 
 # =============================================================================
-# onReceive() Tests (Lines 247-248 - Exception handling)
+# onReceive() error handling tests
 # =============================================================================
 
 
 @pytest.mark.unit
-def test_on_receive_exception_handling(caplog: pytest.LogCaptureFixture) -> None:
-    """Test onReceive exception handling (lines 247-248).
+@pytest.mark.usefixtures("reset_mt_config")
+def test_on_receive_sendtext_failure_logs_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A reply sendText failure warns once and does not propagate.
 
-    When an exception occurs while processing a packet, it should be logged as a warning.
+    The packet carries a real text message addressed to this node with a
+    valid sender, so the receive path performs its reply work and the
+    injected sendText failure is what raises. The warning must name the
+    module logger, carry warning level, quote the underlying exception,
+    and the failed send must have been attempted exactly once.
     """
-    mt_config.args = MagicMock()
-    mt_config.args.sendtext = False
-    mt_config.args.reply = False
-
-    # Create a packet that will cause an exception when processed
-    packet: dict[str, Any] = {
-        "decoded": None,
-    }
+    args = MagicMock()
+    args.sendtext = False
+    args.reply = True
+    args.ch_index = None
+    mt_config.args = args
 
     interface = MagicMock()
-    interface.myInfo = None
+    interface.myInfo = SimpleNamespace(my_node_num=123)
+    interface.sendText.side_effect = RuntimeError("radio write failed")
 
-    # Test normal case first
-    onReceive(packet, interface)
+    packet: dict[str, Any] = {
+        "to": 123,
+        "from": 456,
+        "decoded": {"portnum": "TEXT_MESSAGE_APP", "text": "hello"},
+        "channel": 0,
+    }
 
-    # Now test with a packet that has a 'to' key that triggers an exception
-    bad_packet: dict[str, Any] = {"to": "invalid"}
+    with caplog.at_level(logging.WARNING, logger="meshtastic.__main__"):
+        onReceive(packet, interface)
 
-    with caplog.at_level("WARNING", logger="meshtastic.__main__"):
-        onReceive(bad_packet, interface)
+    interface.sendText.assert_called_once()
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    record = warnings[0]
+    assert record.name == "meshtastic.__main__"
+    assert record.levelno == logging.WARNING
+    assert "Error processing received packet" in record.getMessage()
+    assert "radio write failed" in record.getMessage()
 
-    # The exception should be caught and logged
-    assert "error" in caplog.text.lower() or caplog.text == ""
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_on_receive_successful_reply_stays_quiet(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A receive whose reply send succeeds logs no warning."""
+    args = MagicMock()
+    args.sendtext = False
+    args.reply = True
+    args.ch_index = None
+    mt_config.args = args
+
+    interface = MagicMock()
+    interface.myInfo = SimpleNamespace(my_node_num=123)
+
+    packet: dict[str, Any] = {
+        "to": 123,
+        "from": 456,
+        "decoded": {"portnum": "TEXT_MESSAGE_APP", "text": "hello"},
+        "channel": 0,
+    }
+
+    with caplog.at_level(logging.WARNING, logger="meshtastic.__main__"):
+        onReceive(packet, interface)
+
+    interface.sendText.assert_called_once()
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
 
 # =============================================================================
