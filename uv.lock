@@ -2311,6 +2311,8 @@ dependencies = [
 analysis = [
     { name = "dash" },
     { name = "dash-bootstrap-components" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "pandas" },
     { name = "pandas-stubs" },
     { name = "parse" },
@@ -2360,6 +2362,7 @@ requires-dist = [
     { name = "dash-bootstrap-components", marker = "extra == 'analysis'", specifier = ">=2.0.4,<3.0.0" },
     { name = "dbus-fast", marker = "sys_platform == 'linux'", specifier = ">=4.0.0" },
     { name = "ifaddr", specifier = ">=0.2.0,<0.3.0" },
+    { name = "numpy", marker = "extra == 'analysis'", specifier = ">=2.4.6,<3.0.0" },
     { name = "packaging", specifier = ">=26.0,<27.0" },
     { name = "pandas", marker = "extra == 'analysis'", specifier = ">=3.0.6,<4.0.0" },
     { name = "pandas-stubs", marker = "extra == 'analysis'", specifier = ">=3.1.0.261029,<3.2.0.0" },

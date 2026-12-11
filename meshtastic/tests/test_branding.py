@@ -95,6 +95,21 @@ def test_shared_optional_dependency_constraints_stay_synchronized() -> None:
 
 
 @pytest.mark.unit
+def test_analysis_extra_declares_the_direct_numpy_import() -> None:
+    """The analysis module imports numpy, so its extra must declare it."""
+    pyproject = tomllib.loads(
+        (_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    )
+    extra_names = {
+        requirement.name
+        for value in pyproject["project"]["optional-dependencies"]["analysis"]
+        for requirement in (Requirement(value),)
+    }
+
+    assert "numpy" in extra_names
+
+
+@pytest.mark.unit
 def test_uv_build_backend_is_exactly_pinned() -> None:
     """Release artifacts must not drift to a newer build backend implicitly."""
     pyproject = tomllib.loads(
