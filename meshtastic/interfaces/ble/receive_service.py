@@ -261,7 +261,7 @@ class BLEReceiveRecoveryController:
         event_name: str,
         timeout: float | None,
     ) -> bool:
-        """Wait for a coordinator event using compatibility dispatch."""
+        """Wait for a declared coordinator event."""
         wait_for_event = _get_declared_callable(coordinator, "_wait_for_event")
         if wait_for_event is not None:
             result = wait_for_event(event_name, timeout=timeout)
@@ -277,7 +277,7 @@ class BLEReceiveRecoveryController:
         coordinator: "ThreadCoordinator",
         event_name: str,
     ) -> bool:
-        """Check and clear a coordinator event using compatibility dispatch."""
+        """Check and clear a declared coordinator event."""
         check_and_clear_event = _get_declared_callable(
             coordinator, "_check_and_clear_event"
         )
@@ -290,7 +290,7 @@ class BLEReceiveRecoveryController:
     def _coordinator_clear_event(
         coordinator: "ThreadCoordinator", event_name: str
     ) -> None:
-        """Clear a coordinator event using compatibility dispatch."""
+        """Clear a declared coordinator event."""
         clear_events = _get_declared_callable(coordinator, "_clear_events")
         if clear_events is not None:
             clear_events(event_name)
