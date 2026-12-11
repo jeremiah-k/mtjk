@@ -1103,6 +1103,46 @@ class TestSetUrlTransactionCoordinator:
         assert "stage 'lora_config'" in caplog.text
 
     @pytest.mark.unit
+    def test_replace_all_admin_context_refresh_preserves_write_failure(
+        self,
+        mock_local_node_with_reconnect: MagicMock,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """Admin routing refresh is part of recovery, not the original write."""
+        node = mock_local_node_with_reconnect
+        node.channels = [_make_channel(0, channel_pb2.Channel.Role.PRIMARY, "old")]
+        channel_set = apponly_pb2.ChannelSet()
+        channel_set.settings.add().name = "new"
+        coordinator = _SetUrlTransactionCoordinator(
+            node,
+            parsed_input=_SetUrlParsedInput(channel_set, False),
+            channel_state=node._test_channel_state,
+        )
+        error = RuntimeError("original write failed")
+        node._write_channel_snapshot.side_effect = error
+
+        def recover(*_args: Any, **_kwargs: Any) -> tuple[set[int], bool]:
+            node.channels = [_make_channel(0, channel_pb2.Channel.Role.PRIMARY, "old")]
+            node._get_admin_channel_index.side_effect = ValueError(
+                "private recovery detail"
+            )
+            return {0}, False
+
+        with (
+            patch.object(
+                coordinator, "_reconnect_and_compute_remaining", side_effect=recover
+            ),
+            caplog.at_level(logging.INFO),
+            pytest.raises(RuntimeError) as caught,
+        ):
+            coordinator._apply_replace_all()
+        assert caught.value is error
+        assert node.channels is None
+        node._write_channel_snapshot.assert_called_once()
+        assert "failure_kind=resume); exception=ValueError" in caplog.text
+        assert "private recovery detail" not in caplog.text
+
+    @pytest.mark.unit
     def test_add_only_deferred_admin_failure_reports_stage(
         self, mock_local_node: MagicMock, caplog: pytest.LogCaptureFixture
     ) -> None:

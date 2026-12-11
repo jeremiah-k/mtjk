@@ -619,7 +619,15 @@ class _SetUrlTransactionCoordinator:
                     if idx not in remaining_indices
                 }
                 skip_lora = not lora_needed
-                self._admin_context = self._resolve_admin_context()
+                try:
+                    self._admin_context = self._resolve_admin_context()
+                except Exception as recovery_exc:
+                    logger.warning(
+                        "Replace-all admin context refresh failed "
+                        "(failure_kind=resume); exception=%s",
+                        type(recovery_exc).__name__,
+                    )
+                    break
                 logger.info(
                     "Resuming replace-all (attempt %d/%d): %d channel(s) and %s"
                     "LoRa write remaining.",
