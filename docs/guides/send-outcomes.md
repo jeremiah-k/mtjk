@@ -25,7 +25,9 @@ elif outcome.status is DeliveryStatus.ROUTING_REJECTED:
   `queue_result` carries it.
 - `TIMED_OUT` — the wait deadline expired with no terminal observation.
 - `CONNECTION_LOST` — the connection ended, or the delivery's connection was
-  retired, before a terminal observation arrived.
+  retired, before a terminal observation arrived. A failed transport socket
+  ends its outstanding deliveries this way as soon as the failure is observed;
+  feedback recorded before the loss stays final.
 
 The returned `DeliveryOutcome` carries `packet_id`, `destination`, `status`,
 `queue_result`, `relay_ack_received`, `routing_error`, and

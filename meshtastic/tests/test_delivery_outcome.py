@@ -1,16 +1,29 @@
 """Queue and delivery observations through synchronous packet sends."""
 
+import threading
 from collections.abc import Callable, Iterator
+from unittest.mock import MagicMock, patch
 
 import pytest
 
-from meshtastic.delivery import DeliveryStatus
+from meshtastic.delivery import DeliveryOutcome, DeliveryStatus
 from meshtastic.mesh_interface import MeshInterface
 from meshtastic.protobuf import mesh_pb2, portnums_pb2
+from meshtastic.stream_interface import HEADER_LEN
+from meshtastic.tcp_interface import TCPInterface
+from meshtastic.tests.test_tcp_interface_reconnect_ownership import (
+    _frame_script,
+    _reader_patches,
+    _scripted_socket,
+)
 
 pytestmark = pytest.mark.unit
 _LOCAL = 42
 _REMOTE = 43
+# Failure-detection budgets only: the outcomes under test resolve through
+# events, never through timed waits.
+_OUTCOME_TIMEOUT_SECONDS = 30.0
+_GATE_TIMEOUT_SECONDS = 10.0
 
 
 @pytest.fixture
@@ -404,3 +417,461 @@ def test_disproved_recipient_feedback_leaves_delivery_pending(reason: str) -> No
         },
     )
     assert not pending.done.is_set()
+
+
+def _make_delivery_test_interface() -> TCPInterface:
+    """Build a protocol-capable TCPInterface without touching the network."""
+    with patch("socket.socket"):
+        iface = TCPInterface(hostname="localhost", noProto=False, connectNow=False)
+    iface.localNode.nodeNum = _LOCAL
+    iface.myInfo = mesh_pb2.MyNodeInfo(my_node_num=_LOCAL)
+    iface.nodes, iface.nodesByNum = {}, {}
+    iface.isConnected.set()
+    return iface
+
+
+def _reply_frame(packet_id: int) -> bytes:
+    """Build one framed recipient-acknowledgment FromRadio message."""
+    reply = mesh_pb2.MeshPacket(to=_LOCAL)
+    setattr(reply, "from", _REMOTE)
+    reply.ack_proof_status = mesh_pb2.MeshPacket.ACK_PROOF_VALID
+    reply.decoded.request_id = packet_id
+    reply.decoded.portnum = portnums_pb2.ROUTING_APP
+    reply.decoded.payload = mesh_pb2.Routing().SerializeToString()
+    return mesh_pb2.FromRadio(packet=reply).SerializeToString()
+
+
+def _send_outcome_in_thread(
+    iface: TCPInterface,
+    outcomes: list[DeliveryOutcome | BaseException],
+) -> threading.Thread:
+    """Run sendTextWithOutcome on a worker thread and record its result."""
+
+    def _run() -> None:
+        try:
+            outcomes.append(
+                iface.sendTextWithOutcome(
+                    "hello", _REMOTE, timeout=_OUTCOME_TIMEOUT_SECONDS
+                )
+            )
+        except Exception as exc:  # recorded for assertions on the main thread
+            outcomes.append(exc)
+
+    worker = threading.Thread(target=_run, daemon=True)
+    worker.start()
+    return worker
+
+
+def _join_worker(worker: threading.Thread) -> None:
+    """Join a worker thread with a generous failure-detection budget."""
+    worker.join(_GATE_TIMEOUT_SECONDS)
+    assert not worker.is_alive()
+
+
+def _sole_outcome(
+    outcomes: list[DeliveryOutcome | BaseException],
+) -> DeliveryOutcome:
+    """Return the recorded outcome, failing when the send raised instead."""
+    assert len(outcomes) == 1
+    outcome = outcomes[0]
+    assert isinstance(outcome, DeliveryOutcome)
+    return outcome
+
+
+def _writable_select(
+    sock: MagicMock,
+) -> Callable[
+    [object, object, object, float], tuple[list[object], list[object], list[object]]
+]:
+    """Return a select stub that reports ``sock`` as writable immediately."""
+
+    def _select(
+        _readers: object, _writers: object, _exceptors: object, _timeout: float
+    ) -> tuple[list[object], list[object], list[object]]:
+        return ([], [sock], [])
+
+    return _select
+
+
+def test_socket_loss_ends_submitted_delivery_with_connection_lost(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A submitted delivery ends CONNECTION_LOST when its socket is lost.
+
+    The managed send submits through the TCP write seam and the reader observes
+    end-of-file on the same fake socket. The pending delivery must finish with
+    CONNECTION_LOST while the reader reconnects, instead of waiting for its
+    deadline.
+    """
+    iface = _make_delivery_test_interface()
+    outcomes: list[DeliveryOutcome | BaseException] = []
+    transmitted = threading.Event()
+
+    def record_send(payload: bytes) -> int:
+        transmitted.set()
+        return len(payload)
+
+    try:
+        dead_socket = _scripted_socket([])
+        dead_socket.send.side_effect = record_send
+        iface.socket = dead_socket
+        monkeypatch.setattr(
+            "meshtastic.tcp_interface.select.select", _writable_select(dead_socket)
+        )
+        replacement_socket = _scripted_socket(
+            [], on_eof=lambda: setattr(iface, "_wantExit", True)
+        )
+        worker = _send_outcome_in_thread(iface, outcomes)
+        try:
+            assert transmitted.wait(_GATE_TIMEOUT_SECONDS)
+            with _reader_patches(iface, replacement_socket):
+                iface._reader()
+        finally:
+            iface._wantExit = True
+            _join_worker(worker)
+        assert _sole_outcome(outcomes).status is DeliveryStatus.CONNECTION_LOST
+        assert not iface.queue
+        assert not iface._delivery_runtime._pending
+    finally:
+        iface.close()
+
+
+def test_write_failure_ends_submitted_delivery_with_connection_lost(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A submitted delivery ends CONNECTION_LOST when its write fails.
+
+    The fake socket raises on the transport write, which detaches the current
+    socket through the write-failure path. The in-flight delivery must record
+    CONNECTION_LOST instead of surfacing the raw transport error.
+    """
+    iface = _make_delivery_test_interface()
+    try:
+        dead_socket = _scripted_socket([])
+        dead_socket.send.side_effect = OSError("connection reset by peer")
+        iface.socket = dead_socket
+        monkeypatch.setattr(
+            "meshtastic.tcp_interface.select.select", _writable_select(dead_socket)
+        )
+        result = iface.sendTextWithOutcome(
+            "hello", _REMOTE, timeout=_OUTCOME_TIMEOUT_SECONDS
+        )
+        assert result.status is DeliveryStatus.CONNECTION_LOST
+        assert not iface.queue
+    finally:
+        iface.close()
+
+
+def test_queued_delivery_does_not_transmit_on_the_replacement_socket(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A queued delivery is retired on socket loss instead of retrying later.
+
+    The managed send is registered but not yet transmitted when the read seam
+    reports a dead socket. Neither the current lifetime nor a bumped successor
+    lifetime may transmit it.
+    """
+    iface = _make_delivery_test_interface()
+    try:
+        packet = mesh_pb2.MeshPacket(id=901, to=_REMOTE)
+        pending = iface._delivery_runtime._begin(_LOCAL, generation=0)
+        assert iface._delivery_runtime._register(pending, packet)
+        sent: list[mesh_pb2.ToRadio] = []
+
+        def send_impl(message: mesh_pb2.ToRadio) -> None:
+            sent.append(message)
+
+        transmit = iface._delivery_runtime._managed_send(
+            mesh_pb2.ToRadio(packet=packet),
+            send_impl,
+            lambda: iface._connection_generation,
+        )
+        assert transmit is not None
+        iface.socket = _scripted_socket([])
+        with patch.object(iface, "_attempt_reconnect"):
+            assert iface._read_bytes(1) == b""
+        assert pending.status is DeliveryStatus.CONNECTION_LOST
+        assert pending.done.is_set()
+        assert transmit() is False
+        assert not sent
+        iface._bump_connection_generation()
+        assert transmit() is False
+        assert not sent
+    finally:
+        iface.close()
+
+
+def test_ack_before_socket_loss_stays_final(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A terminal acknowledgment recorded before the loss is not rewritten.
+
+    The managed send submits through the TCP write seam, the recipient
+    acknowledgment arrives, and only then does the read seam report a dead
+    socket. The outcome must stay RECIPIENT_ACK.
+    """
+    iface = _make_delivery_test_interface()
+    outcomes: list[DeliveryOutcome | BaseException] = []
+    transmitted = threading.Event()
+    sent_payloads: list[bytes] = []
+
+    def record_send(payload: bytes) -> int:
+        sent_payloads.append(payload)
+        transmitted.set()
+        return len(payload)
+
+    try:
+        dead_socket = _scripted_socket([])
+        dead_socket.send.side_effect = record_send
+        iface.socket = dead_socket
+        monkeypatch.setattr(
+            "meshtastic.tcp_interface.select.select", _writable_select(dead_socket)
+        )
+        worker = _send_outcome_in_thread(iface, outcomes)
+        try:
+            assert transmitted.wait(_GATE_TIMEOUT_SECONDS)
+            wire = mesh_pb2.ToRadio.FromString(sent_payloads[0][HEADER_LEN:])
+            iface._handle_from_radio(_reply_frame(wire.packet.id))
+        finally:
+            _join_worker(worker)
+        outcome = _sole_outcome(outcomes)
+        assert outcome.status is DeliveryStatus.RECIPIENT_ACK
+        assert outcome.recipient_ack_proof_status == (
+            mesh_pb2.MeshPacket.ACK_PROOF_VALID
+        )
+        with patch.object(iface, "_attempt_reconnect"):
+            assert iface._read_bytes(1) == b""
+        assert outcome.status is DeliveryStatus.RECIPIENT_ACK
+        assert not iface._delivery_runtime._pending
+    finally:
+        iface.close()
+
+
+def test_late_reply_on_replacement_cannot_revive_retired_delivery(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A reply arriving after the replacement cannot complete a retired delivery.
+
+    The pending delivery is started, the current socket reports end-of-file and
+    the delivery is retired, and the replacement socket then delivers a valid
+    recipient acknowledgment for the retired request. The delivery must stay
+    CONNECTION_LOST.
+    """
+    iface = _make_delivery_test_interface()
+    try:
+        packet = mesh_pb2.MeshPacket(id=902, to=_REMOTE)
+        pending = iface._delivery_runtime._begin(_LOCAL, generation=0)
+        assert iface._delivery_runtime._register(pending, packet)
+        transmit = iface._delivery_runtime._managed_send(
+            mesh_pb2.ToRadio(packet=packet),
+            lambda _message: None,
+            lambda: iface._connection_generation,
+        )
+        assert transmit is not None and transmit()
+        iface.socket = _scripted_socket([])
+        replacement_socket = _scripted_socket(
+            _frame_script(_reply_frame(902)),
+            on_eof=lambda: setattr(iface, "_wantExit", True),
+        )
+        with _reader_patches(iface, replacement_socket):
+            iface._reader()
+        assert pending.status is DeliveryStatus.CONNECTION_LOST
+        assert pending.done.is_set()
+    finally:
+        iface.close()
+
+
+def test_failed_dial_still_retires_pending_deliveries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A pending delivery is retired even when the replacement dial fails.
+
+    The read seam reports a dead socket and the reconnect dial raises before a
+    replacement exists. The retirement must already have completed.
+    """
+    iface = _make_delivery_test_interface()
+    try:
+        packet = mesh_pb2.MeshPacket(id=903, to=_REMOTE)
+        pending = iface._delivery_runtime._begin(_LOCAL, generation=0)
+        assert iface._delivery_runtime._register(pending, packet)
+        transmit = iface._delivery_runtime._managed_send(
+            mesh_pb2.ToRadio(packet=packet),
+            lambda _message: None,
+            lambda: iface._connection_generation,
+        )
+        assert transmit is not None and transmit()
+        iface.socket = _scripted_socket([])
+        with patch.object(iface, "myConnect", side_effect=OSError("dial refused")):
+            assert iface._read_bytes(1) == b""
+        assert pending.status is DeliveryStatus.CONNECTION_LOST
+        assert pending.done.is_set()
+    finally:
+        iface.close()
+
+
+def test_stale_socket_failure_does_not_retire_successor_deliveries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stale observation of a replaced socket retires nothing.
+
+    The read of the retired socket completes after a successor lifetime was
+    installed and admitted its own delivery. The stale failure must neither
+    reconnect nor touch the successor's pending delivery.
+    """
+    iface = _make_delivery_test_interface()
+    read_entered = threading.Event()
+    release_read = threading.Event()
+
+    def stalled_recv(_length: int) -> bytes:
+        read_entered.set()
+        assert release_read.wait(_GATE_TIMEOUT_SECONDS)
+        return b""
+
+    try:
+        stale_socket = MagicMock()
+        stale_socket.recv.side_effect = stalled_recv
+        iface.socket = stale_socket
+        reconnect = MagicMock()
+        monkeypatch.setattr(iface, "_attempt_reconnect", reconnect)
+        worker = threading.Thread(target=lambda: iface._read_bytes(1), daemon=True)
+        worker.start()
+        try:
+            assert read_entered.wait(_GATE_TIMEOUT_SECONDS)
+            iface._bump_connection_generation()
+            successor_socket = MagicMock()
+            iface.socket = successor_socket
+            packet = mesh_pb2.MeshPacket(id=904, to=_REMOTE)
+            pending = iface._delivery_runtime._begin(_LOCAL, generation=1)
+            assert iface._delivery_runtime._register(pending, packet)
+            transmit = iface._delivery_runtime._managed_send(
+                mesh_pb2.ToRadio(packet=packet),
+                lambda _message: None,
+                lambda: iface._connection_generation,
+            )
+            assert transmit is not None and transmit()
+            release_read.set()
+        finally:
+            _join_worker(worker)
+        assert iface.socket is successor_socket
+        reconnect.assert_not_called()
+        assert pending.status is None
+        assert not pending.done.is_set()
+        iface._delivery_runtime._record_routing(
+            904, {"from": _REMOTE, "decoded": {"routing": {}}}
+        )
+        assert pending.status is DeliveryStatus.RECIPIENT_ACK
+    finally:
+        iface.close()
+
+
+def test_close_retires_pending_deliveries_once() -> None:
+    """close() retires each pending delivery exactly once.
+
+    The teardown path retires through the delivery runtime alone; the socket
+    detach during close must not run a second retirement for the same
+    generation.
+    """
+    iface = _make_delivery_test_interface()
+    try:
+        packet = mesh_pb2.MeshPacket(id=905, to=_REMOTE)
+        pending = iface._delivery_runtime._begin(_LOCAL, generation=0)
+        assert iface._delivery_runtime._register(pending, packet)
+        transmit = iface._delivery_runtime._managed_send(
+            mesh_pb2.ToRadio(packet=packet),
+            lambda _message: None,
+            lambda: iface._connection_generation,
+        )
+        assert transmit is not None and transmit()
+        iface.socket = MagicMock()
+        retirements: list[int] = []
+        runtime = iface._delivery_runtime
+        original_disconnect = runtime._disconnect
+        disconnect_attr = "_disconnect"
+
+        def counting_disconnect(generation: int) -> None:
+            retirements.append(generation)
+            original_disconnect(generation)
+
+        setattr(runtime, disconnect_attr, counting_disconnect)
+        iface.close()
+        assert retirements == [0]
+        assert pending.status is DeliveryStatus.CONNECTION_LOST
+    finally:
+        iface.close()
+
+
+def test_dial_in_progress_cannot_retire_replacement_deliveries() -> None:
+    """Pause a dial across old-socket EOF and install its result during native close."""
+    iface = _make_delivery_test_interface()
+    old = _scripted_socket([])
+    replacement = MagicMock()
+    iface.socket = old
+    runtime = iface._delivery_runtime
+    first = runtime._begin(_LOCAL, generation=iface._connection_generation)
+    assert runtime._register(first, mesh_pb2.MeshPacket(id=906, to=_REMOTE))
+    dialing = threading.Event()
+    adopt = threading.Event()
+    errors: list[Exception] = []
+
+    def dial(_address: object, **_kwargs: object) -> MagicMock:
+        dialing.set()
+        assert adopt.wait(_GATE_TIMEOUT_SECONDS)
+        return replacement if threading.current_thread() is worker else MagicMock()
+
+    def connect() -> None:
+        try:
+            iface.myConnect()
+        except Exception as exc:
+            errors.append(exc)
+
+    worker = threading.Thread(target=connect, daemon=True)
+
+    def finish_dial() -> None:
+        adopt.set()
+        _join_worker(worker)
+        runtime._register(
+            runtime._begin(_LOCAL, generation=iface._connection_generation),
+            mesh_pb2.MeshPacket(id=907, to=_REMOTE),
+        )
+
+    old.close.side_effect = finish_dial
+    try:
+        with (
+            patch(
+                "meshtastic.tcp_interface.socket.create_connection", side_effect=dial
+            ),
+            patch.object(iface, "_start_config"),
+            patch.object(iface, "_sleep_reconnect_delay", return_value=True),
+        ):
+            worker.start()
+            assert dialing.wait(_GATE_TIMEOUT_SECONDS)
+            assert iface._read_bytes(1) == b""
+        assert not errors
+        assert iface.socket is replacement
+        assert first.status is DeliveryStatus.CONNECTION_LOST
+        assert runtime._pending[907].status is None
+        assert runtime._pending[907].generation == iface._connection_generation
+        assert runtime._register(
+            runtime._begin(_LOCAL, generation=iface._connection_generation),
+            mesh_pb2.MeshPacket(id=908, to=_REMOTE),
+        )
+    finally:
+        adopt.set()
+        _join_worker(worker)
+        iface.close()
+
+
+def test_redundant_dial_preserves_active_delivery_generation() -> None:
+    """A discarded dial must leave the live socket's generation intact."""
+    iface = _make_delivery_test_interface()
+    try:
+        original = MagicMock()
+        iface.socket = original
+        generation = iface._connection_generation
+        with patch("meshtastic.tcp_interface.socket.create_connection") as dial:
+            iface.myConnect()
+        assert iface.socket is original
+        assert iface._connection_generation == generation
+        dial.return_value.close.assert_called_once()
+    finally:
+        iface.close()
