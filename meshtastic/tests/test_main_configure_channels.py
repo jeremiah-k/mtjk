@@ -802,193 +802,6 @@ def test_main_ch_enable_primary_channel(capsys: pytest.CaptureFixture[str]) -> N
         mo.assert_called()
 
 
-# TODO
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_ch_range_options(capsys: pytest.CaptureFixture[str]) -> None:
-#    """Test changing the various range options."""
-#    range_options = ['--ch-vlongslow', '--ch-longslow', '--ch-longfast', '--ch-midslow',
-#                     '--ch-midfast', '--ch-shortslow', '--ch-shortfast']
-#    for range_option in range_options:
-#        sys.argv = ['', f"{range_option}" ]
-#        mt_config.args = sys.argv  # type: ignore[assignment]
-#
-#        mocked_node = MagicMock(autospec=Node)
-#
-#        iface = MagicMock(autospec=SerialInterface)
-#        iface.getNode.return_value = mocked_node
-#
-#        with patch('meshtastic.serial_interface.SerialInterface', return_value=iface) as mo:
-#            main()
-#            out, err = capsys.readouterr()
-#            assert re.search(r'Connected to radio', out, re.MULTILINE)
-#            assert re.search(r'Writing modified channels', out, re.MULTILINE)
-#            assert err == ''
-#            mo.assert_called()
-
-
-# PositionFlags:
-# Misc info that might be helpful (this info will grow stale, just
-# a snapshot of the values.) The radioconfig_pb2.PositionFlags.Name and bit values are:
-# POS_UNDEFINED 0
-# POS_ALTITUDE 1
-# POS_ALT_MSL 2
-# POS_GEO_SEP 4
-# POS_DOP 8
-# POS_HVDOP 16
-# POS_BATTERY 32
-# POS_SATINVIEW 64
-# POS_SEQ_NOS 128
-# POS_TIMESTAMP 256
-
-# TODO
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_pos_fields_no_args(capsys: pytest.CaptureFixture[str]) -> None:
-#    """Test --pos-fields no args (which shows settings)"""
-#    sys.argv = ['', '--pos-fields']
-#    mt_config.args = sys.argv  # type: ignore[assignment]
-#
-#    pos_flags = MagicMock(autospec=meshtastic.radioconfig_pb2.PositionFlags)
-#
-#    with patch('meshtastic.serial_interface.SerialInterface') as mo:
-#        mo().getNode().radioConfig.preferences.position_flags = 35
-#        with patch('meshtastic.radioconfig_pb2.PositionFlags', return_value=pos_flags) as mrc:
-#
-#            mrc.values.return_value = [0, 1, 2, 4, 8, 16, 32, 64, 128, 256]
-#            # Note: When you use side_effect and a list, each call will use a value from the front of the list then
-#            # remove that value from the list. If there are three values in the list, we expect it to be called
-#            # three times.
-#            mrc.Name.side_effect = ['POS_ALTITUDE', 'POS_ALT_MSL', 'POS_BATTERY']
-#
-#            main()
-#
-#            mrc.Name.assert_called()
-#            mrc.values.assert_called()
-#            mo.assert_called()
-#
-#            out, err = capsys.readouterr()
-#            assert re.search(r'Connected to radio', out, re.MULTILINE)
-#            assert re.search(r'POS_ALTITUDE POS_ALT_MSL POS_BATTERY', out, re.MULTILINE)
-#            assert err == ''
-
-
-# TODO
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_pos_fields_arg_of_zero(capsys: pytest.CaptureFixture[str]) -> None:
-#    """Test --pos-fields an arg of 0 (which shows list)"""
-#    sys.argv = ['', '--pos-fields', '0']
-#    mt_config.args = sys.argv  # type: ignore[assignment]
-#
-#    pos_flags = MagicMock(autospec=meshtastic.radioconfig_pb2.PositionFlags)
-#
-#    with patch('meshtastic.serial_interface.SerialInterface') as mo:
-#        with patch('meshtastic.radioconfig_pb2.PositionFlags', return_value=pos_flags) as mrc:
-#
-#            def throw_value_error_exception(exc):
-#                raise ValueError()
-#            mrc.Value.side_effect = throw_value_error_exception
-#            mrc.keys.return_value = [ 'POS_UNDEFINED', 'POS_ALTITUDE', 'POS_ALT_MSL',
-#                                      'POS_GEO_SEP', 'POS_DOP', 'POS_HVDOP', 'POS_BATTERY',
-#                                      'POS_SATINVIEW', 'POS_SEQ_NOS', 'POS_TIMESTAMP']
-#
-#            main()
-#
-#            mrc.Value.assert_called()
-#            mrc.keys.assert_called()
-#            mo.assert_called()
-#
-#            out, err = capsys.readouterr()
-#            assert re.search(r'Connected to radio', out, re.MULTILINE)
-#            assert re.search(r'ERROR: supported position fields are:', out, re.MULTILINE)
-#            assert re.search(r"['POS_UNDEFINED', 'POS_ALTITUDE', 'POS_ALT_MSL', 'POS_GEO_SEP',"\
-#                              "'POS_DOP', 'POS_HVDOP', 'POS_BATTERY', 'POS_SATINVIEW', 'POS_SEQ_NOS',"\
-#                              "'POS_TIMESTAMP']", out, re.MULTILINE)
-#            assert err == ''
-
-
-# TODO
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_pos_fields_valid_values(capsys: pytest.CaptureFixture[str]) -> None:
-#    """Test --pos-fields with valid values"""
-#    sys.argv = ['', '--pos-fields', 'POS_GEO_SEP', 'POS_ALT_MSL']
-#    mt_config.args = sys.argv  # type: ignore[assignment]
-#
-#    pos_flags = MagicMock(autospec=meshtastic.radioconfig_pb2.PositionFlags)
-#
-#    with patch('meshtastic.serial_interface.SerialInterface') as mo:
-#        with patch('meshtastic.radioconfig_pb2.PositionFlags', return_value=pos_flags) as mrc:
-#
-#            mrc.Value.side_effect = [ 4, 2 ]
-#
-#            main()
-#
-#            mrc.Value.assert_called()
-#            mo.assert_called()
-#
-#            out, err = capsys.readouterr()
-#            assert re.search(r'Connected to radio', out, re.MULTILINE)
-#            assert re.search(r'Setting position fields to 6', out, re.MULTILINE)
-#            assert re.search(r'Set position_flags to 6', out, re.MULTILINE)
-#            assert re.search(r'Writing modified preferences to device', out, re.MULTILINE)
-#            assert err == ''
-
-
-# TODO
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_get_with_valid_values(capsys: pytest.CaptureFixture[str]) -> None:
-#    """Test --get with valid values (with string, number, boolean)"""
-#    sys.argv = ['', '--get', 'ls_secs', '--get', 'wifi_ssid', '--get', 'fixed_position']
-#    mt_config.args = sys.argv  # type: ignore[assignment]
-#
-#    with patch('meshtastic.serial_interface.SerialInterface') as mo:
-#
-#        mo().getNode().radioConfig.preferences.wifi_ssid = 'foo'
-#        mo().getNode().radioConfig.preferences.ls_secs = 300
-#        mo().getNode().radioConfig.preferences.fixed_position = False
-#
-#        main()
-#
-#        mo.assert_called()
-#
-#        out, err = capsys.readouterr()
-#        assert re.search(r'Connected to radio', out, re.MULTILINE)
-#        assert re.search(r'ls_secs: 300', out, re.MULTILINE)
-#        assert re.search(r'wifi_ssid: foo', out, re.MULTILINE)
-#        assert re.search(r'fixed_position: False', out, re.MULTILINE)
-#        assert err == ''
-
-
-# TODO
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_get_with_valid_values_camel(capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture) -> None:
-#    """Test --get with valid values (with string, number, boolean)"""
-#    sys.argv = ["", "--get", "lsSecs", "--get", "wifiSsid", "--get", "fixedPosition"]
-#    mt_config.args = sys.argv  # type: ignore[assignment]
-#    mt_config.camel_case = True
-#
-#    with caplog.at_level(logging.DEBUG):
-#        with patch("meshtastic.serial_interface.SerialInterface") as mo:
-#            mo().getNode().radioConfig.preferences.wifi_ssid = "foo"
-#            mo().getNode().radioConfig.preferences.ls_secs = 300
-#            mo().getNode().radioConfig.preferences.fixed_position = False
-#
-#            main()
-#
-#            mo.assert_called()
-#
-#            out, err = capsys.readouterr()
-#            assert re.search(r"Connected to radio", out, re.MULTILINE)
-#            assert re.search(r"lsSecs: 300", out, re.MULTILINE)
-#            assert re.search(r"wifiSsid: foo", out, re.MULTILINE)
-#            assert re.search(r"fixedPosition: False", out, re.MULTILINE)
-#            assert err == ""
-
-
 @pytest.mark.unit
 @pytest.mark.usefixtures("reset_mt_config")
 def test_main_get_with_invalid(capsys: pytest.CaptureFixture[str]) -> None:
@@ -2183,69 +1996,28 @@ def test_prefix_base64_key_skips_existing_prefixes() -> None:
     assert security["adminKey"] == ["base64:def456==", "base64:ghi789==", 7]
 
 
-# TODO
-# recursion depth exceeded error
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_export_config_use_camel(capsys: pytest.CaptureFixture[str]) -> None:
-#    """Test export_config() function directly"""
-#    mt_config.camel_case = True
-#    iface = MagicMock(autospec=SerialInterface)
-#    with patch("meshtastic.serial_interface.SerialInterface", return_value=iface) as mo:
-#        mo.getLongName.return_value = "foo"
-#        mo.localNode.getURL.return_value = "bar"
-#        mo.getMyNodeInfo().get.return_value = {
-#            "latitudeI": 1100000000,
-#            "longitudeI": 1200000000,
-#            "altitude": 100,
-#            "batteryLevel": 34,
-#            "latitude": 110.0,
-#            "longitude": 120.0,
-#        }
-#        mo.localNode.radioConfig.preferences = """phone_timeout_secs: 900
-# ls_secs: 300
-# position_broadcast_smart: true
-# fixed_position: true
-# position_flags: 35"""
-#        export_config(mo)
-#    out, err = capsys.readouterr()
-#
-#    # ensure we do not output this line
-#    assert not re.search(r"Connected to radio", out, re.MULTILINE)
-#
-#    assert re.search(r"owner: foo", out, re.MULTILINE)
-#    assert re.search(r"channelUrl: bar", out, re.MULTILINE)
-#    assert re.search(r"location:", out, re.MULTILINE)
-#    assert re.search(r"lat: 110.0", out, re.MULTILINE)
-#    assert re.search(r"lon: 120.0", out, re.MULTILINE)
-#    assert re.search(r"alt: 100", out, re.MULTILINE)
-#    assert re.search(r"userPrefs:", out, re.MULTILINE)
-#    assert re.search(r"phoneTimeoutSecs: 900", out, re.MULTILINE)
-#    assert re.search(r"lsSecs: 300", out, re.MULTILINE)
-#    # TODO: should True be capitalized here?
-#    assert re.search(r"positionBroadcastSmart: 'True'", out, re.MULTILINE)
-#    assert re.search(r"fixedPosition: 'True'", out, re.MULTILINE)
-#    assert re.search(r"positionFlags: 35", out, re.MULTILINE)
-#    assert err == ""
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_main_export_config_prints_configure_document(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """--export-config prints the YAML document and skips the connection banner."""
+    sys.argv = ["", "--export-config"]
+    mt_config.args = sys.argv  # type: ignore[assignment]
 
-
-# TODO
-# maximum recursion depth error
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_export_config_called_from_main(capsys: pytest.CaptureFixture[str]) -> None:
-#    """Test --export-config"""
-#    sys.argv = ["", "--export-config"]
-#    mt_config.args = sys.argv  # type: ignore[assignment]
-#
-#    iface = MagicMock(autospec=SerialInterface)
-#    with patch("meshtastic.serial_interface.SerialInterface", return_value=iface) as mo:
-#        main()
-#        out, err = capsys.readouterr()
-#        assert not re.search(r"Connected to radio", out, re.MULTILINE)
-#        assert re.search(r"# start of Meshtastic configure yaml", out, re.MULTILINE)
-#        assert err == ""
-#        mo.assert_called()
+    iface = _build_export_interface(
+        localonly_pb2.LocalConfig(), localonly_pb2.LocalModuleConfig()
+    )
+    iface.__enter__ = MagicMock(return_value=iface)
+    iface.__exit__ = MagicMock(return_value=None)
+    with patch("meshtastic.serial_interface.SerialInterface", return_value=iface) as mo:
+        main()
+        out, err = capsys.readouterr()
+    assert re.search(r"# start of Meshtastic configure yaml", out, re.MULTILINE)
+    assert re.search(r"^owner: Roundtrip Node", out, re.MULTILINE)
+    assert not re.search(r"Connected to radio", out, re.MULTILINE)
+    assert err == ""
+    mo.assert_called()
 
 
 @pytest.mark.unit

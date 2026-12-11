@@ -764,6 +764,28 @@ def test_yaml_export_includes_all_optional_local_snapshot_fields() -> None:
 
 
 @pytest.mark.unit
+def test_yaml_export_renders_camel_case_keys_on_request() -> None:
+    """YAML export renders the channel URL alias in camelCase on request."""
+    mock = MagicMock(spec=MeshInterface)
+    mock.localNode = MagicMock()
+    mock.getLongName.return_value = "Owner"
+    mock.getShortName.return_value = ""
+    mock.localNode.getURL.return_value = "https://meshtastic.org/e/#ABC"
+    mock.getMyNodeInfo.return_value = {}
+    mock.getMyUser.return_value = {}
+    mock.getCannedMessage.return_value = ""
+    mock.getRingtone.return_value = ""
+    mock.localNode.localConfig = localonly_pb2.LocalConfig()
+    mock.localNode.moduleConfig = localonly_pb2.LocalModuleConfig()
+
+    rendered = config_io.export_config(cast(MeshInterface, mock), camel_case=True)
+    configuration = yaml.safe_load(rendered.split("\n", 1)[1])
+
+    assert configuration["channelUrl"] == "https://meshtastic.org/e/#ABC"
+    assert "channel_url" not in configuration
+
+
+@pytest.mark.unit
 def test_partial_profile_import_does_not_invent_absent_sections() -> None:
     """Firmware-true defaults materialize only inside sections the profile carries.
 

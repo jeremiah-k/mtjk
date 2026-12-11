@@ -23,7 +23,7 @@ from meshtastic.__main__ import (
     printConfig,
     tunnelMain,
 )
-from meshtastic.protobuf import admin_pb2, remote_hardware_pb2
+from meshtastic.protobuf import admin_pb2, localonly_pb2, remote_hardware_pb2
 
 # from ..ble_interface import BLEInterface
 from ..node import Node
@@ -218,401 +218,59 @@ def test_main_gpio_wrb_writes_parsed_bitmask(
     assert err == ""
 
 
-# TODO
-# need to restructure these for nested configs
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_getPref_valid_field(capsys: pytest.CaptureFixture[str]) -> None:
-#    """Test getPref() with a valid field"""
-#    prefs = MagicMock()
-#    prefs.DESCRIPTOR.fields_by_name.get.return_value = "ls_secs"
-#    prefs.wifi_ssid = "foo"
-#    prefs.ls_secs = 300
-#    prefs.fixed_position = False
-#
-#    getPref(prefs, "ls_secs")
-#    out, err = capsys.readouterr()
-#    assert re.search(r"ls_secs: 300", out, re.MULTILINE)
-#    assert err == ""
-#
-#
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_getPref_valid_field_camel(capsys: pytest.CaptureFixture[str]) -> None:
-#    """Test getPref() with a valid field"""
-#    mt_config.camel_case = True
-#    prefs = MagicMock()
-#    prefs.DESCRIPTOR.fields_by_name.get.return_value = "ls_secs"
-#    prefs.wifi_ssid = "foo"
-#    prefs.ls_secs = 300
-#    prefs.fixed_position = False
-#
-#    getPref(prefs, "ls_secs")
-#    out, err = capsys.readouterr()
-#    assert re.search(r"lsSecs: 300", out, re.MULTILINE)
-#    assert err == ""
-#
-#
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_getPref_valid_field_string(capsys: pytest.CaptureFixture[str]) -> None:
-#    """Test getPref() with a valid field and value as a string"""
-#    prefs = MagicMock()
-#    prefs.DESCRIPTOR.fields_by_name.get.return_value = "wifi_ssid"
-#    prefs.wifi_ssid = "foo"
-#    prefs.ls_secs = 300
-#    prefs.fixed_position = False
-#
-#    getPref(prefs, "wifi_ssid")
-#    out, err = capsys.readouterr()
-#    assert re.search(r"wifi_ssid: foo", out, re.MULTILINE)
-#    assert err == ""
-#
-#
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_getPref_valid_field_string_camel(capsys: pytest.CaptureFixture[str]) -> None:
-#    """Test getPref() with a valid field and value as a string"""
-#    mt_config.camel_case = True
-#    prefs = MagicMock()
-#    prefs.DESCRIPTOR.fields_by_name.get.return_value = "wifi_ssid"
-#    prefs.wifi_ssid = "foo"
-#    prefs.ls_secs = 300
-#    prefs.fixed_position = False
-#
-#    getPref(prefs, "wifi_ssid")
-#    out, err = capsys.readouterr()
-#    assert re.search(r"wifiSsid: foo", out, re.MULTILINE)
-#    assert err == ""
-#
-#
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_getPref_valid_field_bool(capsys: pytest.CaptureFixture[str]) -> None:
-#    """Test getPref() with a valid field and value as a bool"""
-#    prefs = MagicMock()
-#    prefs.DESCRIPTOR.fields_by_name.get.return_value = "fixed_position"
-#    prefs.wifi_ssid = "foo"
-#    prefs.ls_secs = 300
-#    prefs.fixed_position = False
-#
-#    getPref(prefs, "fixed_position")
-#    out, err = capsys.readouterr()
-#    assert re.search(r"fixed_position: False", out, re.MULTILINE)
-#    assert err == ""
-#
-#
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_getPref_valid_field_bool_camel(capsys: pytest.CaptureFixture[str]) -> None:
-#    """Test getPref() with a valid field and value as a bool"""
-#    mt_config.camel_case = True
-#    prefs = MagicMock()
-#    prefs.DESCRIPTOR.fields_by_name.get.return_value = "fixed_position"
-#    prefs.wifi_ssid = "foo"
-#    prefs.ls_secs = 300
-#    prefs.fixed_position = False
-#
-#    getPref(prefs, "fixed_position")
-#    out, err = capsys.readouterr()
-#    assert re.search(r"fixedPosition: False", out, re.MULTILINE)
-#    assert err == ""
-#
-#
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_getPref_invalid_field(capsys: pytest.CaptureFixture[str]) -> None:
-#    """Test getPref() with an invalid field"""
-#
-#    class Field:
-#        """Simple class for testing."""
-#
-#        def __init__(self, name):
-#            """constructor"""
-#            self.name = name
-#
-#    prefs = MagicMock()
-#    prefs.DESCRIPTOR.fields_by_name.get.return_value = None
-#
-#    # Note: This is a subset of the real fields
-#    ls_secs_field = Field("ls_secs")
-#    is_router = Field("is_router")
-#    fixed_position = Field("fixed_position")
-#
-#    fields = [ls_secs_field, is_router, fixed_position]
-#    prefs.DESCRIPTOR.fields = fields
-#
-#    getPref(prefs, "foo")
-#
-#    out, err = capsys.readouterr()
-#    assert re.search(r"does not have an attribute called foo", out, re.MULTILINE)
-#    # ensure they are sorted
-#    assert re.search(r"fixed_position\s+is_router\s+ls_secs", out, re.MULTILINE)
-#    assert err == ""
-#
-#
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_getPref_invalid_field_camel(capsys: pytest.CaptureFixture[str]) -> None:
-#    """Test getPref() with an invalid field"""
-#    mt_config.camel_case = True
-#
-#    class Field:
-#        """Simple class for testing."""
-#
-#        def __init__(self, name):
-#            """constructor"""
-#            self.name = name
-#
-#    prefs = MagicMock()
-#    prefs.DESCRIPTOR.fields_by_name.get.return_value = None
-#
-#    # Note: This is a subset of the real fields
-#    ls_secs_field = Field("ls_secs")
-#    is_router = Field("is_router")
-#    fixed_position = Field("fixed_position")
-#
-#    fields = [ls_secs_field, is_router, fixed_position]
-#    prefs.DESCRIPTOR.fields = fields
-#
-#    getPref(prefs, "foo")
-#
-#    out, err = capsys.readouterr()
-#    assert re.search(r"does not have an attribute called foo", out, re.MULTILINE)
-#    # ensure they are sorted
-#    assert re.search(r"fixedPosition\s+isRouter\s+lsSecs", out, re.MULTILINE)
-#    assert err == ""
-#
-#
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_setPref_valid_field_int_as_string(capsys: pytest.CaptureFixture[str]) -> None:
-#    """Test setPref() with a valid field"""
-#
-#    class Field:
-#        """Simple class for testing."""
-#
-#        def __init__(self, name, enum_type):
-#            """constructor"""
-#            self.name = name
-#            self.enum_type = enum_type
-#
-#    ls_secs_field = Field("ls_secs", "int")
-#    prefs = MagicMock()
-#    prefs.DESCRIPTOR.fields_by_name.get.return_value = ls_secs_field
-#
-#    setPref(prefs, "ls_secs", "300")
-#    out, err = capsys.readouterr()
-#    assert re.search(r"Set ls_secs to 300", out, re.MULTILINE)
-#    assert err == ""
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_get_pref_displays_camel_case_names_under_camel_mode(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """getPref() renders field paths in camelCase while camel mode is set."""
+    mt_config.camel_case = True
+    node = SimpleNamespace(
+        localConfig=localonly_pb2.LocalConfig(),
+        moduleConfig=localonly_pb2.LocalModuleConfig(),
+        requestConfig=MagicMock(),
+    )
+    node.localConfig.network.wifi_ssid = "home-mesh"
+
+    assert main_module.getPref(node, "network.wifiSsid") is True
+
+    out, err = capsys.readouterr()
+    assert "network.wifiSsid: home-mesh" in out
+    assert err == ""
 
 
-# TODO
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_setPref_valid_field_invalid_enum(capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture) -> None:
-#    """Test setPref() with a valid field but invalid enum value"""
-#
-#    radioConfig = RadioConfig()
-#    prefs = radioConfig.preferences
-#
-#    with caplog.at_level(logging.DEBUG):
-#        setPref(prefs, 'charge_current', 'foo')
-#        out, err = capsys.readouterr()
-#        assert re.search(r'charge_current does not have an enum called foo', out, re.MULTILINE)
-#        assert re.search(r'Choices in sorted order are', out, re.MULTILINE)
-#        assert re.search(r'MA100', out, re.MULTILINE)
-#        assert re.search(r'MA280', out, re.MULTILINE)
-#        assert err == ''
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+@pytest.mark.parametrize(
+    ("comp_name", "raw_value", "camel_case", "diagnostic_name"),
+    [
+        pytest.param("lora.region", "foo", False, "lora.region", id="snake"),
+        pytest.param(
+            "device.rebroadcast_mode", "foo", True, "device.rebroadcastMode", id="camel"
+        ),
+    ],
+)
+def test_set_pref_lists_sorted_enum_names_for_invalid_value(
+    comp_name: str,
+    raw_value: str,
+    camel_case: bool,
+    diagnostic_name: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An invalid enum value names the field and lists its choices sorted."""
+    mt_config.camel_case = camel_case
+    config = localonly_pb2.LocalConfig()
 
+    assert main_module.setPref(config, comp_name, raw_value) is False
 
-# TODO
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_setPref_valid_field_invalid_enum_where_enums_are_camel_cased_values(
-#    capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
-# ) -> None:
-#    """Test setPref() with a valid field but invalid enum value"""
-#
-#    radioConfig = RadioConfig()
-#    prefs = radioConfig.preferences
-#
-#    with caplog.at_level(logging.DEBUG):
-#        setPref(prefs, 'region', 'foo')
-#        out, err = capsys.readouterr()
-#        assert re.search(r'region does not have an enum called foo', out, re.MULTILINE)
-#        assert re.search(r'Choices in sorted order are', out, re.MULTILINE)
-#        assert re.search(r'ANZ', out, re.MULTILINE)
-#        assert re.search(r'CN', out, re.MULTILINE)
-#        assert err == ''
-
-
-# TODO
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_setPref_valid_field_invalid_enum_camel(capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture) -> None:
-#    """Test setPref() with a valid field but invalid enum value"""
-#    mt_config.camel_case = True
-#
-#    radioConfig = RadioConfig()
-#    prefs = radioConfig.preferences
-#
-#    with caplog.at_level(logging.DEBUG):
-#        setPref(prefs, 'charge_current', 'foo')
-#        out, err = capsys.readouterr()
-#        assert re.search(r'chargeCurrent does not have an enum called foo', out, re.MULTILINE)
-#        assert err == ''
-
-
-# TODO
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_setPref_valid_field_valid_enum(capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture) -> None:
-#    """Test setPref() with a valid field and valid enum value"""
-#
-#    # charge_current
-#    # some valid values:   MA100 MA1000 MA1080
-#
-#    radioConfig = RadioConfig()
-#    prefs = radioConfig.preferences
-#
-#    with caplog.at_level(logging.DEBUG):
-#        setPref(prefs, 'charge_current', 'MA100')
-#        out, err = capsys.readouterr()
-#        assert re.search(r'Set charge_current to MA100', out, re.MULTILINE)
-#        assert err == ''
-
-
-# TODO
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_setPref_valid_field_valid_enum_camel(capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture) -> None:
-#    """Test setPref() with a valid field and valid enum value"""
-#    mt_config.camel_case = True
-#
-#    # charge_current
-#    # some valid values:   MA100 MA1000 MA1080
-#
-#    radioConfig = RadioConfig()
-#    prefs = radioConfig.preferences
-#
-#    with caplog.at_level(logging.DEBUG):
-#        setPref(prefs, 'charge_current', 'MA100')
-#        out, err = capsys.readouterr()
-#        assert re.search(r'Set chargeCurrent to MA100', out, re.MULTILINE)
-#        assert err == ''
-
-# TODO
-# need to update for nested configs
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_setPref_invalid_field(capsys: pytest.CaptureFixture[str]) -> None:
-#    """Test setPref() with a invalid field"""
-#
-#    class Field:
-#        """Simple class for testing."""
-#
-#        def __init__(self, name):
-#            """constructor"""
-#            self.name = name
-#
-#    prefs = MagicMock()
-#    prefs.DESCRIPTOR.fields_by_name.get.return_value = None
-#
-#    # Note: This is a subset of the real fields
-#    ls_secs_field = Field("ls_secs")
-#    is_router = Field("is_router")
-#    fixed_position = Field("fixed_position")
-#
-#    fields = [ls_secs_field, is_router, fixed_position]
-#    prefs.DESCRIPTOR.fields = fields
-#
-#    setPref(prefs, "foo", "300")
-#    out, err = capsys.readouterr()
-#    assert re.search(r"does not have an attribute called foo", out, re.MULTILINE)
-#    # ensure they are sorted
-#    assert re.search(r"fixed_position\s+is_router\s+ls_secs", out, re.MULTILINE)
-#    assert err == ""
-#
-#
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_setPref_invalid_field_camel(capsys: pytest.CaptureFixture[str]) -> None:
-#    """Test setPref() with a invalid field"""
-#    mt_config.camel_case = True
-#
-#    class Field:
-#        """Simple class for testing."""
-#
-#        def __init__(self, name):
-#            """constructor"""
-#            self.name = name
-#
-#    prefs = MagicMock()
-#    prefs.DESCRIPTOR.fields_by_name.get.return_value = None
-#
-#    # Note: This is a subset of the real fields
-#    ls_secs_field = Field("ls_secs")
-#    is_router = Field("is_router")
-#    fixed_position = Field("fixed_position")
-#
-#    fields = [ls_secs_field, is_router, fixed_position]
-#    prefs.DESCRIPTOR.fields = fields
-#
-#    setPref(prefs, "foo", "300")
-#    out, err = capsys.readouterr()
-#    assert re.search(r"does not have an attribute called foo", out, re.MULTILINE)
-#    # ensure they are sorted
-#    assert re.search(r"fixedPosition\s+isRouter\s+lsSecs", out, re.MULTILINE)
-#    assert err == ""
-#
-#
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_setPref_ignore_incoming_123(capsys):
-#    """Test setPref() with ignore_incoming"""
-#
-#    class Field:
-#        """Simple class for testing."""
-#
-#        def __init__(self, name, enum_type):
-#            """constructor"""
-#            self.name = name
-#            self.enum_type = enum_type
-#
-#    ignore_incoming_field = Field("ignore_incoming", "list")
-#    prefs = MagicMock()
-#    prefs.DESCRIPTOR.fields_by_name.get.return_value = ignore_incoming_field
-#
-#    setPref(prefs, "ignore_incoming", "123")
-#    out, err = capsys.readouterr()
-#    assert re.search(r"Adding '123' to the ignore_incoming list", out, re.MULTILINE)
-#    assert re.search(r"Set ignore_incoming to 123", out, re.MULTILINE)
-#    assert err == ""
-#
-#
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_setPref_ignore_incoming_0(capsys):
-#    """Test setPref() with ignore_incoming"""
-#
-#    class Field:
-#        """Simple class for testing."""
-#
-#        def __init__(self, name, enum_type):
-#            """constructor"""
-#            self.name = name
-#            self.enum_type = enum_type
-#
-#    ignore_incoming_field = Field("ignore_incoming", "list")
-#    prefs = MagicMock()
-#    prefs.DESCRIPTOR.fields_by_name.get.return_value = ignore_incoming_field
-#
-#    setPref(prefs, "ignore_incoming", "0")
-#    out, err = capsys.readouterr()
-#    assert re.search(r"Clearing ignore_incoming list", out, re.MULTILINE)
-#    assert re.search(r"Set ignore_incoming to 0", out, re.MULTILINE)
-#    assert err == ""
+    out, err = capsys.readouterr()
+    assert f"{diagnostic_name} does not have an enum called {raw_value}" in out
+    assert "Choices in sorted order are:" in out
+    choices = out.split("Choices in sorted order are:", 1)[1]
+    names = [token for token in choices.split() if token]
+    assert names == sorted(names)
+    assert len(names) > 1
+    assert err == ""
 
 
 @pytest.mark.unit
@@ -720,33 +378,39 @@ def test_main_ch_set_psk_with_supported_encodings(
     mo.assert_called()
 
 
-# TODO
-# doesn't work properly with nested/module config stuff
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_ch_set_name_with_ch_index(capsys: pytest.CaptureFixture[str]) -> None:
-#    """Test --ch-set setting other than psk"""
-#    sys.argv = [
-#        "",
-#        "--ch-set",
-#        "name",
-#        "foo",
-#        "--host",
-#        "meshtastic.local",
-#        "--ch-index",
-#        "0",
-#    ]
-#    mt_config.args = sys.argv  # type: ignore[assignment]
-#
-#    iface = MagicMock(autospec=TCPInterface)
-#    with patch("meshtastic.tcp_interface.TCPInterface", return_value=iface) as mo:
-#        main()
-#    out, err = capsys.readouterr()
-#    assert re.search(r"Connected to radio", out, re.MULTILINE)
-#    assert re.search(r"Set name to foo", out, re.MULTILINE)
-#    assert re.search(r"Writing modified channels to device", out, re.MULTILINE)
-#    assert err == ""
-#    mo.assert_called()
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_main_ch_set_name_with_ch_index(capsys: pytest.CaptureFixture[str]) -> None:
+    """--ch-set name applies the setting to the selected channel and writes it."""
+    sys.argv = [
+        "",
+        "--ch-set",
+        "name",
+        "foo",
+        "--host",
+        "meshtastic.local",
+        "--ch-index",
+        "0",
+    ]
+    mt_config.args = sys.argv  # type: ignore[assignment]
+
+    channel = Channel(index=0, role=Channel.Role.PRIMARY)
+    iface = MagicMock(autospec=TCPInterface)
+    iface.__enter__ = MagicMock(return_value=iface)
+    iface.__exit__ = MagicMock(return_value=None)
+    node = iface.getNode.return_value
+    node.channels = [channel]
+    with patch("meshtastic.tcp_interface.TCPInterface", return_value=iface) as mo:
+        main()
+    out, err = capsys.readouterr()
+    assert re.search(r"Connected to radio", out, re.MULTILINE)
+    assert re.search(r"Set name to foo", out, re.MULTILINE)
+    assert re.search(r"Writing modified channels to device", out, re.MULTILINE)
+    assert channel.settings.name == "foo"
+    assert channel.role == Channel.Role.PRIMARY
+    node.writeChannel.assert_called_once_with(0)
+    assert err == ""
+    mo.assert_called()
 
 
 @pytest.mark.unit
