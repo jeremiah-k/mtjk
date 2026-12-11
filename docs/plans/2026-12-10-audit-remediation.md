@@ -874,6 +874,70 @@ $V/python -m pytest tests/test_ble_interface_discovery_compat.py \
 in the root tree lives in `tests/test_ble_connection_edge_cases.py` and
 `tests/test_ble_integration_scenarios.py`, which are included above.)
 
+### Per-site dual-name mapping (surveyed 2026-12-10)
+
+51 resolution sites parsed across the BLE package; 40 are internal and collapsible, 11 touch documented compatibility surface and must stay.
+
+| Module                            | Line | Names in resolution order                                                          | Production declares                                           | Collapsible                |
+| --------------------------------- | ---- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------- | -------------------------- |
+| `connection.py`                   | 699  | `safe_cleanup` → `_safe_cleanup`                                                   | `safe_cleanup`, `_safe_cleanup`                               | no — compatibility surface |
+| `connection.py`                   | 934  | `validate_connection_request` → `_validate_connection_request`                     | `validate_connection_request`, `_validate_connection_request` | yes                        |
+| `connection.py`                   | 944  | `current_state` → `_current_state`                                                 | `current_state`, `_current_state`                             | no — compatibility surface |
+| `connection.py`                   | 955  | `is_closing` → `_is_closing`                                                       | `is_closing`, `_is_closing`                                   | no — compatibility surface |
+| `connection.py`                   | 968  | `transition_to` → `_transition_to`                                                 | `transition_to`, `_transition_to`                             | no — compatibility surface |
+| `connection.py`                   | 980  | `reset_to_disconnected` → `_reset_to_disconnected`                                 | `reset_to_disconnected`, `_reset_to_disconnected`             | no — compatibility surface |
+| `connection.py`                   | 992  | `set_event` → `_set_event`                                                         | `set_event`, `_set_event`                                     | yes                        |
+| `connection.py`                   | 1028 | `create_client` → `_create_client`                                                 | `create_client`, `_create_client`                             | yes                        |
+| `connection.py`                   | 1054 | `connect_client` → `_connect_client`                                               | `connect_client`, `_connect_client`                           | yes                        |
+| `connection.py`                   | 1066 | `connect_client` → `_connect_client`                                               | `connect_client`, `_connect_client`                           | yes                        |
+| `connection.py`                   | 1084 | `safe_close_client` → `_safe_close_client`                                         | `safe_close_client`, `_safe_close_client`                     | yes                        |
+| `connection.py`                   | 1096 | `safe_close_client` → `_safe_close_client`                                         | `safe_close_client`, `_safe_close_client`                     | yes                        |
+| `connection.py`                   | 1857 | `findDevice` → `find_device` → `_find_device`                                      | `findDevice`, `find_device`                                   | no — compatibility surface |
+| `discovery.py`                    | 102  | `discover` → `_discover`                                                           | `discover`, `_discover`                                       | yes                        |
+| `discovery.py`                    | 662  | `discover` → `_discover`                                                           | `discover`, `_discover`                                       | yes                        |
+| `discovery.py`                    | 700  | `async_await` → `_async_await`                                                     | `async_await`, `_async_await`                                 | no — compatibility surface |
+| `interface.py`                    | 530  | `_set_receive_wanted` → `set_receive_wanted`                                       | `_set_receive_wanted`, `set_receive_wanted`                   | yes                        |
+| `interface.py`                    | 545  | `_should_run_receive_loop` → `should_run_receive_loop`                             | `_should_run_receive_loop`, `should_run_receive_loop`         | yes                        |
+| `interface.py`                    | 568  | `_start_receive_thread` → `start_receive_thread`                                   | `_start_receive_thread`, `start_receive_thread`               | yes                        |
+| `interface.py`                    | 805  | `_handle_disconnect` → `handle_disconnect`                                         | `_handle_disconnect`, `handle_disconnect`                     | yes                        |
+| `interface.py`                    | 826  | `_on_ble_disconnect` → `on_ble_disconnect`                                         | `_on_ble_disconnect`, `on_ble_disconnect`                     | yes                        |
+| `interface.py`                    | 838  | `_schedule_auto_reconnect` → `schedule_auto_reconnect`                             | `_schedule_auto_reconnect`, `schedule_auto_reconnect`         | yes                        |
+| `interface.py`                    | 849  | `set_event` → `_set_event`                                                         | `set_event`, `_set_event`                                     | yes                        |
+| `interface.py`                    | 1963 | `discover_devices` → `_discover_devices`                                           | `discover_devices`, `_discover_devices`                       | yes                        |
+| `interface.py`                    | 1987 | `is_connected` → `_is_connected`                                                   | `is_connected`, `_is_connected`                               | no — compatibility surface |
+| `interface.py`                    | 2033 | `check_existing_client` → `_check_existing_client`                                 | `check_existing_client`, `_check_existing_client`             | yes                        |
+| `interface.py`                    | 2093 | `establish_connection` → `_establish_connection`                                   | `establish_connection`, `_establish_connection`               | yes                        |
+| `interface.py`                    | 2109 | `establish_connection` → `_establish_connection`                                   | `establish_connection`, `_establish_connection`               | yes                        |
+| `interface.py`                    | 2145 | `safe_close_client` → `_safe_close_client`                                         | `safe_close_client`, `_safe_close_client`                     | yes                        |
+| `interface.py`                    | 2157 | `safe_close_client` → `_safe_close_client`                                         | `safe_close_client`, `_safe_close_client`                     | yes                        |
+| `interface.py`                    | 2189 | `update_client_reference` → `_update_client_reference`                             | `update_client_reference`, `_update_client_reference`         | yes                        |
+| `interface.py`                    | 2221 | `should_retry` → `_should_retry`                                                   | `should_retry`, `_should_retry`                               | yes                        |
+| `interface.py`                    | 2253 | `get_delay` → `_get_delay`                                                         | `_get_delay`                                                  | yes                        |
+| `interface.py`                    | 2881 | `_verify_and_publish_connected` → `verify_and_publish_connected`                   | `_verify_and_publish_connected`                               | yes                        |
+| `interface.py`                    | 2900 | `_emit_verified_connection_side_effects` → `emit_verified_connection_side_effects` | `_emit_verified_connection_side_effects`                      | yes                        |
+| `interface.py`                    | 2930 | `_discard_invalidated_connected_client` → `discard_invalidated_connected_client`   | `_discard_invalidated_connected_client`                       | yes                        |
+| `interface.py`                    | 2965 | `_finalize_connection_gates` → `finalize_connection_gates`                         | `_finalize_connection_gates`                                  | yes                        |
+| `interface.py`                    | 2992 | `_is_owned_connected_client` → `is_owned_connected_client`                         | `_is_owned_connected_client`                                  | yes                        |
+| `interface.py`                    | 3584 | `_close` → `close`                                                                 | `_close`, `close`                                             | yes                        |
+| `interface.py`                    | 3638 | `_disconnect_and_close_client` → `disconnect_and_close_client`                     | `_disconnect_and_close_client`, `disconnect_and_close_client` | yes                        |
+| `lifecycle_disconnect_runtime.py` | 116  | `schedule_reconnect` → `_schedule_reconnect`                                       | `_schedule_reconnect`                                         | yes                        |
+| `lifecycle_disconnect_runtime.py` | 138  | `_client_manager_safe_close_client`                                                | `_client_manager_safe_close_client`                           | yes                        |
+| `lifecycle_primitives.py`         | 326  | `join`                                                                             | `join`                                                        | yes                        |
+| `notifications.py`                | 553  | `safe_execute` → `_safe_execute`                                                   | `safe_execute`, `_safe_execute`                               | no — compatibility surface |
+| `notifications.py`                | 576  | `handle_unhandled_exception` → `_handle_unhandled_exception`                       | none                                                          | yes                        |
+| `notifications.py`                | 883  | `safe_execute` → `_safe_execute`                                                   | `safe_execute`, `_safe_execute`                               | no — compatibility surface |
+| `receive_service.py`              | 295  | `wait_for_event` → `_wait_for_event`                                               | `_wait_for_event`                                             | yes                        |
+| `receive_service.py`              | 313  | `check_and_clear_event` → `_check_and_clear_event`                                 | `_check_and_clear_event`                                      | yes                        |
+| `receive_service.py`              | 326  | `clear_events` → `_clear_events`                                                   | `clear_events`, `_clear_events`                               | yes                        |
+| `receive_service.py`              | 332  | `clear_event` → `_clear_event`                                                     | `_clear_event`                                                | yes                        |
+| `utils.py`                        | 129  | `safe_execute` → `_safe_execute`                                                   | `safe_execute`, `_safe_execute`                               | no — compatibility surface |
+
+**Do not collapse.** `find_device` / `findDevice`, `async_await` / `_async_await`, `safe_execute` / `_safe_execute` and `safe_cleanup` / `_safe_cleanup` are the 2.7.7 compatibility contract, and the `BLEStateManager` spellings (`current_state`, `is_closing`, `transition_to`, `reset_to_disconnected`, `is_connected`, `can_connect`, `is_connecting`, `is_active`) are `INTERNAL_COMPAT` entries whose status is decided individually. A collapse that treats the whole layer as internal would break the 2.7.7 contract.
+
+**Sites whose public spelling is absent in production** — the resolution exists only for doubles, so the canonical name is the declared one and the double must migrate: `interface.py:2253` (`get_delay`), `interface.py:2881,2900,2930,2965,2992` (connection-verification hooks), `lifecycle_disconnect_runtime.py:116` (`schedule_reconnect`), `notifications.py:576` (neither spelling is declared in production).
+
+**Not parsed by this survey** (different call shapes, same layer): `client.py:411` passes name variables, `lifecycle_primitives.py` resolves through `_best_effort_call`, and `reconnection.py` resolves through its own helper.
+
 ### Progress (2026-12-10)
 
 Unit 1 of the collapse landed on `refactor/ble-canonical-collaborators`: the
