@@ -409,22 +409,32 @@ class TestBLECoroutineRunnerCancelAllTasks:
         """Test _cancel_all_tasks handles exceptions gracefully."""
         loop = asyncio.new_event_loop()
 
-        # Create a task that raises on cancel
+        started = asyncio.Event()
+
         async def bad_task() -> None:
             try:
-                await asyncio.sleep(10.0)
+                started.set()
+                await asyncio.Future[None]()
             except asyncio.CancelledError as exc:
                 raise RuntimeError("cancel failed") from exc
 
-        loop.create_task(bad_task())
-
-        # Let the task start
-        loop.run_until_complete(asyncio.sleep(0.01))
-
-        # Cancel should handle exception
-        fresh_runner._cancel_all_tasks(loop)
-
-        loop.close()
+        pending_task = loop.create_task(bad_task())
+        try:
+            # Observe actual coroutine admission instead of sleeping for a tick.
+            loop.run_until_complete(started.wait())
+            fresh_runner._cancel_all_tasks(loop)
+            assert pending_task.done()
+            assert not pending_task.cancelled()
+            error = pending_task.exception()
+            assert isinstance(error, RuntimeError)
+            assert str(error) == "cancel failed"
+        finally:
+            if not pending_task.done():
+                pending_task.cancel()
+                loop.run_until_complete(
+                    asyncio.gather(pending_task, return_exceptions=True)
+                )
+            loop.close()
 
 
 @pytest.mark.unit
