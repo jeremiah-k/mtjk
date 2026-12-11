@@ -1522,3 +1522,80 @@ def test_preview_configure_allows_no_lora_url_with_writes(
     assert "Would set lora.hop_limit = 7 (current: 3)" in printed
     assert "Would set channel url to <redacted>" in printed
     _assert_no_mutations(node, sleeps)
+
+
+# ---------------------------------------------------------------------------
+# Location altitude parity with the apply setter
+# ---------------------------------------------------------------------------
+
+
+def _prepared_location_document(hooks: ConfigureHooks, path: Path) -> Any:
+    """Load and validate one location document into a shared prepared plan."""
+    return configure_actions._load_and_validate_configure_document(hooks, str(path))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("location_yaml", "expected_altitude_line", "setter_args"),
+    [
+        (
+            "lat: 12.5\nlon: -98.7",
+            "Would fix altitude at 0 meters (implicit default)",
+            (12.5, -98.7, 0),
+        ),
+        (
+            "lat: 12.5\nlon: -98.7\nalt: 0",
+            "Would fix altitude at 0 meters",
+            (12.5, -98.7, 0),
+        ),
+        (
+            "lat: 12.5\nlon: -98.7\nalt: 432",
+            "Would fix altitude at 432 meters",
+            (12.5, -98.7, 432),
+        ),
+    ],
+)
+def test_preview_altitude_matches_apply_setter_argument(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    location_yaml: str,
+    expected_altitude_line: str,
+    setter_args: tuple[float, float, int],
+) -> None:
+    """The previewed altitude is exactly the altitude the apply setter receives."""
+    body = "\n".join(f"  {line}" for line in location_yaml.splitlines())
+    path = _write_document(tmp_path, f"location:\n{body}\n")
+    prepared = _prepared_location_document(_hooks(), path)
+
+    preview_hooks = _hooks()
+    configure_actions._preview_direct_configuration(
+        preview_hooks, _target_node(), prepared
+    )
+    printed = _printed_lines(preview_hooks)
+    assert expected_altitude_line in printed
+    assert "Would fix latitude at 12.5 degrees" in printed
+    assert "Would fix longitude at -98.7 degrees" in printed
+
+    _install_clock(monkeypatch)
+    apply_node = _target_node()
+    configure_actions._apply_direct_configuration(_hooks(), apply_node, prepared)
+    apply_node.setFixedPosition.assert_called_once_with(*setter_args)
+
+
+@pytest.mark.unit
+def test_preview_explicit_altitude_line_carries_no_default_label(
+    tmp_path: Path,
+) -> None:
+    """An explicit altitude renders exactly the apply path's altitude wording."""
+    path = _write_document(tmp_path, "location:\n  lat: 1.0\n  lon: 2.0\n  alt: 0\n")
+    prepared = _prepared_location_document(_hooks(), path)
+    preview_hooks = _hooks()
+
+    configure_actions._preview_direct_configuration(
+        preview_hooks, _target_node(), prepared
+    )
+
+    assert "Would fix altitude at 0 meters" in _printed_lines(preview_hooks)
+    assert "Would fix altitude at 0 meters (implicit default)" not in _printed_lines(
+        preview_hooks
+    )

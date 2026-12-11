@@ -2061,6 +2061,11 @@ def _preview_direct_configuration(
         lat, lon, alt = values.location
         if values.altitude_specified:
             hooks.cli_print(f"Would fix altitude at {alt} meters")
+        else:
+            # The apply path sends this same zero altitude for a
+            # two-coordinate document, so the preview shows it labeled as
+            # the implicit default instead of hiding it.
+            hooks.cli_print(f"Would fix altitude at {alt} meters (implicit default)")
         hooks.cli_print(f"Would fix latitude at {lat} degrees")
         hooks.cli_print(f"Would fix longitude at {lon} degrees")
         hooks.cli_print("Would set device position")
