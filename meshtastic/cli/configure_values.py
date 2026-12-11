@@ -30,6 +30,7 @@ class _DirectConfigureValues:
     is_unmessagable: bool | None = None
     is_licensed: bool | None = None
     location: tuple[float, float, int] | None = None
+    scaled_coordinates: tuple[int, int] | None = None
     altitude_specified: bool = False
     canned_messages: str | None = None
     ringtone: str | None = None
@@ -252,8 +253,17 @@ def _normalize_channel_url(
 def _validate_direct_configuration(
     hooks: _ConfigureValueHooks,
     configuration: dict[str, Any],
+    *,
+    scaled_coordinates: tuple[int, int] | None = None,
 ) -> _DirectConfigureValues:
-    """Validate all direct values before allowing any device mutation."""
+    """Validate all direct values before allowing any device mutation.
+
+    ``scaled_coordinates`` carries the exact wire-unit coordinate pair a
+    binary DeviceProfile decode attached to the document; plain YAML
+    documents have no provenance and leave it ``None``. The degree
+    validation in ``_validate_location`` bounds the pair, because the
+    document's degrees and the scaled pair come from the same integers.
+    """
     owner = _normalize_name(
         hooks,
         configuration,
@@ -279,6 +289,7 @@ def _validate_direct_configuration(
         is_unmessagable=_optional_bool(hooks, configuration, "is_unmessagable"),
         is_licensed=_optional_bool(hooks, configuration, "is_licensed"),
         location=location,
+        scaled_coordinates=scaled_coordinates,
         altitude_specified=altitude_specified,
         canned_messages=_optional_string(hooks, configuration, "canned_messages"),
         ringtone=_optional_string(hooks, configuration, "ringtone"),

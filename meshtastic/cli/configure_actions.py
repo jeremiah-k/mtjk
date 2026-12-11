@@ -905,6 +905,20 @@ def _decode_configure_document(
     )
 
 
+def _profile_scaled_coordinates(
+    configuration: dict[str, Any],
+) -> tuple[int, int] | None:
+    """Return the scaled coordinate pair carried by a binary profile decode.
+
+    The binary DeviceProfile decoder attaches its exact wire-unit integers to
+    the decoded location mapping; YAML documents carry no such provenance.
+    """
+    location = configuration.get("location")
+    if isinstance(location, _config_io._ProfileFixedPositionLocation):  # noqa: SLF001
+        return location.scaled_coordinates
+    return None
+
+
 def _load_and_validate_configure_document(
     hooks: ConfigureHooks,
     path: str,
@@ -969,7 +983,9 @@ def _load_and_validate_configure_document(
         )
 
     direct_values = configure_values._validate_direct_configuration(
-        hooks, configuration
+        hooks,
+        configuration,
+        scaled_coordinates=_profile_scaled_coordinates(configuration),
     )
 
     config_sections: dict[str, dict[str, Any]] = {}
@@ -1308,6 +1324,10 @@ def _apply_direct_configuration(
         hooks.cli_print(f"Fixing latitude at {lat} degrees")
         hooks.cli_print(f"Fixing longitude at {lon} degrees")
         hooks.cli_print("Setting device position")
+        if values.scaled_coordinates is not None:
+            # The binary decoder's exact wire-unit integers replace the
+            # degree floats, whose rescaling would truncate one wire unit.
+            lat, lon = values.scaled_coordinates
         target_node.setFixedPosition(lat, lon, alt)
         time.sleep(CONFIG_APPLY_DELAY_SECONDS)
 
