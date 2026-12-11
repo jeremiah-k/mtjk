@@ -65,7 +65,7 @@ from meshtastic.cli.parser import addRemoteAdminArgs as addRemoteAdminArgs
 from meshtastic.cli.parser import addSelectionArgs as addSelectionArgs
 from meshtastic.cli.parser import parse_cli_args as parse_cli_args
 from meshtastic.cli.values import is_local_destination as _is_local_destination
-from meshtastic.cli.values import (  # noqa: F401,W0611 - legacy __main__ compatibility export
+from meshtastic.cli.values import (  # noqa: F401 - legacy __main__ compatibility export
     looks_like_integer_literal as _looks_like_integer_literal,
 )
 
@@ -83,12 +83,12 @@ from meshtastic.lockdown import validate_lockdown_passphrase  # noqa: F401
 # isort: off
 from meshtastic.cli.parser import (
     _MODEM_PRESET_SHORTHANDS as _MODEM_PRESET_SHORTHANDS,
-)  # noqa: F401,W0611 - legacy __main__ compatibility export
+)  # noqa: F401 - legacy __main__ compatibility export
 from meshtastic.cli.values import (
-    parse_integer_literal as _parse_integer_literal,  # noqa: F401,W0611 - legacy __main__ compatibility export
+    parse_integer_literal as _parse_integer_literal,  # noqa: F401 - legacy __main__ compatibility export
 )
 from meshtastic.cli.values import (
-    parse_modem_preset_name as _parse_modem_preset_name,  # noqa: F401,W0611 - legacy __main__ compatibility export
+    parse_modem_preset_name as _parse_modem_preset_name,  # noqa: F401 - legacy __main__ compatibility export
 )
 
 # isort: on
