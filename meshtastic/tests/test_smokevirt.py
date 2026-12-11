@@ -29,15 +29,8 @@ PAUSE_AFTER_COMMAND = 0.1
 PAUSE_AFTER_REBOOT = 0.2
 
 
-# TODO: need to fix the virtual device to have a reboot. When you issue the command
-#      below, you get "FIXME implement reboot for this platform"
-# @pytest.mark.smokevirt
-# def test_smokevirt_reboot() -> None:
-#    """Test reboot"""
-#    return_value, _ = run_cli_with_timeout('meshtastic --host localhost --reboot')
-#    assert return_value == 0
-#    # pause for the radio to reset
-#    time.sleep(8)
+# The virtual device image answers "FIXME implement reboot for this platform"
+# for --reboot, so the reboot scenario is not exercised against the simulator.
 
 
 @pytest.mark.smokevirt
