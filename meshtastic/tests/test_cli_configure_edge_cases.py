@@ -27,7 +27,8 @@ from meshtastic.cli.configure_actions import (
 )
 from meshtastic.cli.context import ActionOutcome, CliContext, CliExit
 from meshtastic.mesh_interface import MeshInterface
-from meshtastic.protobuf import mesh_pb2
+from meshtastic.protobuf import apponly_pb2, mesh_pb2
+from meshtastic.tests._node_legacy_support import _encode_channel_set_to_url
 
 _PREFLIGHT_MODE: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "configure_edge_preflight", default=False
@@ -736,7 +737,7 @@ def test_direct_write_validation_preserves_alias_and_altitude_metadata() -> None
             "owner": " Owner ",
             "ownerShort": " OS ",
             "location": {"lat": 90, "lon": 180, "alt": -(1 << 31)},
-            "channelUrl": " https://example.invalid/#abc ",
+            "channelUrl": f" {_synthetic_channel_url()} ",
             "canned_messages": "hello",
             "ringtone": "tone",
             "is_unmessagable": False,
@@ -750,7 +751,87 @@ def test_direct_write_validation_preserves_alias_and_altitude_metadata() -> None
     assert values.is_unmessagable is False
     assert values.is_licensed is True
     assert values.channel_url_key == "channelUrl"
-    assert values.channel_url == "https://example.invalid/#abc"
+    assert values.channel_url == _synthetic_channel_url()
+
+
+def _synthetic_channel_url() -> str:
+    """Build a valid shareable URL from a synthetic single-channel set."""
+    channel_set = apponly_pb2.ChannelSet()
+    settings = channel_set.settings.add()
+    settings.psk = b"\x01" * 16
+    settings.name = "configure-preflight"
+    return _encode_channel_set_to_url(channel_set)
+
+
+def _empty_settings_channel_url() -> str:
+    """Build a decodable channel URL whose channel set carries no settings."""
+    channel_set = apponly_pb2.ChannelSet()
+    channel_set.lora_config.hop_limit = 1
+    return _encode_channel_set_to_url(channel_set)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("config_key", ["channel_url", "channelUrl"])
+def test_configure_owner_plus_undecodable_url_fails_before_writes(
+    tmp_path: Path, config_key: str
+) -> None:
+    """An owner change with an undecodable channel URL writes nothing to the node."""
+    fragment = "%%not-base64%%"
+    path = tmp_path / "owner-bad-url.yaml"
+    path.write_text(
+        f"owner: Owner\n{config_key}: https://meshtastic.org/e/#{fragment}\n",
+        encoding="utf-8",
+    )
+    interface = _interface()
+    node = MagicMock()
+    interface.getNode.return_value = node
+    cli_print = MagicMock()
+    cli_exit = MagicMock(side_effect=SystemExit(1))
+    hooks = _hooks(cli_exit=cast(CliExit, cli_exit), cli_print=cli_print)
+    args = argparse.Namespace(configure=[str(path)], dest="^local")
+
+    with pytest.raises(SystemExit):
+        configure_actions._handle_configure_command(hooks, interface, args, {})
+
+    assert "could not be decoded" in str(cli_exit.call_args)
+    assert fragment not in str(cli_exit.call_args)
+    interface.getNode.assert_not_called()
+    node.setOwner.assert_not_called()
+    node.setURL.assert_not_called()
+    node.beginSettingsTransaction.assert_not_called()
+    printed = "\n".join(str(call) for call in cli_print.call_args_list)
+    assert "Direct configuration values applied." not in printed
+    assert "Setting channel url" not in printed
+    assert fragment not in printed
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("url", "expected_parser_message"),
+    [
+        ("https://meshtastic.org/e/", "Invalid URL"),
+        ("https://meshtastic.org/e/#%%invalid%%alphabet", "could not be decoded"),
+        ("https://meshtastic.org/e/#abc", "Unable to parse channel settings"),
+        (_empty_settings_channel_url(), "There were no settings."),
+    ],
+)
+def test_configure_document_rejects_undecodable_channel_urls(
+    tmp_path: Path, url: str, expected_parser_message: str
+) -> None:
+    """Undecodable channel URLs fail document validation without echoing the URL."""
+    path = tmp_path / "bad-url.yaml"
+    path.write_text(f"channel_url: {url}\n", encoding="utf-8")
+    cli_exit = MagicMock(side_effect=SystemExit(1))
+
+    with pytest.raises(SystemExit):
+        configure_actions._load_and_validate_configure_document(
+            _hooks(cli_exit=cast(CliExit, cli_exit)), str(path)
+        )
+
+    exit_message = str(cli_exit.call_args)
+    assert expected_parser_message in exit_message
+    assert url not in exit_message
+    assert url.split("#")[-1] not in exit_message
 
 
 @pytest.mark.unit
@@ -1255,9 +1336,7 @@ def test_matching_channel_url_reports_no_request_sent(
 ) -> None:
     """A redundant channel URL must preserve the two-item result without arming ACK."""
     path = tmp_path / "matching-url.yaml"
-    path.write_text(
-        "channel_url: https://meshtastic.org/e/#matching\n", encoding="utf-8"
-    )
+    path.write_text(f"channel_url: {_synthetic_channel_url()}\n", encoding="utf-8")
     interface = _interface()
     node = MagicMock()
     interface.getNode.return_value = node
@@ -1303,7 +1382,7 @@ def test_prepare_configure_execution_classifies_local_channel_url_only(
 ) -> None:
     """A local channel-URL-only document should not require a settings transaction."""
     path = tmp_path / "local-url.yaml"
-    path.write_text("channel_url: https://meshtastic.org/e/#local\n", encoding="utf-8")
+    path.write_text(f"channel_url: {_synthetic_channel_url()}\n", encoding="utf-8")
     interface = _interface()
     hooks = _hooks(is_local_destination=MagicMock(return_value=True))
     args = argparse.Namespace(configure=[str(path)], dest="^local")
@@ -1313,7 +1392,7 @@ def test_prepare_configure_execution_classifies_local_channel_url_only(
     assert plan.destination == "^local"
     assert plan.is_local_target is True
     assert plan.has_config_writes is False
-    assert plan.prepared.direct_values.channel_url == "https://meshtastic.org/e/#local"
+    assert plan.prepared.direct_values.channel_url == _synthetic_channel_url()
 
 
 @pytest.mark.unit
@@ -1323,7 +1402,7 @@ def test_prepare_configure_execution_rejects_remote_mixed_writes_before_node_loo
     """Unsupported remote setURL/config mixes should fail before target-node access."""
     path = tmp_path / "remote-mixed.yaml"
     path.write_text(
-        "channel_url: https://meshtastic.org/e/#remote\n"
+        f"channel_url: {_synthetic_channel_url()}\n"
         "config:\n"
         "  bluetooth:\n"
         "    enabled: true\n",

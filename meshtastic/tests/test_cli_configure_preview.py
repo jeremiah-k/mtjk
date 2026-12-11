@@ -29,11 +29,21 @@ from meshtastic.cli.configure_actions import (
 )
 from meshtastic.cli.context import ActionOutcome, CliContext, CliExit
 from meshtastic.mesh_interface import MeshInterface
-from meshtastic.protobuf import clientonly_pb2, localonly_pb2
+from meshtastic.protobuf import apponly_pb2, clientonly_pb2, localonly_pb2
+from meshtastic.tests._node_legacy_support import _encode_channel_set_to_url
 
 _PREFLIGHT_MODE: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "configure_preview_preflight", default=False
 )
+
+
+def _synthetic_channel_url() -> str:
+    """Build a valid shareable URL from a synthetic single-channel set."""
+    channel_set = apponly_pb2.ChannelSet()
+    settings = channel_set.settings.add()
+    settings.psk = b"\x01" * 16
+    settings.name = "configure-preflight"
+    return _encode_channel_set_to_url(channel_set)
 
 
 def _cli_exit(_message: str, return_value: int = 1) -> NoReturn:
@@ -487,9 +497,8 @@ def test_preview_configure_redacts_channel_url(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """A requested channel URL preview shows only the redacted placeholder."""
-    path = _write_document(
-        tmp_path, "channel_url: https://meshtastic.org/e/#TopSecretPayload\n"
-    )
+    channel_url = _synthetic_channel_url()
+    path = _write_document(tmp_path, f"channel_url: {channel_url}\n")
     node = _target_node()
     iface = _interface(node)
     hooks = _hooks(
@@ -505,7 +514,7 @@ def test_preview_configure_redacts_channel_url(
         CONFIGURE_PREVIEW_HEADER,
         "Would set channel url to <redacted>",
     ]
-    assert "TopSecretPayload" not in "\n".join(_printed_lines(hooks))
+    assert channel_url.split("#")[-1] not in "\n".join(_printed_lines(hooks))
     _assert_no_mutations(node, sleeps)
 
 
@@ -514,9 +523,8 @@ def test_preview_configure_reports_matching_channel_url_skip(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """An already-matching channel URL reports the skip line without the URL."""
-    path = _write_document(
-        tmp_path, "channel_url: https://meshtastic.org/e/#TopSecretPayload\n"
-    )
+    channel_url = _synthetic_channel_url()
+    path = _write_document(tmp_path, f"channel_url: {channel_url}\n")
     node = _target_node()
     iface = _interface(node)
     hooks = _hooks(
@@ -532,7 +540,36 @@ def test_preview_configure_reports_matching_channel_url_skip(
         CONFIGURE_PREVIEW_HEADER,
         "Channel url already matches device state; skipping apply.",
     ]
-    assert "TopSecretPayload" not in "\n".join(_printed_lines(hooks))
+    assert channel_url.split("#")[-1] not in "\n".join(_printed_lines(hooks))
+    _assert_no_mutations(node, sleeps)
+
+
+@pytest.mark.unit
+def test_preview_configure_rejects_undecodable_channel_url_before_preview(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An undecodable channel URL fails before the preview header or any output."""
+    fragment = "%%not-base64%%"
+    path = _write_document(
+        tmp_path, f"channel_url: https://meshtastic.org/e/#{fragment}\n"
+    )
+    node = _target_node()
+    iface = _interface(node)
+    exits: list[str] = []
+    hooks = _hooks(cli_exit=_recording_exit(exits))
+    sleeps = _install_clock(monkeypatch)
+
+    with pytest.raises(SystemExit):
+        configure_actions._preview_configure_command(
+            hooks, iface, _configure_args(path), {}
+        )
+
+    exit_message = "\n".join(exits)
+    assert "could not be decoded" in exit_message
+    assert fragment not in exit_message
+    assert CONFIGURE_PREVIEW_HEADER not in _printed_lines(hooks)
+    assert "Would set channel url" not in "\n".join(_printed_lines(hooks))
+    iface.getNode.assert_not_called()
     _assert_no_mutations(node, sleeps)
 
 
@@ -593,7 +630,7 @@ def test_preview_configure_rejects_remote_channel_url_with_writes(
     """Remote channel_url plus section writes are rejected before node access."""
     path = _write_document(
         tmp_path,
-        "channel_url: https://meshtastic.org/e/#remote\n"
+        f"channel_url: {_synthetic_channel_url()}\n"
         "config:\n"
         "  bluetooth:\n"
         "    enabled: true\n",
