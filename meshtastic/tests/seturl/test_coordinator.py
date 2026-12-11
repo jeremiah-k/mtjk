@@ -1,5 +1,6 @@
 """Tests for _SetUrlTransactionCoordinator."""
 
+import logging
 from typing import Any, Callable, NoReturn, Sequence
 from unittest.mock import MagicMock, patch
 
@@ -906,3 +907,116 @@ class TestSetUrlTransactionCoordinator:
         }
         remaining = _compute_remaining_channel_writes(actual, desired_by_index)
         assert remaining == {1}
+
+    @pytest.mark.unit
+    def test_add_only_failure_log_names_kind_and_type_without_secrets(
+        self, mock_local_node: MagicMock, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Add-only failure logs name the kind and exception type, never channel material."""
+        mock_local_node.channels = [
+            _make_channel(0, channel_pb2.Channel.Role.PRIMARY, "primary"),
+            _make_channel(1, channel_pb2.Channel.Role.DISABLED),
+        ]
+        channel_set = apponly_pb2.ChannelSet()
+        settings = channel_set.settings.add()
+        settings.name = "newchannel"
+        settings.psk = b"\xde\xad\xbe\xef"
+        parsed_input = _SetUrlParsedInput(
+            channel_set=channel_set,
+            has_lora_update=False,
+        )
+        coordinator = _SetUrlTransactionCoordinator(
+            mock_local_node,
+            parsed_input=parsed_input,
+            channel_state=mock_local_node._test_channel_state,
+        )
+
+        def _failing_execute(
+            *,
+            parsed_input: _SetUrlParsedInput,
+            admin_context: _SetUrlAdminContext,
+            plan: _SetUrlAddOnlyPlan,
+            state: _SetUrlAddOnlyExecutionState,
+        ) -> None:
+            state.written_indices.append(1)
+            raise RuntimeError("simulated write timeout")
+
+        coordinator._execution_engine.execute_add_only = _failing_execute  # type: ignore[method-assign]
+
+        with caplog.at_level(logging.ERROR):
+            with pytest.raises(RuntimeError, match="simulated write timeout"):
+                coordinator._apply_add_only()
+
+        text = caplog.text
+        assert "failure_kind=write" in text
+        assert "exception=RuntimeError" in text
+        assert "simulated write timeout" not in text
+        assert "deadbeef" not in text.lower()
+        coordinator_records = [
+            record
+            for record in caplog.records
+            if record.name.endswith("seturl.coordinator")
+        ]
+        assert coordinator_records
+        assert all(record.exc_info is None for record in coordinator_records)
+
+    @pytest.mark.unit
+    def test_replace_all_logs_distinguish_write_from_reconnect(
+        self,
+        mock_local_node_with_reconnect: MagicMock,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """Replace-all logs separate the failed write from the failed reconnect."""
+        mock_local_node_with_reconnect.channels = [
+            _make_channel(0, channel_pb2.Channel.Role.PRIMARY, "old"),
+        ]
+        mock_iface = mock_local_node_with_reconnect.iface
+        mock_iface.isConnected.clear()
+
+        channel_set = apponly_pb2.ChannelSet()
+        settings = channel_set.settings.add()
+        settings.name = "new"
+        settings.psk = b"\xde\xad\xbe\xef"
+        parsed_input = _SetUrlParsedInput(
+            channel_set=channel_set,
+            has_lora_update=False,
+        )
+        coordinator = _SetUrlTransactionCoordinator(
+            mock_local_node_with_reconnect,
+            parsed_input=parsed_input,
+            channel_state=mock_local_node_with_reconnect._test_channel_state,
+        )
+
+        def _fail_once(
+            *,
+            parsed_input: _SetUrlParsedInput,
+            admin_context: _SetUrlAdminContext,
+            plan: _SetUrlReplacePlan,
+            state: _SetUrlReplaceExecutionState,
+            skip_channel_indices: set[int] | None = None,
+            skip_lora: bool = False,
+        ) -> None:
+            raise RuntimeError("transport disconnect")
+
+        coordinator._execution_engine.execute_replace_all = _fail_once  # type: ignore[method-assign]
+
+        with (
+            patch("meshtastic.node_runtime.seturl.coordinator.time.sleep"),
+            caplog.at_level(logging.WARNING),
+            pytest.raises(RuntimeError, match="transport disconnect"),
+        ):
+            coordinator._apply_replace_all()
+
+        text = caplog.text
+        assert "failure_kind=write" in text
+        assert "failure_kind=reconnect" in text
+        assert "exception=RuntimeError" in text
+        assert "transport disconnect" not in text
+        assert "deadbeef" not in text.lower()
+        coordinator_records = [
+            record
+            for record in caplog.records
+            if record.name.endswith("seturl.coordinator")
+        ]
+        assert coordinator_records
+        assert all(record.exc_info is None for record in coordinator_records)

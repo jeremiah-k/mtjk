@@ -454,8 +454,8 @@ class _SetUrlTransactionCoordinator:
             return (remaining_indices, lora_needed)
 
         logger.error(
-            "Replace-all resume failed after %d reconnect sub-attempt(s); "
-            "transport did not stabilize.",
+            "Replace-all resume failed (failure_kind=reconnect) after %d "
+            "reconnect sub-attempt(s); transport did not stabilize.",
             RESUME_RECONNECT_SUB_ATTEMPTS,
         )
         return None
@@ -494,12 +494,14 @@ class _SetUrlTransactionCoordinator:
                 plan=plan,
                 state=execution_state,
             )
-        except Exception:
+        except Exception as exc:
             logger.error(
-                "setURL addOnly failed after writing %d channel(s); "
-                "device may be partially configured. "
-                "Local caches invalidated — reconnect and reload before further operations.",
+                "setURL addOnly failed (failure_kind=write) after writing %d "
+                "channel(s); device may be partially configured. "
+                "Local caches invalidated — reconnect and reload before further "
+                "operations. exception=%s",
                 len(execution_state.written_indices),
+                type(exc).__name__,
             )
             self._cache_manager.invalidate_channel_cache(
                 "Channel cache invalidated after setURL addOnly partial failure."
@@ -575,12 +577,14 @@ class _SetUrlTransactionCoordinator:
                     else "unknown"
                 )
                 logger.warning(
-                    "setURL replace-all attempt %d/%d failed at stage '%s'; "
-                    "%d channel writes completed before failure.",
+                    "setURL replace-all attempt %d/%d failed (failure_kind=write) "
+                    "at stage '%s'; %d channel writes completed before failure. "
+                    "exception=%s",
                     attempt + 1,
                     MAX_REPLACE_ALL_RESUME_ATTEMPTS,
                     _stage_label,
                     len(execution_state.written_channel_indices),
+                    type(exc).__name__,
                 )
                 if attempt + 1 >= MAX_REPLACE_ALL_RESUME_ATTEMPTS:
                     break
@@ -596,8 +600,10 @@ class _SetUrlTransactionCoordinator:
                 )
                 if resume_result is None:
                     logger.error(
-                        "Could not reconnect after replace-all failure; "
-                        "cannot attempt resume."
+                        "Could not reconnect after replace-all failure "
+                        "(failure_kind=reconnect); cannot attempt resume. "
+                        "exception=%s",
+                        type(exc).__name__,
                     )
                     break
                 remaining_indices, lora_needed = resume_result
@@ -629,11 +635,13 @@ class _SetUrlTransactionCoordinator:
             else "unknown"
         )
         logger.error(
-            "setURL replace-all failed at stage '%s' after %d attempt(s); "
-            "device may be partially configured. Local caches "
-            "invalidated — reconnect and reload before further operations.",
+            "setURL replace-all failed (failure_kind=write) at stage '%s' after "
+            "%d attempt(s); device may be partially configured. Local caches "
+            "invalidated — reconnect and reload before further operations. "
+            "exception=%s",
             _stage_label,
             attempts_used,
+            type(last_exception).__name__ if last_exception is not None else "none",
         )
         self._cache_manager.invalidate_channel_cache(
             "Channel cache invalidated after setURL replace-all final failure."
