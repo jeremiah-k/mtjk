@@ -12,7 +12,7 @@ from .constants import MAX_SUPPLY_VOLTAGE_V
 
 _WARNED_DEPRECATIONS: set[str] = set()
 _WARNED_DEPRECATIONS_LOCK: threading.Lock = threading.Lock()
-# COMPAT_STABLE_SHIM: retained for tests/tools that inspect warn-once state directly.
+# Retained for tests/tools that inspect warn-once state directly.
 _warned_deprecations = _WARNED_DEPRECATIONS
 _warned_deprecations_lock = _WARNED_DEPRECATIONS_LOCK
 

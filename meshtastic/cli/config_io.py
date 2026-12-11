@@ -570,7 +570,7 @@ def prefix_base64_bytes_fields(
     _walk(cast(DescriptorLike, message.DESCRIPTOR), values)
 
 
-# COMPAT_STABLE_SHIM: implementation backing meshtastic.__main__._prefix_base64_key.
+# Implementation backing meshtastic.__main__._prefix_base64_key.
 def prefix_base64_key(
     security: dict[str, Any], normalized_key_map: dict[str, str], camel_name: str
 ) -> None:

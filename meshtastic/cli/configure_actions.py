@@ -41,9 +41,9 @@ from meshtastic.cli.config_preview import (
 from meshtastic.cli.config_readiness import ensure_config_sections_loaded
 from meshtastic.cli.context import CliContext, CliExit, _terminate_cli
 
-# COMPAT_STABLE_SHIM: verification helpers moved to meshtastic.configure_verify.
-# Historical module patch seams in tests and the meshtastic.__main__ compat
-# wrappers address them through this module, so rebind them explicitly.
+# Verification helpers moved to meshtastic.configure_verify. Historical module
+# patch seams in tests and the meshtastic.__main__ compat wrappers address them
+# through this module, so rebind them explicitly.
 # pylint: disable=unused-import,useless-import-alias
 from meshtastic.configure_verify import (  # noqa: F401 - compatibility re-export
     ConfigureReconnectResult as ConfigureReconnectResult,

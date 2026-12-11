@@ -140,13 +140,13 @@ def runCliArgvWithTimeout(
         _fail_masked_timeout(cmd_name, timeout_value)
 
 
-# COMPAT_STABLE_SHIM: historical snake_case helper names used by tests.
+# Historical snake_case helper names used by tests.
 def run_cli_with_timeout(command: str, timeout: int | float = 120) -> tuple[int, str]:
     """Compatibility alias for runCliWithTimeout()."""
     return runCliWithTimeout(command, timeout=timeout)
 
 
-# COMPAT_STABLE_SHIM: historical snake_case helper names used by tests.
+# Historical snake_case helper names used by tests.
 def run_cli_argv_with_timeout(
     cmd: list[str], timeout: int | float = 30
 ) -> subprocess.CompletedProcess[str]:
