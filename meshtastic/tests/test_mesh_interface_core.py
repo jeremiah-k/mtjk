@@ -1915,12 +1915,11 @@ def test_getOrCreateByNum(iface_with_nodes: MeshInterface) -> None:
     assert tmp["num"] == 2475227164
 
 
-# TODO
-# @pytest.mark.unit
-# def test_enter():
-#    """Test __enter__()"""
-#    iface = MeshInterface(noProto=True)
-#    assert iface == iface.__enter__()
+@pytest.mark.unit
+def test_enter_returns_the_interface() -> None:
+    """MeshInterface.__enter__() returns the interface itself."""
+    iface = MeshInterface(noProto=True)
+    assert iface.__enter__() is iface
 
 
 @pytest.mark.unit
