@@ -25,7 +25,9 @@ commitment by default.
   convention unless an existing protocol/library convention makes another name
   more appropriate.
 - Historical compatibility shims remain callable where documented below.
-- Internal helpers prefer underscore-prefixed `snake_case`.
+- Internal helpers prefer underscore-prefixed `snake_case`. Module-level
+  functions in internal packages may use `snake_case` without a leading
+  underscore; see `AGENTS.md`.
 - Naming-only compatibility aliases are silent unless explicitly marked deprecated.
 - Naming-only deprecations must be warn-once.
 - Semantic deprecations may warn on every invalid usage.
@@ -368,34 +370,36 @@ compatibility/patching and are not recommended public surface.
 
 ### Core Package and CLI
 
-| Module                | Compatibility symbol                                                                   | Canonical symbol                                                                      |
-| --------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `meshtastic.__init__` | `meshtastic.serial` (lazy module alias)                                                | third-party `serial` (pyserial) module                                                |
-| `meshtastic.__init__` | `fixme`                                                                                | `meshtastic.util.fixme`                                                               |
-| `meshtastic.__init__` | `publishingThread`                                                                     | `meshtastic._publishing.publishing_thread`                                            |
-| `meshtastic.__init__` | `REDACTED_TEXT`, `REDACTED_BYTES`, `DECODE_ERROR_KEY`                                  | `meshtastic._protocol_runtime` equivalents                                            |
-| `meshtastic.__init__` | `ResponseCallback`, `ResponseHandler`, `ProtobufFactory`, `OnReceive`, `KnownProtocol` | `meshtastic._protocol_runtime` equivalents                                            |
-| `meshtastic.__init__` | `protocols`                                                                            | `meshtastic._protocol_runtime.protocols`                                              |
-| `meshtastic.__main__` | `support_info()`                                                                       | `supportInfo()`                                                                       |
-| `meshtastic.__main__` | `export_config`                                                                        | `exportConfig`                                                                        |
-| `meshtastic.__main__` | `create_power_meter`                                                                   | `_create_power_meter`                                                                 |
-| `meshtastic.__main__` | `traverseConfig()`                                                                     | `meshtastic.cli.preference_runtime.traverse_config()`                                 |
-| `meshtastic.__main__` | `getPref()`                                                                            | `meshtastic.cli.preference_runtime.get_pref()`                                        |
-| `meshtastic.__main__` | `splitCompoundName()`                                                                  | `meshtastic.cli.preference_runtime.split_compound_name()`                             |
-| `meshtastic.__main__` | `setPref()`                                                                            | `meshtastic.cli.preference_runtime.set_pref()`                                        |
-| `meshtastic.__main__` | `printConfig()`                                                                        | `meshtastic.cli.config_io.print_config()`                                             |
-| `meshtastic.__main__` | `printAvailableConfigFields()`                                                         | `meshtastic.cli.config_io.print_available_config_fields()`                            |
-| `meshtastic.__main__` | `_PREFERENCE_FIELD_ALIASES` legacy keys                                                | canonical protobuf preference names                                                   |
-| `meshtastic.__main__` | `build_lockdown_auth()`                                                                | `meshtastic.lockdown.build_lockdown_auth()`                                           |
-| `meshtastic.__main__` | `read_lockdown_passphrase_file()`                                                      | `meshtastic.lockdown.read_lockdown_passphrase_file()`                                 |
-| `meshtastic.__main__` | `send_lockdown_auth()`                                                                 | `meshtastic.lockdown.send_lockdown_auth()`                                            |
-| `meshtastic.__main__` | `validate_lockdown_passphrase()`                                                       | `meshtastic.lockdown.validate_lockdown_passphrase()`                                  |
-| `meshtastic.__main__` | `BROADCAST_ADDR`, `LOCAL_ADDR`                                                         | `meshtastic._core_constants`                                                          |
-| `meshtastic.__main__` | legacy `cli.parser` imports (`add*Args`, `parse_cli_args`)                             | `meshtastic.cli.parser` equivalents                                                   |
-| `meshtastic.version`  | `get_active_version()`                                                                 | `getActiveVersion()`                                                                  |
-| `meshtastic.version`  | `PACKAGE_NAME`, `PROJECT_DISPLAY_NAME`                                                 | `meshtastic._branding.DISTRIBUTION_NAME`, `meshtastic._branding.PROJECT_DISPLAY_NAME` |
-| `meshtastic.test`     | `subscribe()`                                                                          | `subscribeToNodeUpdates()`                                                            |
-| `meshtastic.test`     | `_FallbackDotMap`                                                                      | `DotMap` (in-tree)                                                                    |
+| Module                | Compatibility symbol                                       | Canonical symbol                                                                      |
+| --------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `meshtastic.__init__` | `meshtastic.serial` (lazy module alias)                    | third-party `serial` (pyserial) module                                                |
+| `meshtastic.__init__` | `fixme`                                                    | `meshtastic.util.fixme`                                                               |
+| `meshtastic.__init__` | `publishingThread`                                         | `meshtastic._publishing.publishing_thread`                                            |
+| `meshtastic.__init__` | `REDACTED_TEXT`, `REDACTED_BYTES`                          | `meshtastic._protocol_runtime` equivalents                                            |
+| `meshtastic.__init__` | `DECODE_ERROR_KEY`                                         | `meshtastic._core_constants.DECODE_ERROR_KEY`                                         |
+| `meshtastic.__init__` | `ResponseCallback`, `ResponseHandler`                      | `meshtastic._response_types` equivalents                                              |
+| `meshtastic.__init__` | `ProtobufFactory`, `OnReceive`, `KnownProtocol`            | `meshtastic._protocol_runtime` equivalents                                            |
+| `meshtastic.__init__` | `protocols`                                                | `meshtastic._protocol_runtime.protocols`                                              |
+| `meshtastic.__main__` | `support_info()`                                           | `supportInfo()`                                                                       |
+| `meshtastic.__main__` | `export_config`                                            | `exportConfig`                                                                        |
+| `meshtastic.__main__` | `create_power_meter`                                       | `_create_power_meter`                                                                 |
+| `meshtastic.__main__` | `traverseConfig()`                                         | `meshtastic.cli.preference_runtime.traverse_config()`                                 |
+| `meshtastic.__main__` | `getPref()`                                                | `meshtastic.cli.preference_runtime.get_pref()`                                        |
+| `meshtastic.__main__` | `splitCompoundName()`                                      | `meshtastic.cli.preference_runtime.split_compound_name()`                             |
+| `meshtastic.__main__` | `setPref()`                                                | `meshtastic.cli.preference_runtime.set_pref()`                                        |
+| `meshtastic.__main__` | `printConfig()`                                            | `meshtastic.cli.config_io.print_config()`                                             |
+| `meshtastic.__main__` | `printAvailableConfigFields()`                             | `meshtastic.cli.config_io.print_available_config_fields()`                            |
+| `meshtastic.__main__` | `_PREFERENCE_FIELD_ALIASES` legacy keys                    | canonical protobuf preference names                                                   |
+| `meshtastic.__main__` | `build_lockdown_auth()`                                    | `meshtastic.lockdown.build_lockdown_auth()`                                           |
+| `meshtastic.__main__` | `read_lockdown_passphrase_file()`                          | `meshtastic.lockdown.read_lockdown_passphrase_file()`                                 |
+| `meshtastic.__main__` | `send_lockdown_auth()`                                     | `meshtastic.lockdown.send_lockdown_auth()`                                            |
+| `meshtastic.__main__` | `validate_lockdown_passphrase()`                           | `meshtastic.lockdown.validate_lockdown_passphrase()`                                  |
+| `meshtastic.__main__` | `BROADCAST_ADDR`, `LOCAL_ADDR`                             | `meshtastic._core_constants`                                                          |
+| `meshtastic.__main__` | legacy `cli.parser` imports (`add*Args`, `parse_cli_args`) | `meshtastic.cli.parser` equivalents                                                   |
+| `meshtastic.version`  | `get_active_version()`                                     | `getActiveVersion()`                                                                  |
+| `meshtastic.version`  | `PACKAGE_NAME`, `PROJECT_DISPLAY_NAME`                     | `meshtastic._branding.DISTRIBUTION_NAME`, `meshtastic._branding.PROJECT_DISPLAY_NAME` |
+| `meshtastic.test`     | `subscribe()`                                              | `subscribeToNodeUpdates()`                                                            |
+| `meshtastic.test`     | `_FallbackDotMap`                                          | `DotMap` (in-tree)                                                                    |
 
 `traverseConfig`, `getPref`, `setPref`, `splitCompoundName`, `printConfig`, and
 `printAvailableConfigFields` are historical public module-level names of
@@ -617,7 +621,11 @@ public names that are not aliases belong here.
 
 ### `meshtastic.util`
 
-`stripnl`, `channel_hash`, `generate_channel_hash`, `hexstr`, `ipstr`,
+`quoteBooleans`, `genPSK256`, `fromPSK`, `fromStr`, `toStr`, `pskToString`,
+`stripnl`, `fixme`, `FixmeError`, `ourExit`, `catchAndIgnore`, `findPorts`,
+`DotDict`, `Timeout`, `Acknowledgment`, `DeferredExecution`,
+`removeKeysFromDict`, `detectWindowsPort`, `messageToJson`, `toNodeNum`,
+`flagsToList`, `flagsFromList`, `channel_hash`, `generate_channel_hash`, `hexstr`, `ipstr`,
 `readnet_u16`, `convert_mac_addr`, `snake_to_camel`, `camel_to_snake`,
 `detect_supported_devices`, `detect_windows_needs_driver`,
 `eliminate_duplicate_port`, `is_windows11`, `get_unique_vendor_ids`,
@@ -651,10 +659,14 @@ in the BLE tables above.
 `meshtastic.__main__.main` and `meshtastic.__main__.common`, the
 `meshtastic.analysis.__main__` helpers (`get_pmon_raises`, `get_board_info`,
 `choose_power_column`, `create_argparser`, `create_dash`, `main`), the
-`meshtastic.slog.slog` module attributes `log_defs` and `log_regex`, and the
-`meshtastic.interface_proxy` module functions (`serve`, `bridge`,
-`run_tcp_proxy`, `run_single_endpoint`, `connect_upstream`,
-`parse_tcp_endpoint`, `validate_payload`, `frame`).
+`meshtastic.slog.slog` module attributes `log_defs` and `log_regex`.
+
+The experimental interface proxy supports its CLI, not an import-level API.
+Its implementation helpers live in `meshtastic.interface_proxy.server`
+(`serve`, `bridge`, `run_tcp_proxy`, `run_single_endpoint`),
+`meshtastic.interface_proxy.channels` (`connect_upstream`, `parse_tcp_endpoint`),
+and `meshtastic.interface_proxy.wire` (`validate_payload`, `frame`). These
+are internal functions, not package-root exports or stability commitments.
 
 ## Fresh configuration reads
 

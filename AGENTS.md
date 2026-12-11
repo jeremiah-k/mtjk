@@ -22,7 +22,9 @@ This document tracks coding standards and API refactoring decisions for the Mesh
 
 ### Internal Helpers (\_snake_case)
 
-- All internal methods and helpers should be prefixed with an underscore and use `snake_case` (e.g., `_send_packet`, `_handle_disconnect`).
+- Internal methods and helpers should use underscore-prefixed `snake_case`
+  (e.g., `_send_packet`, `_handle_disconnect`), subject to the internal
+  package exception below.
 - Module-level functions inside internal packages (`meshtastic/cli/*`,
   `meshtastic/*_runtime/*`, `meshtastic/interfaces/ble/*`) may be non-underscore
   `snake_case`: the module boundary is the privacy boundary.

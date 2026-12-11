@@ -604,8 +604,8 @@ def test_documented_tunnel_compat_aliases(
 
         tun._ip_to_node_id = MagicMock(return_value="!candidate")  # type: ignore[method-assign]
         assert tun._ipToNodeId(b"\x00\x00\x12\x34") == "!candidate"
-        tun._ip_to_node_id.assert_called_once()
+        tun._ip_to_node_id.assert_called_once_with(b"\x00\x00\x12\x34")
 
         tun._node_num_to_ip = MagicMock(return_value="10.0.0.1")  # type: ignore[method-assign]
         assert tun._nodeNumToIp(0x1234) == "10.0.0.1"
-        tun._node_num_to_ip.assert_called_once()
+        tun._node_num_to_ip.assert_called_once_with(0x1234)
