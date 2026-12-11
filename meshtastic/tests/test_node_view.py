@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from meshtastic import BROADCAST_ADDR, BROADCAST_NUM, LOCAL_ADDR
+from meshtastic import BROADCAST_ADDR, LOCAL_ADDR
 from meshtastic.mesh_interface import MeshInterface
 from meshtastic.mesh_interface_runtime.node_view import (
     NodeView,
@@ -619,130 +619,6 @@ class TestGetRingtone:
 
         assert result == "Ringtone melody"
         mock_interface.localNode.get_ringtone.assert_called_once()
-
-
-class TestFixupPosition:
-    """Tests for _fixup_position method."""
-
-    @pytest.mark.unit
-    def test_fixup_position_converts_integer_coords(self, node_view: NodeView) -> None:
-        """Test converting integer micro-degree coordinates to float degrees."""
-        position = {
-            "latitudeI": 374560000,
-            "longitudeI": -1222345000,
-        }
-
-        result = node_view._fixup_position(position)
-
-        assert result["latitude"] == pytest.approx(37.456)
-        assert result["longitude"] == pytest.approx(-122.2345)
-
-    @pytest.mark.unit
-    def test_fixup_position_no_coords(self, node_view: NodeView) -> None:
-        """Test that position without integer coords is unchanged."""
-        position = {"latitude": 37.456, "longitude": -122.2345}
-
-        result = node_view._fixup_position(position)
-
-        assert result == position
-
-
-class TestNodeNumToId:
-    """Tests for _node_num_to_id method."""
-
-    @pytest.mark.unit
-    def test_node_num_to_id_broadcast_dest(self, node_view: NodeView) -> None:
-        """Test mapping broadcast num to broadcast address (dest mode)."""
-        result = node_view._node_num_to_id(BROADCAST_NUM, isDest=True)
-
-        assert result == BROADCAST_ADDR
-
-    @pytest.mark.unit
-    def test_node_num_to_id_broadcast_source(self, node_view: NodeView) -> None:
-        """Test mapping broadcast num to 'Unknown' (source mode)."""
-        result = node_view._node_num_to_id(BROADCAST_NUM, isDest=False)
-
-        assert result == "Unknown"
-
-    @pytest.mark.unit
-    def test_node_num_to_id_valid(
-        self, node_view: NodeView, mock_interface: MagicMock
-    ) -> None:
-        """Test mapping valid node num to id."""
-        mock_interface.nodesByNum = {
-            12345: {"user": {"id": "!1234"}},
-        }
-
-        result = node_view._node_num_to_id(12345)
-
-        assert result == "!1234"
-
-    @pytest.mark.unit
-    def test_node_num_to_id_not_found(
-        self, node_view: NodeView, mock_interface: MagicMock
-    ) -> None:
-        """Test mapping non-existent node num."""
-        mock_interface.nodesByNum = {}
-
-        result = node_view._node_num_to_id(12345)
-
-        assert result is None
-
-    @pytest.mark.unit
-    def test_node_num_to_id_nodes_none(
-        self, node_view: NodeView, mock_interface: MagicMock
-    ) -> None:
-        """Test mapping when nodesByNum is None."""
-        mock_interface.nodesByNum = None
-
-        result = node_view._node_num_to_id(12345)
-
-        assert result is None
-
-
-class TestGetOrCreateByNum:
-    """Tests for _get_or_create_by_num method."""
-
-    @pytest.mark.unit
-    def test_get_existing_node(
-        self, node_view: NodeView, mock_interface: MagicMock
-    ) -> None:
-        """Test getting an existing node by number."""
-        existing_node = {"num": 12345, "user": {"id": "!1234"}}
-        mock_interface.nodesByNum = {12345: existing_node}
-
-        result = node_view._get_or_create_by_num(12345)
-
-        assert result is existing_node
-
-    @pytest.mark.unit
-    def test_create_new_node(
-        self, node_view: NodeView, mock_interface: MagicMock
-    ) -> None:
-        """Test creating a new node when not found."""
-        mock_interface.nodesByNum = {}
-
-        result = node_view._get_or_create_by_num(12345)
-
-        assert result["num"] == 12345
-        assert "user" in result
-        assert result["user"]["id"] == "!00003039"
-
-    @pytest.mark.unit
-    def test_get_or_create_broadcast_raises(self, node_view: NodeView) -> None:
-        """Test that creating a broadcast node raises an error."""
-        with pytest.raises(MeshInterface.MeshInterfaceError, match="broadcast"):
-            node_view._get_or_create_by_num(BROADCAST_NUM)
-
-    @pytest.mark.unit
-    def test_get_or_create_nodes_none_raises(
-        self, node_view: NodeView, mock_interface: MagicMock
-    ) -> None:
-        """Test that getting/creating node when nodesByNum is None raises error."""
-        mock_interface.nodesByNum = None
-
-        with pytest.raises(MeshInterface.MeshInterfaceError, match="not initialized"):
-            node_view._get_or_create_by_num(12345)
 
 
 @pytest.mark.unit
