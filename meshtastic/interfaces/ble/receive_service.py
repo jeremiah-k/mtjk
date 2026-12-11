@@ -16,7 +16,6 @@ from meshtastic.interfaces.ble.compat_adapter import (
     _get_declared_member,
     _iter_declared_members,
     _load_runtime_module,
-    _resolve_declared_callable,
 )
 from meshtastic.interfaces.ble.constants import (
     ERROR_READING_BLE,
@@ -130,16 +129,6 @@ class BLEReceiveRecoveryController:
             self._dispatching_iface_receive_hooks.value = hooks
         return hooks
 
-    @staticmethod
-    def _resolve_private_public_callable(
-        owner: object,
-        *,
-        private_name: str,
-        public_name: str,
-    ) -> Callable[..., object] | None:
-        """Resolve declared private/public hook names in precedence order."""
-        return _resolve_declared_callable(owner, private_name, public_name)
-
     def _get_lifecycle_controller(self) -> object | None:
         """Return lifecycle controller when available on the bound interface."""
         get_lifecycle_controller_fn = _get_declared_callable(
@@ -163,10 +152,8 @@ class BLEReceiveRecoveryController:
         """Return strict ever-connected state for receive-loop behavior."""
         lifecycle_controller = self._get_lifecycle_controller()
         if lifecycle_controller is not None:
-            has_ever_connected_session_fn = self._resolve_private_public_callable(
-                lifecycle_controller,
-                private_name="_has_ever_connected_session",
-                public_name="has_ever_connected_session",
+            has_ever_connected_session_fn = _get_declared_callable(
+                lifecycle_controller, "_has_ever_connected_session"
             )
             if has_ever_connected_session_fn is not None:
                 try:
@@ -243,10 +230,8 @@ class BLEReceiveRecoveryController:
         """Return whether receive-loop behavior should treat the interface as closing."""
         lifecycle_controller = self._get_lifecycle_controller()
         if lifecycle_controller is not None:
-            is_connection_closing_fn = self._resolve_private_public_callable(
-                lifecycle_controller,
-                private_name="_is_connection_closing",
-                public_name="is_connection_closing",
+            is_connection_closing_fn = _get_declared_callable(
+                lifecycle_controller, "_is_connection_closing"
             )
             if is_connection_closing_fn is not None:
                 try:
@@ -276,10 +261,8 @@ class BLEReceiveRecoveryController:
         event_name: str,
         timeout: float | None,
     ) -> bool:
-        """Wait for a coordinator event using compatibility dispatch."""
-        wait_for_event = _resolve_declared_callable(
-            coordinator, "wait_for_event", "_wait_for_event"
-        )
+        """Wait for a declared coordinator event."""
+        wait_for_event = _get_declared_callable(coordinator, "_wait_for_event")
         if wait_for_event is not None:
             result = wait_for_event(event_name, timeout=timeout)
             return result if isinstance(result, bool) else False
@@ -294,9 +277,9 @@ class BLEReceiveRecoveryController:
         coordinator: "ThreadCoordinator",
         event_name: str,
     ) -> bool:
-        """Check and clear a coordinator event using compatibility dispatch."""
-        check_and_clear_event = _resolve_declared_callable(
-            coordinator, "check_and_clear_event", "_check_and_clear_event"
+        """Check and clear a declared coordinator event."""
+        check_and_clear_event = _get_declared_callable(
+            coordinator, "_check_and_clear_event"
         )
         if check_and_clear_event is not None:
             result = check_and_clear_event(event_name)
@@ -307,16 +290,12 @@ class BLEReceiveRecoveryController:
     def _coordinator_clear_event(
         coordinator: "ThreadCoordinator", event_name: str
     ) -> None:
-        """Clear a coordinator event using compatibility dispatch."""
-        clear_events = _resolve_declared_callable(
-            coordinator, "clear_events", "_clear_events"
-        )
+        """Clear a declared coordinator event."""
+        clear_events = _get_declared_callable(coordinator, "_clear_events")
         if clear_events is not None:
             clear_events(event_name)
             return
-        clear_event = _resolve_declared_callable(
-            coordinator, "clear_event", "_clear_event"
-        )
+        clear_event = _get_declared_callable(coordinator, "_clear_event")
         if clear_event is not None:
             clear_event(event_name)
 
@@ -338,10 +317,8 @@ class BLEReceiveRecoveryController:
             return result if isinstance(result, bool) else False
         lifecycle_controller = self._get_lifecycle_controller()
         if lifecycle_controller is not None:
-            should_run_receive_loop_fn = self._resolve_private_public_callable(
-                lifecycle_controller,
-                private_name="_should_run_receive_loop",
-                public_name="should_run_receive_loop",
+            should_run_receive_loop_fn = _get_declared_callable(
+                lifecycle_controller, "_should_run_receive_loop"
             )
             if should_run_receive_loop_fn is not None:
                 try:
@@ -366,10 +343,8 @@ class BLEReceiveRecoveryController:
             return
         lifecycle_controller = self._get_lifecycle_controller()
         if lifecycle_controller is not None:
-            set_receive_wanted_fn = self._resolve_private_public_callable(
-                lifecycle_controller,
-                private_name="_set_receive_wanted",
-                public_name="set_receive_wanted",
+            set_receive_wanted_fn = _get_declared_callable(
+                lifecycle_controller, "_set_receive_wanted"
             )
             if set_receive_wanted_fn is not None:
                 set_receive_wanted_fn(want_receive=want_receive)
@@ -400,10 +375,8 @@ class BLEReceiveRecoveryController:
             return result if isinstance(result, bool) else False
         lifecycle_controller = self._get_lifecycle_controller()
         if lifecycle_controller is not None:
-            handle_disconnect_fn = self._resolve_private_public_callable(
-                lifecycle_controller,
-                private_name="_handle_disconnect",
-                public_name="handle_disconnect",
+            handle_disconnect_fn = _get_declared_callable(
+                lifecycle_controller, "_handle_disconnect"
             )
             if handle_disconnect_fn is None:
                 return False
@@ -432,10 +405,8 @@ class BLEReceiveRecoveryController:
             return
         lifecycle_controller = self._get_lifecycle_controller()
         if lifecycle_controller is not None:
-            start_receive_thread_fn = self._resolve_private_public_callable(
-                lifecycle_controller,
-                private_name="_start_receive_thread",
-                public_name="start_receive_thread",
+            start_receive_thread_fn = _get_declared_callable(
+                lifecycle_controller, "_start_receive_thread"
             )
             if start_receive_thread_fn is None:
                 return
@@ -456,11 +427,7 @@ class BLEReceiveRecoveryController:
         interface_mod = _load_runtime_module(_INTERFACE_MODULE_NAME)
         lifecycle_controller = self._get_lifecycle_controller()
         if lifecycle_controller is not None:
-            close_fn = self._resolve_private_public_callable(
-                lifecycle_controller,
-                private_name="_close",
-                public_name="close",
-            )
+            close_fn = _get_declared_callable(lifecycle_controller, "_close")
             if close_fn is not None:
                 close_fn(
                     management_shutdown_wait_timeout=(
