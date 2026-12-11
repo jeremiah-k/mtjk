@@ -961,18 +961,15 @@ class TestSetUrlTransactionCoordinator:
         assert all(record.exc_info is None for record in coordinator_records)
 
     @pytest.mark.unit
-    def test_replace_all_logs_distinguish_write_from_reconnect(
+    def test_replace_all_logs_distinguish_write_from_recovery(
         self,
         mock_local_node_with_reconnect: MagicMock,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        """Replace-all logs separate the failed write from the failed reconnect."""
+        """Replace-all logs identify write and recovery failures independently."""
         mock_local_node_with_reconnect.channels = [
             _make_channel(0, channel_pb2.Channel.Role.PRIMARY, "old"),
         ]
-        mock_iface = mock_local_node_with_reconnect.iface
-        mock_iface.isConnected.clear()
-
         channel_set = apponly_pb2.ChannelSet()
         settings = channel_set.settings.add()
         settings.name = "new"
@@ -1001,22 +998,29 @@ class TestSetUrlTransactionCoordinator:
         coordinator._execution_engine.execute_replace_all = _fail_once  # type: ignore[method-assign]
 
         with (
-            patch("meshtastic.node_runtime.seturl.coordinator.time.sleep"),
-            caplog.at_level(logging.WARNING),
+            patch.object(
+                coordinator,
+                "_reconnect_and_compute_remaining_impl",
+                side_effect=ValueError("config reload diagnostic deadbeef"),
+            ),
+            caplog.at_level(logging.DEBUG),
             pytest.raises(RuntimeError, match="transport disconnect"),
         ):
             coordinator._apply_replace_all()
 
-        text = caplog.text
-        assert "failure_kind=write" in text
-        assert "failure_kind=reconnect" in text
-        assert "exception=RuntimeError" in text
-        assert "transport disconnect" not in text
-        assert "deadbeef" not in text.lower()
         coordinator_records = [
             record
             for record in caplog.records
             if record.name.endswith("seturl.coordinator")
         ]
-        assert coordinator_records
+        messages = [record.getMessage() for record in coordinator_records]
+        writes = [message for message in messages if "failure_kind=write" in message]
+        recoveries = [
+            message for message in messages if "failure_kind=resume" in message
+        ]
+        assert writes and all("exception=RuntimeError" in message for message in writes)
+        assert any("exception=ValueError" in message for message in recoveries)
+        assert all("exception=RuntimeError" not in message for message in recoveries)
+        assert "transport disconnect" not in caplog.text
+        assert "deadbeef" not in caplog.text.lower()
         assert all(record.exc_info is None for record in coordinator_records)

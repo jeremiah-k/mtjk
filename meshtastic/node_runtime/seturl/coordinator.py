@@ -310,10 +310,10 @@ class _SetUrlTransactionCoordinator:
         """
         try:
             return self._reconnect_and_compute_remaining_impl(plan, failure_stage)
-        except Exception:
+        except Exception as exc:
             logger.debug(
-                "Reconnect/compute-remaining failed; ignoring diagnostic error.",
-                exc_info=True,
+                "Replace-all recovery raised (failure_kind=resume); exception=%s",
+                type(exc).__name__,
             )
             return None
 
@@ -454,8 +454,8 @@ class _SetUrlTransactionCoordinator:
             return (remaining_indices, lora_needed)
 
         logger.error(
-            "Replace-all resume failed (failure_kind=reconnect) after %d "
-            "reconnect sub-attempt(s); transport did not stabilize.",
+            "Replace-all recovery failed (failure_kind=resume) after %d "
+            "sub-attempt(s); device state could not be reloaded reliably.",
             RESUME_RECONNECT_SUB_ATTEMPTS,
         )
         return None
@@ -600,10 +600,8 @@ class _SetUrlTransactionCoordinator:
                 )
                 if resume_result is None:
                     logger.error(
-                        "Could not reconnect after replace-all failure "
-                        "(failure_kind=reconnect); cannot attempt resume. "
-                        "exception=%s",
-                        type(exc).__name__,
+                        "Could not recover device state after replace-all failure "
+                        "(failure_kind=resume); cannot resume the write sequence.",
                     )
                     break
                 remaining_indices, lora_needed = resume_result
