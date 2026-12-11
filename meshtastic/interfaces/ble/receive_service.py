@@ -203,21 +203,6 @@ class BLEReceiveRecoveryController:
             return raw_value
         return False
 
-    @staticmethod
-    def _call_bool_hook(
-        hook: Callable[..., object], *args: object, **kwargs: object
-    ) -> bool:
-        """Call a hook and return True only if result is a real bool True."""
-        try:
-            result = hook(*args, **kwargs)
-        except Exception:  # noqa: BLE001 - compatibility probe falls back
-            _log_ble_failure(
-                _BLEFailureDisposition.COMPATIBILITY_FALLBACK,
-                "BLE compatibility boolean hook failed",
-            )
-            return False
-        return result if isinstance(result, bool) else False
-
     def _probe_connection_closing_compat(self) -> bool:
         """Return best-effort compatibility closing state without holding session lock."""
         iface = self._iface

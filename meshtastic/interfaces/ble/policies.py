@@ -4,7 +4,6 @@ import random
 from typing import Any, Callable, Protocol
 
 from meshtastic.interfaces.ble.constants import BLEConfig
-from meshtastic.interfaces.ble.utils import _sleep
 
 RETRY_BACKOFF = 1.5
 RETRY_JITTER_RATIO = 0.1
@@ -210,20 +209,6 @@ class ReconnectPolicy:
             The count of attempts that have been made.
         """
         return self._attempt_count
-
-    def _sleep_with_backoff(self, attempt: int) -> None:
-        """Sleep for the policy's jittered exponential-backoff delay.
-
-        Parameters
-        ----------
-        attempt : int
-            Zero-based attempt index used to compute the delay.
-
-        Returns
-        -------
-        None
-        """
-        _sleep(self._get_delay(attempt))
 
 
 class _PolicyDescriptor:

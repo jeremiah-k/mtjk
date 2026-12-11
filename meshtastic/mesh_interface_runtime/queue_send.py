@@ -637,10 +637,6 @@ class _QueueSendRuntime:
             queue_status.mesh_packet_id,
         )
 
-    def record_queue_status(self, queue_status: mesh_pb2.QueueStatus) -> None:
-        """Persist latest queue status update."""
-        self._record_queue_status(queue_status)
-
     def _correlate_queue_status_reply(self, queue_status: mesh_pb2.QueueStatus) -> None:
         """Correlate ACKs atomically; bound unmatched packet-ID tombstones."""
         packet_id = queue_status.mesh_packet_id
@@ -713,10 +709,6 @@ class _QueueSendRuntime:
             tombstones.pop(packet_id, None)
             if queue.get(packet_id) is False:
                 queue.pop(packet_id, None)
-
-    def correlate_queue_status_reply(self, queue_status: mesh_pb2.QueueStatus) -> None:
-        """Correlate queue status mesh_packet_id replies to pending entries."""
-        self._correlate_queue_status_reply(queue_status)
 
     def _handle_queue_status_from_radio(
         self, queue_status: mesh_pb2.QueueStatus

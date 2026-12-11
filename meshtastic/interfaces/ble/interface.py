@@ -1655,58 +1655,9 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
             command,
         )
 
-    def _begin_management_operation_locked(self) -> None:
-        """Record management operation via collaborator."""
-        with self._management_lock:
-            self._get_management_command_handler().begin_management_operation_locked()
-
     def _finish_management_operation(self) -> None:
         """Mark completion of management operation via collaborator."""
         self._get_management_command_handler().finish_management_operation()
-
-    def _validate_management_await_timeout(self, await_timeout: object) -> float:
-        """Validate and return a bounded await timeout for management operations.
-
-        Parameters
-        ----------
-        await_timeout : object
-            Timeout value to validate; must be a finite positive real number.
-
-        Returns
-        -------
-        float
-            The validated timeout as a float.
-
-        Raises
-        ------
-        BLEInterface.BLEError
-            If `await_timeout` is None, a boolean, non-numeric, non-finite,
-            zero, or negative.
-        """
-        return self._get_management_command_handler().validate_management_await_timeout(
-            await_timeout
-        )
-
-    def _validate_trust_timeout(self, timeout: object) -> float:
-        """Validate and return a bounded timeout for `trust()`.
-
-        Parameters
-        ----------
-        timeout : object
-            Timeout value to validate; must be a finite positive real number.
-
-        Returns
-        -------
-        float
-            The validated timeout as a float.
-
-        Raises
-        ------
-        BLEInterface.BLEError
-            If `timeout` is a boolean, non-numeric, non-finite, zero, or
-            negative.
-        """
-        return self._get_management_command_handler().validate_trust_timeout(timeout)
 
     def _validate_connect_timeout_override(
         self,
