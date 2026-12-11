@@ -884,6 +884,47 @@ unchanged) and across both BLE suites (root 1042 passed, library 844 passed).
 Units 2 and 3 (interface-side dispatch, connection-side dispatch and aliases)
 remain, and the hardware smoke gate is still open.
 
+### Unit 2 and unit 3 requirements (surveyed 2026-12-10)
+
+**Unit 2 — interface-side dispatch.** `BLEInterface._compat_dispatch_callable`
+takes `public_name`, `legacy_name`, `fallback_attr_name`, `error_message`, `args`
+and `kwargs`, resolves the first declared callable in that order, and raises
+`AttributeError(error_message)` when none resolves; `_compat_get_bool_member`
+probes each name in order, logs and continues on a raising callable, and raises
+the same error when no bool resolves. Collapsing them means a single canonical
+name plus the unchanged `error_message` and probe-logging behavior. Two
+wrappers carry signature fallbacks that must survive: `_establish_connection`
+retries without `emit_connected_side_effects`, and
+`_client_manager_safe_close_client` retries without `disconnect_timeout`, both
+on an unexpected-keyword `TypeError`.
+
+Ten call sites resolve a collaborator member: `discover_devices`,
+`is_connected`, `check_existing_client`, `establish_connection` (twice),
+`safe_close_client` (twice), `update_client_reference`, `should_retry` and
+`get_delay`. Production declares the underscore spelling for each; the
+`BLEStateManager` public aliases stay as documented `INTERNAL_COMPAT` entries
+while the resolution targets the underscore member.
+
+About ten tests in `tests/test_ble_interface_coverage.py` (roughly lines
+1603–1760) assert the public-over-legacy preference, the legacy fallback, the
+fallback attribute and the not-found error; they pin the removed contract and
+must be deleted or rewritten to the canonical one. Doubles that would need
+migration: the retry-policy `get_delay` in
+`tests/test_ble_interface_receive_runtime.py:107` and any state-manager double
+reached through `_state_manager_is_connected` that declares only `is_connected`.
+
+**Unit 3 — connection-side dispatch.** `_dispatch_public_or_underscore` adds
+`prefer_instance_type` (which *requires* the public member on real collaborator
+types), `call_member`, `underscore_attr_type` and `default_if_missing`; its
+eleven call sites cover the validator, state manager, thread coordinator and
+client manager. Collapsing it means one canonical name per collaborator,
+deleting the seven alias methods
+(`validate_connection_request`, `check_existing_client`, `create_client`,
+`connect_client`, `update_client_reference`, `safe_close_client`,
+`establish_connection`) and migrating the doubles that declare only the public
+spelling (`create_client` ×3, `get_delay` ×1, `set_event` ×2 and the
+state-manager spellings).
+
 ### Task 14: collapse the dispatch layer in production code
 
 **Review:** per-task — concurrency
