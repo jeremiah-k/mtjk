@@ -5,6 +5,9 @@ This is a dated audit record (2026-11-06) of the long-lived runtime owners in
 concurrency owners across the BLE runner, thread coordinator, BLE reconnect
 worker, TCP reconnect, and mesh TX queue.
 
+Module paths below are as of 2026-11-06; several referenced modules have since
+been renamed or removed.
+
 Status: **recorded (2026-11-06)** — sections A–E describe the changes in
 [#756](https://github.com/jeremiah-k/mtjk/pull/756) (BLE runner and thread
 coordinator), [#757](https://github.com/jeremiah-k/mtjk/pull/757) (BLE
