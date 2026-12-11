@@ -2364,7 +2364,7 @@ class TestLifecyclePrimitivesEdgeCases:
         """Test _DisconnectPlan is frozen/immutable."""
         plan = _DisconnectPlan(early_return=True)
         with pytest.raises(AttributeError):
-            plan.early_return = False  # type: ignore
+            plan.early_return = False  # type: ignore[misc]
 
     def test_ownership_snapshot_immutability(self) -> None:
         """Test _OwnershipSnapshot is frozen/immutable."""
@@ -2375,7 +2375,7 @@ class TestLifecyclePrimitivesEdgeCases:
             prior_ever_connected=True,
         )
         with pytest.raises(AttributeError):
-            snapshot.still_owned = False  # type: ignore
+            snapshot.still_owned = False  # type: ignore[misc]
 
     def test_error_access_non_callable_hook(self, mock_iface: MagicMock) -> None:
         """Test _LifecycleErrorAccess with non-callable hook."""
