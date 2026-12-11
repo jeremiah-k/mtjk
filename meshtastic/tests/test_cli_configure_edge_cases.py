@@ -1070,6 +1070,81 @@ def test_configure_export_restricts_existing_file_permissions(tmp_path: Path) ->
     assert stat.S_IMODE(export_path.stat().st_mode) == config_io.EXPORT_FILE_MODE
 
 
+def _export_context(export_config: str) -> CliContext:
+    """Build a local export command context for one destination path."""
+    return CliContext(
+        interface=cast(MeshInterface, MagicMock()),
+        args=argparse.Namespace(
+            set=None,
+            configure=None,
+            export_config=export_config,
+            dest="^local",
+        ),
+        get_node_kwargs={},
+        outcome=ActionOutcome(),
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.skipif(not hasattr(os, "symlink"), reason="requires symbolic links")
+def test_configure_export_rejects_symbolic_link_destination(tmp_path: Path) -> None:
+    """A symbolic-link destination is refused instead of swapped out whole."""
+    target = tmp_path / "real-config.yaml"
+    target.write_text("stale: true\n", encoding="utf-8")
+    link = tmp_path / "linked-config.yaml"
+    link.symlink_to(target.name)
+    exits: list[str] = []
+
+    def recording_exit(message: str, return_value: int = 1) -> None:
+        exits.append(message)
+        raise SystemExit(return_value)
+
+    cli_print = MagicMock()
+    hooks = _action_hooks(
+        export_config=MagicMock(return_value="config: true\n"),
+        cli_exit=cast(CliExit, recording_exit),
+        cli_print=cli_print,
+    )
+
+    with pytest.raises(SystemExit):
+        configure_actions._handle_configure_actions(_export_context(str(link)), hooks)
+
+    assert any("symbolic link" in message for message in exits)
+    assert any("Failed to write config file" in message for message in exits)
+    assert target.read_text(encoding="utf-8") == "stale: true\n"
+    assert link.is_symlink()
+    cli_print.assert_not_called()
+
+
+@pytest.mark.unit
+def test_configure_export_rejects_directory_destination(tmp_path: Path) -> None:
+    """A directory destination is refused with the export error prefix."""
+    directory = tmp_path / "exported"
+    directory.mkdir()
+    exits: list[str] = []
+
+    def recording_exit(message: str, return_value: int = 1) -> None:
+        exits.append(message)
+        raise SystemExit(return_value)
+
+    cli_print = MagicMock()
+    hooks = _action_hooks(
+        export_config=MagicMock(return_value="config: true\n"),
+        cli_exit=cast(CliExit, recording_exit),
+        cli_print=cli_print,
+    )
+
+    with pytest.raises(SystemExit):
+        configure_actions._handle_configure_actions(
+            _export_context(str(directory)), hooks
+        )
+
+    assert any("not a regular file" in message for message in exits)
+    assert any("Failed to write config file" in message for message in exits)
+    assert [entry.name for entry in tmp_path.iterdir()] == ["exported"]
+    cli_print.assert_not_called()
+
+
 @pytest.mark.unit
 def test_channel_url_match_requires_loaded_lora_state() -> None:
     """Channel URL short-circuit comparison should reject unloaded LoRa state."""

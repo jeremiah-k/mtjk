@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 from collections.abc import Callable, Iterator, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from typing import Any, NoReturn, Protocol, cast
@@ -896,10 +897,42 @@ def _profile_to_configuration(
 
 EXPORT_FILE_MODE: int = 0o600
 
+# Temporary export staging files live beside their destination under this
+# prefix, so the destination only ever holds fully written contents.
+EXPORT_TEMP_PREFIX = "meshtastic-export-"
+
 # Module-owned filesystem seams keep fault-injection tests from monkeypatching
 # process-wide ``os`` functions while preserving the real file-descriptor path.
 _os_fdopen = os.fdopen
 _os_close = os.close
+_os_replace = os.replace
+_os_unlink = os.unlink
+_mkstemp = tempfile.mkstemp
+
+
+def _reject_unsupported_destination(export_path: str, cli_exit: CliExit) -> None:
+    """Refuse destinations whose replacement would not behave like a file write.
+
+    ``os.replace`` swaps the destination itself rather than writing through
+    it, so a symbolic link would be replaced instead of the file it points
+    to, and a non-regular destination (directory, FIFO, device) cannot hold
+    the staged regular file at all. Both are rejected before any staging
+    starts.
+    """
+    if os.path.islink(export_path):
+        _terminate_cli(
+            cli_exit,
+            f"ERROR: Failed to write config file: {export_path} is a symbolic "
+            "link; exports replace regular files only.",
+            1,
+        )
+    if os.path.exists(export_path) and not os.path.isfile(export_path):
+        _terminate_cli(
+            cli_exit,
+            f"ERROR: Failed to write config file: {export_path} is not a regular "
+            "file; exports replace regular files only.",
+            1,
+        )
 
 
 def _write_export_file(
@@ -907,27 +940,43 @@ def _write_export_file(
 ) -> None:
     """Write one export payload with owner-only file permissions.
 
-    ``os.open(..., mode=...)`` does not alter an existing file's mode, so the
-    descriptor is tightened with ``fchmod`` before writing: exports may carry
-    private and administrative keys.
+    The contents are staged in a unique owner-only temporary file beside the
+    destination and moved into place with ``os.replace`` only after the staging
+    file is fully written and closed, so a failed write leaves the previous
+    export untouched. The staging file is owner-only from creation, so the
+    replacement tightens a permissive destination without a window in which
+    the contents are readable by others.
+
+    Successful replacement changes the destination's inode: other hard links
+    keep referring to the prior file. Atomic visibility at the destination is
+    not a power-loss guarantee; staged bytes can still be lost if the system
+    loses power before they reach stable storage.
     """
     data = payload.encode("utf-8") if isinstance(payload, str) else payload
     try:
-        descriptor = os.open(
-            export_path,
-            os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
-            EXPORT_FILE_MODE,
+        _reject_unsupported_destination(export_path, cli_exit)
+        descriptor, staging_path = _mkstemp(
+            prefix=EXPORT_TEMP_PREFIX,
+            dir=os.path.dirname(export_path) or ".",
         )
+        replaced = False
         try:
-            fchmod = getattr(os, "fchmod", None)
-            if callable(fchmod):
-                fchmod(descriptor, EXPORT_FILE_MODE)
-            with _os_fdopen(descriptor, "wb") as output_file:
+            with _os_fdopen(descriptor, "wb") as staging_file:
                 descriptor = -1
-                output_file.write(data)
+                staging_file.write(data)
+                staging_file.flush()
+            _os_replace(staging_path, export_path)
+            replaced = True
         finally:
             if descriptor >= 0:
                 _os_close(descriptor)
+            if not replaced:
+                try:
+                    _os_unlink(staging_path)
+                except OSError:
+                    # The primary failure already terminates the CLI, so a
+                    # stale staging file must not mask that message.
+                    pass
     except OSError as exc:
         _terminate_cli(cli_exit, f"ERROR: Failed to write config file: {exc}", 1)
 
