@@ -17,11 +17,11 @@ without explicit approval. Dead/unreferenced members are reported, not deleted.
 
 ## 0. Corrections applied after recheck
 
-| Original claim                                                                                | Verified reality on `c1dc9fdf`                                                                                                                                                                                                                                                                                                                                                                                              |
-| --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Six documented tunnel aliases carry no `COMPAT_*` marker                                      | **Wrong.** Two block markers cover all seven: `tunnel.py:205` (the three instance attributes) and `tunnel.py:629` (`_shouldFilterPacket`, `_ipToNodeId`, `_nodeNumToIp`, `sendPacket`). Their scope text is generic; five of the seven aliases have no test reference.                                                                                                                                                      |
-| 49 `_dispatch_public_or_underscore` resolver sites across three modules                       | **Wrong.** `connection.py` defines the resolver once and calls it **11** times. `interface.py` uses two different helpers (`_compat_dispatch_callable`, `_compat_get_bool_member`, 10 public/legacy pairs) and `receive_service.py` a third (`_resolve_private_public_callable`, 7 sites) — 28 resolution sites in total, plus 7 dual-name alias methods in `connection.py` and 8 marked compat wrappers in `interface.py`. |
-| `mark_ack_nak_handler` is the only writer of `_ack_nak_handlers`, so the dict is always empty | **Wrong.** `_register_response_handler` writes it (`request_wait.py:198,200`); readers at `:764,786`. `mark_ack_nak_handler` is a _second, unused_ writer — evaluate the wrapper, keep the state and its readers.                                                                                                                                                                                                           |
+| Original claim                                                                                | Verified reality on `c1dc9fdf`                                                                                                                                                                                                                                                                                                                                                                                                       |
+| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Six documented tunnel aliases carry no `COMPAT_*` marker                                      | **Wrong.** Two block markers cover all seven: `tunnel.py:205` (the three instance attributes) and `tunnel.py:629` (`_shouldFilterPacket`, `_ipToNodeId`, `_nodeNumToIp`, `sendPacket`). Their scope text is generic; five of the seven aliases have no test reference.                                                                                                                                                               |
+| 49 `_dispatch_public_or_underscore` resolver sites across three modules                       | **Wrong.** `connection.py` defines the resolver once and calls it **11** times. `interface.py` uses two different helpers (`_compat_dispatch_callable`, `_compat_get_bool_member`, 10 public/legacy pairs) and `receive_service.py` a third (`_resolve_private_public_callable`, 7 sites) — 28 call sites for those named helpers, plus 7 dual-name alias methods in `connection.py` and 8 marked compat wrappers in `interface.py`. |
+| `mark_ack_nak_handler` is the only writer of `_ack_nak_handlers`, so the dict is always empty | **Wrong.** `_register_response_handler` writes it (`request_wait.py:198,200`); readers at `:764,786`. `mark_ack_nak_handler` is a _second, unused_ writer — evaluate the wrapper, keep the state and its readers.                                                                                                                                                                                                                    |
 
 Method fix that produced the first correction: the first marker pass resolved
 only the symbol immediately after a marker, so block markers and docstring
@@ -64,8 +64,7 @@ Environment notes (not repo defects):
 
 All maintained gates are green and the documented invariants hold (§4). The
 findings are **consistency, inventory, dead-code, suppression-hygiene and
-documentation-drift** issues — the class of debt that is cheap to fix now and
-expensive after an upstream drop-in. No confirmed runtime defect was found. The
+documentation-drift** issues. No confirmed runtime defect was found. The
 closest things are a diagnostics gap that loses _context_ (not the exception,
 which propagates and is logged with a traceback at the CLI boundary) and several
 weak-test patterns.
@@ -75,7 +74,7 @@ weak-test patterns.
 | High     | 5     | compat inventory ↔ code drift (A1–A4), BLE dual-name layer (B1)                                                                                     |
 | Medium   | 11    | unreferenced/test-only members (B2–B4), suppression + assertion hygiene (C1–C6), setURL diagnostics (D1), stale policy doc (F1), CI name drift (F2) |
 | Low      | 16    | mechanical consistency (E1–E6), doc/config nits (F3–F6), repo hygiene (G1–G6)                                                                       |
-| Info     | 1     | pinned upstream comparison: no breaking gaps, 9 upstream public names mtjk lacks (§5)                                                               |
+| Info     | 1     | pinned API comparison: eight names and one CLI flag absent from mtjk (§5)                                                                           |
 
 ---
 
@@ -180,29 +179,13 @@ internal warn-once state. Either the policy text or the markers must move.
 
 **B1 — Undocumented dual-name collaborator layer (inventory corrected).** The
 layer exists so test doubles may implement either a public or an
-underscore-prefixed collaborator method. Its real size:
+underscore-prefixed collaborator method.
 
-| Module                                           | Resolution sites | How                                                                                                        |
-| ------------------------------------------------ | ---------------- | ---------------------------------------------------------------------------------------------------------- |
-| `interfaces/ble/interface.py`                    | 25               | `_compat_dispatch_callable` / `_compat_get_bool_member` (10) plus direct `_resolve_declared_callable` (15) |
-| `interfaces/ble/connection.py`                   | 13               | `_dispatch_public_or_underscore` (11) plus direct `_resolve_declared_callable` (2)                         |
-| `interfaces/ble/discovery.py`                    | 3                | direct                                                                                                     |
-| `interfaces/ble/lifecycle_primitives.py`         | 3                | direct                                                                                                     |
-| `interfaces/ble/notifications.py`                | 3                | direct                                                                                                     |
-| `interfaces/ble/lifecycle_disconnect_runtime.py` | 2                | direct                                                                                                     |
-| `interfaces/ble/reconnection.py`                 | 2                | direct                                                                                                     |
-| `interfaces/ble/client.py`                       | 1                | direct                                                                                                     |
-| `interfaces/ble/utils.py`                        | 1                | direct                                                                                                     |
-
-53 resolution sites across nine modules, plus 7 dual-name alias methods in
-`connection.py` and 8 marked wrappers in `interface.py` — none of it in
-`docs/compatibility.md`. The layer is package-wide, not confined to three
-modules: `interface.py` alone resolves collaborator and lifecycle hooks at 25
-places (`set_receive_wanted`, `should_run_receive_loop`, `start_receive_thread`,
-`_handle_disconnect`, `_on_ble_disconnect`, `_schedule_auto_reconnect`,
-`set_event`, `close`, and the connection-verification hooks at
-`:2881,2900,2930,2965,2992`). `receive_service.py` added 11 more before its
-collapse landed on `refactor/ble-canonical-collaborators` (64 in total).
+The audit found 11 calls to `connection._dispatch_public_or_underscore`, 10 calls
+to the interface's two compatibility helpers and 11 receive-service lookups.
+There are also seven connection aliases and eight marked interface wrappers.
+Other modules use shared resolvers for both compatibility aliases and ordinary
+member access, so resolver references alone do not identify removable paths.
 
 It is in tension with:
 
@@ -227,8 +210,8 @@ Two properties make the collapse larger than the inventory suggests:
   returns the first _explicitly declared_ callable in the order given, so the
   lifecycle-hook sites resolve private-first while the event-hook sites pass
   public-first. Production defines the private spelling for every lifecycle hook
-  (`BLELifecycleController`) and for three of the four event hooks; `clear_events`
-  exists under both spellings in production.
+  (`BLELifecycleController`) and all four event hooks (`ThreadCoordinator`). The unprefixed
+  `clear_events` belongs to the separate lifecycle adapter.
 - **The public spellings are not aliases of the same object.** `set_receive_wanted`,
   `should_run_receive_loop` and `start_receive_thread` live on
   `BLEReceiveLifecycleCoordinator`, `handle_disconnect` on
@@ -547,7 +530,9 @@ Pinned `meshtastic/python` master `c02cc5523925a348e50e46151fb67511bd9be2a4`,
 fetched into `/tmp/mtjk-upstream` — no remote, ref or config change in this repo.
 
 **API surface** (`bin/extract_api_surface.py` on both trees, then
-`bin/compare_api_surfaces.py`): **no breaking changes.** mtjk adds 26 `Node`
+`bin/compare_api_surfaces.py`): the extractor reported no breaking signature changes in its tracked
+surface. The manual inventory below covers additional import and CLI differences.
+mtjk adds 26 `Node`
 methods, 11 `MeshInterface` methods, 9 top-level exports (`DECODE_ERROR_KEY`,
 `OnReceive`, `ProtobufFactory`, `REDACTED_BYTES`, `REDACTED_TEXT`,
 `ResponseCallback`, `host_port`, `mesh_interface_runtime`, `node_runtime`) and
@@ -567,7 +552,7 @@ reachable (`base64`, `datetime`, `google`, `os`, `platform`, `random`, `socket`,
 matches the pinned upstream surface; only its `provenance.sha`
 (`f25e254ec11e6469fb8bef7e99368b5c4a7448fb`) differs from current upstream HEAD.
 
-**Public names upstream has that mtjk lacks** (each verified absent in this tree):
+**Names and CLI flag absent from mtjk** (checked at the audited commit):
 
 | Upstream name                                      | mtjk nearest                                           |
 | -------------------------------------------------- | ------------------------------------------------------ |
@@ -625,7 +610,7 @@ $V/python bin/compare_api_surfaces.py /tmp/upstream_surface.json /tmp/api_curren
 
 ## 7. Disposition summary
 
-Handoff scope is the compatibility inventory, the concrete policy drift, the CI
+The cleanup covers the compatibility inventory, the policy drift, the CI
 labels, the setURL diagnostics and the deep-checked prune. Blanket lint, typing
 and assertion sweeps are deferred; the inventory checker and the stale-branch
 deletion are skipped.
@@ -650,4 +635,4 @@ deletion are skipped.
 | F2                    | medium   | rename the two `api-baseline.yml` jobs/steps to py3.15 (no in-repo consumer; branch protection must move in the same change if it lists the old name)                                   | no                      | S    |
 | F3                    | low      | dated-audit note in `docs/maintainers/runtime-state-ownership-audit.md`                                                                                                                 | no                      | S    |
 | G1                    | —        | **skipped** (stale branches untouched)                                                                                                                                                  | —                       | —    |
-| §5                    | info     | record the 9 upstream-only public names and the `setFixedPosition` delta as handoff decisions                                                                                           | no (decisions)          | S    |
+| §5                    | info     | record the missing names and CLI flag and the `setFixedPosition` delta as open compatibility questions                                                                                  | no (decisions)          | S    |

@@ -1,4 +1,4 @@
-# Audit remediation implementation plan (revised for the 2.8.x handoff)
+# Audit remediation implementation plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: `superpowers:executing-plans`
 > (single agent — the maintainer asked for no subagents, so there is no
@@ -10,10 +10,10 @@ and policy documents, fix the concrete policy drift, and remove only internals
 that survive a deep check — without touching any mtjk feature, public name,
 documented alias, the 2.7.7 BLE contract, or test-pinned seams.
 
-**Architecture:** seven branches off `develop`, each owning a disjoint file set.
+**Architecture:** seven branches off `develop`, each covering one concern.
 The BLE collaborator collapse (option C) is a **separate** branch with its own
 review, its own before/after test evidence, and a real-hardware BLE smoke gate
-before it can enter the handoff.
+before merge.
 
 **Tech Stack:** Python 3.11–3.15, uv, mypy 2.4.1 (`--strict`), pylint 4.2.0,
 ruff 0.17.6, pytest 9.2.0, hypothesis.
@@ -28,9 +28,8 @@ ruff 0.17.6, pytest 9.2.0, hypothesis.
 - `docs/compatibility.md` is authoritative for the compatibility surface; the
   `COMPAT_*` markers are its grep-able implementation inventory. **No new
   compatibility aliases** without maintainer approval.
-- Marker scope: a `COMPAT_*` marker may sit only on a maintained **public**
-  compatibility name. Private re-exports, internal-module aliases and test
-  helpers are covered by the non-public rules instead.
+- Marker scope: mark maintained compatibility entrypoints, including runtime
+  exports explicitly retained in the compatibility inventory.
 - **BLE preservation (2.7.7 contract).** Do not change: the historical BLE public
   API present on this checkout; both facade export lists
   (`meshtastic/ble_interface.__all__` and `meshtastic.interfaces.ble.__all__`);
@@ -89,8 +88,7 @@ $V/ruff check meshtastic/tests tests
 
 Task 1 first (it commits the three docs and leaves the working tree clean).
 Tasks 2–13 in any order. Tasks 14–17 (option C) are a separate effort: they
-start only after the handoff branches are green, and they cannot enter the
-handoff until the real BLE smoke gate (Task 17) has been run on hardware.
+require a separate review and the real BLE smoke run in Task 17 before merge.
 
 ---
 
@@ -328,10 +326,8 @@ git commit -m "docs(compat): align COMPAT markers with the compatibility invento
    `get_devices_with_vendor_id`, `active_ports_on_supported_devices`,
    `check_if_newer_version`.
 2. **Both BLE facade export lists** — `meshtastic.interfaces.ble.__all__` and the
-   `meshtastic.ble_interface.__all__` that mirrors it: 3 classes, 7 typed
-   errors, 6 UUID constants, 8 error-message constants, `logger` (legacy),
-   `sanitize_address`. State that both lists are maintained and must stay in
-   sync.
+   `meshtastic.ble_interface.__all__`: record the shared names and the legacy
+   Bleak exports retained by the compatibility facade.
 3. Other public names — `meshtastic.admin_response.contract_for_admin_request`,
    `meshtastic.region_presets.decode_region_preset_map`,
    `meshtastic.__main__.main` / `common`, the `meshtastic.analysis.__main__`
@@ -517,7 +513,7 @@ git commit -m "docs: note that the runtime-state audit records paths as of its d
 
 - Modify: `meshtastic/node_runtime/seturl/coordinator.py` — the add-only
   `except Exception:` block (~`:496`), the replace-all per-attempt
-  `logger.warning` (~`:577`), the reconnect-failure `logger.error` (~`:598`),
+  `logger.warning` (~`:577`), the recovery-failure `logger.error` (~`:598`),
   the final-failure `logger.error` (~`:631`), the resume-exhausted
   `logger.error` (~`:456`)
 - Test: `meshtastic/tests/test_node_seturl.py` (or `meshtastic/tests/seturl/test_coordinator.py`)
@@ -531,7 +527,7 @@ git commit -m "docs: note that the runtime-state audit records paths as of its d
 
 - [ ] **Step 1: write the failing test**
 
-Add a test that drives a failing write and a failing reconnect through the
+Add a test that drives a failing write and a recovery exception through the
 coordinator and asserts, on the captured log records:
 
 ```python
@@ -556,8 +552,8 @@ Expected: FAIL (today's records carry neither the kind nor the type).
   (already present) and `type(exc).__name__`. Bind `as exc` if it is not bound.
 - replace-all per-attempt warning: add the exception type name (`exc` is already
   bound and stored as `last_exception`).
-- reconnect failure: make the record say the reconnect failed, distinct from a
-  write failure.
+- recovery failure: record that device state could not be recovered. Log the
+  recovery exception type only if recovery itself raises.
 - final failure: add `type(last_exception).__name__` when it is not `None`.
 - resume-exhausted: kind only (no exception is available).
 
@@ -679,7 +675,7 @@ disable` above them). Leave the `F401` suppressions in place: removing one
       can change black/isort agreement on the frozen compat re-exports (see the
       `isort: off` note above them). The redundant `# noqa: F401` in
       `cli/configure_actions.py` is **not** touched here — that file is also edited
-      by `fix/compat-inventory`, and the branches must stay file-disjoint.
+      by `fix/compat-inventory`.
 - [ ] **Step 2: verify**
 
 ```bash
@@ -810,23 +806,10 @@ is not callable")`;
 **Canonical choice:** the underscore name (internal helpers are `_snake_case`
 per `AGENTS.md`).
 
-**Corrected site count (second pass).** The layer is package-wide: 53
-resolution sites across nine modules remain after the receive-service unit,
-and 64 existed before it. `receive_service.py` held 11 of them, not 7: seven
-lifecycle hooks through `_resolve_private_public_callable`
-(`:166,261,356,384,418,450,474`) plus four event hooks resolved directly
-with `_resolve_declared_callable` (`wait_for_event`,
-`check_and_clear_event`, `clear_events`, `clear_event` at
-`:295,313,326,332`).
-
-**Precedence and production spellings.** `_resolve_declared_callable(target,
-*names)` returns the first explicitly declared callable in argument order, so
-lifecycle sites resolve private-first and event sites public-first. Production
-spellings: `BLELifecycleController` defines the underscore form of all seven
-lifecycle hooks (including `_close`); `_wait_for_event`,
-`_check_and_clear_event` and `_clear_event` exist only privately;
-`clear_events` and `_clear_events` both exist. Canonical = underscore works for
-every production collaborator.
+**Receive-service scope.** Eleven lookups changed: seven lifecycle hooks and
+four coordinator event hooks. The latter were public-first and the former
+private-first. The actual `BLELifecycleController` and `ThreadCoordinator`
+objects declare the underscore forms used by the receive service.
 
 **Public spellings are separate classes, not aliases.** `set_receive_wanted`,
 `should_run_receive_loop`, `start_receive_thread` belong to
@@ -840,11 +823,11 @@ canonical member through one small helper that raises the _historical_ message
 when it is absent, instead of letting a bare `AttributeError: ... has no
 attribute '_x'` escape.
 
-**Keep, do not collapse:** the documented `INTERNAL_COMPAT` aliases on
+**Preserve** the documented `INTERNAL_COMPAT` aliases on
 `BLEStateManager` (`current_state`, `is_connected`, `is_closing`, `can_connect`,
 `is_connecting`, `is_active`, `transition_to`, `reset_to_disconnected`, `_lock`)
-and on `BLEManagementCommandHandler`. Only the _dispatch_ that reaches them
-collapses; the aliases themselves stay.
+and on `BLEManagementCommandHandler`. Review any dispatch change involving
+these names independently.
 
 **Doubles that implement a public name and must migrate** (counts from the
 2026-12-10 pass, `def <public>(` in `meshtastic/tests` + `tests`):
@@ -874,69 +857,18 @@ $V/python -m pytest tests/test_ble_interface_discovery_compat.py \
 in the root tree lives in `tests/test_ble_connection_edge_cases.py` and
 `tests/test_ble_integration_scenarios.py`, which are included above.)
 
-### Per-site dual-name mapping (surveyed 2026-12-10)
+### Review remaining resolver calls by receiver
 
-51 resolution sites parsed across the BLE package; 40 are internal and collapsible, 11 touch documented compatibility surface and must stay.
+For each candidate, identify the concrete receiver, its declared members and
+their precedence, and any supported overrides or injected implementations.
+Review failure and missing-member behavior before changing dispatch. Include
+indirect helpers with variable names in the review. A matching method name on
+an unrelated class gives no evidence about the receiver at a particular call.
 
-| Module                            | Line | Names in resolution order                                                          | Production declares                                           | Collapsible                |
-| --------------------------------- | ---- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------- | -------------------------- |
-| `connection.py`                   | 699  | `safe_cleanup` → `_safe_cleanup`                                                   | `safe_cleanup`, `_safe_cleanup`                               | no — compatibility surface |
-| `connection.py`                   | 934  | `validate_connection_request` → `_validate_connection_request`                     | `validate_connection_request`, `_validate_connection_request` | yes                        |
-| `connection.py`                   | 944  | `current_state` → `_current_state`                                                 | `current_state`, `_current_state`                             | no — compatibility surface |
-| `connection.py`                   | 955  | `is_closing` → `_is_closing`                                                       | `is_closing`, `_is_closing`                                   | no — compatibility surface |
-| `connection.py`                   | 968  | `transition_to` → `_transition_to`                                                 | `transition_to`, `_transition_to`                             | no — compatibility surface |
-| `connection.py`                   | 980  | `reset_to_disconnected` → `_reset_to_disconnected`                                 | `reset_to_disconnected`, `_reset_to_disconnected`             | no — compatibility surface |
-| `connection.py`                   | 992  | `set_event` → `_set_event`                                                         | `set_event`, `_set_event`                                     | yes                        |
-| `connection.py`                   | 1028 | `create_client` → `_create_client`                                                 | `create_client`, `_create_client`                             | yes                        |
-| `connection.py`                   | 1054 | `connect_client` → `_connect_client`                                               | `connect_client`, `_connect_client`                           | yes                        |
-| `connection.py`                   | 1066 | `connect_client` → `_connect_client`                                               | `connect_client`, `_connect_client`                           | yes                        |
-| `connection.py`                   | 1084 | `safe_close_client` → `_safe_close_client`                                         | `safe_close_client`, `_safe_close_client`                     | yes                        |
-| `connection.py`                   | 1096 | `safe_close_client` → `_safe_close_client`                                         | `safe_close_client`, `_safe_close_client`                     | yes                        |
-| `connection.py`                   | 1857 | `findDevice` → `find_device` → `_find_device`                                      | `findDevice`, `find_device`                                   | no — compatibility surface |
-| `discovery.py`                    | 102  | `discover` → `_discover`                                                           | `discover`, `_discover`                                       | yes                        |
-| `discovery.py`                    | 662  | `discover` → `_discover`                                                           | `discover`, `_discover`                                       | yes                        |
-| `discovery.py`                    | 700  | `async_await` → `_async_await`                                                     | `async_await`, `_async_await`                                 | no — compatibility surface |
-| `interface.py`                    | 530  | `_set_receive_wanted` → `set_receive_wanted`                                       | `_set_receive_wanted`, `set_receive_wanted`                   | yes                        |
-| `interface.py`                    | 545  | `_should_run_receive_loop` → `should_run_receive_loop`                             | `_should_run_receive_loop`, `should_run_receive_loop`         | yes                        |
-| `interface.py`                    | 568  | `_start_receive_thread` → `start_receive_thread`                                   | `_start_receive_thread`, `start_receive_thread`               | yes                        |
-| `interface.py`                    | 805  | `_handle_disconnect` → `handle_disconnect`                                         | `_handle_disconnect`, `handle_disconnect`                     | yes                        |
-| `interface.py`                    | 826  | `_on_ble_disconnect` → `on_ble_disconnect`                                         | `_on_ble_disconnect`, `on_ble_disconnect`                     | yes                        |
-| `interface.py`                    | 838  | `_schedule_auto_reconnect` → `schedule_auto_reconnect`                             | `_schedule_auto_reconnect`, `schedule_auto_reconnect`         | yes                        |
-| `interface.py`                    | 849  | `set_event` → `_set_event`                                                         | `set_event`, `_set_event`                                     | yes                        |
-| `interface.py`                    | 1963 | `discover_devices` → `_discover_devices`                                           | `discover_devices`, `_discover_devices`                       | yes                        |
-| `interface.py`                    | 1987 | `is_connected` → `_is_connected`                                                   | `is_connected`, `_is_connected`                               | no — compatibility surface |
-| `interface.py`                    | 2033 | `check_existing_client` → `_check_existing_client`                                 | `check_existing_client`, `_check_existing_client`             | yes                        |
-| `interface.py`                    | 2093 | `establish_connection` → `_establish_connection`                                   | `establish_connection`, `_establish_connection`               | yes                        |
-| `interface.py`                    | 2109 | `establish_connection` → `_establish_connection`                                   | `establish_connection`, `_establish_connection`               | yes                        |
-| `interface.py`                    | 2145 | `safe_close_client` → `_safe_close_client`                                         | `safe_close_client`, `_safe_close_client`                     | yes                        |
-| `interface.py`                    | 2157 | `safe_close_client` → `_safe_close_client`                                         | `safe_close_client`, `_safe_close_client`                     | yes                        |
-| `interface.py`                    | 2189 | `update_client_reference` → `_update_client_reference`                             | `update_client_reference`, `_update_client_reference`         | yes                        |
-| `interface.py`                    | 2221 | `should_retry` → `_should_retry`                                                   | `should_retry`, `_should_retry`                               | yes                        |
-| `interface.py`                    | 2253 | `get_delay` → `_get_delay`                                                         | `_get_delay`                                                  | yes                        |
-| `interface.py`                    | 2881 | `_verify_and_publish_connected` → `verify_and_publish_connected`                   | `_verify_and_publish_connected`                               | yes                        |
-| `interface.py`                    | 2900 | `_emit_verified_connection_side_effects` → `emit_verified_connection_side_effects` | `_emit_verified_connection_side_effects`                      | yes                        |
-| `interface.py`                    | 2930 | `_discard_invalidated_connected_client` → `discard_invalidated_connected_client`   | `_discard_invalidated_connected_client`                       | yes                        |
-| `interface.py`                    | 2965 | `_finalize_connection_gates` → `finalize_connection_gates`                         | `_finalize_connection_gates`                                  | yes                        |
-| `interface.py`                    | 2992 | `_is_owned_connected_client` → `is_owned_connected_client`                         | `_is_owned_connected_client`                                  | yes                        |
-| `interface.py`                    | 3584 | `_close` → `close`                                                                 | `_close`, `close`                                             | yes                        |
-| `interface.py`                    | 3638 | `_disconnect_and_close_client` → `disconnect_and_close_client`                     | `_disconnect_and_close_client`, `disconnect_and_close_client` | yes                        |
-| `lifecycle_disconnect_runtime.py` | 116  | `schedule_reconnect` → `_schedule_reconnect`                                       | `_schedule_reconnect`                                         | yes                        |
-| `lifecycle_disconnect_runtime.py` | 138  | `_client_manager_safe_close_client`                                                | `_client_manager_safe_close_client`                           | yes                        |
-| `lifecycle_primitives.py`         | 326  | `join`                                                                             | `join`                                                        | yes                        |
-| `notifications.py`                | 553  | `safe_execute` → `_safe_execute`                                                   | `safe_execute`, `_safe_execute`                               | no — compatibility surface |
-| `notifications.py`                | 576  | `handle_unhandled_exception` → `_handle_unhandled_exception`                       | none                                                          | yes                        |
-| `notifications.py`                | 883  | `safe_execute` → `_safe_execute`                                                   | `safe_execute`, `_safe_execute`                               | no — compatibility surface |
-| `receive_service.py`              | 295  | `wait_for_event` → `_wait_for_event`                                               | `_wait_for_event`                                             | yes                        |
-| `receive_service.py`              | 313  | `check_and_clear_event` → `_check_and_clear_event`                                 | `_check_and_clear_event`                                      | yes                        |
-| `receive_service.py`              | 326  | `clear_events` → `_clear_events`                                                   | `clear_events`, `_clear_events`                               | yes                        |
-| `receive_service.py`              | 332  | `clear_event` → `_clear_event`                                                     | `_clear_event`                                                | yes                        |
-| `utils.py`                        | 129  | `safe_execute` → `_safe_execute`                                                   | `safe_execute`, `_safe_execute`                               | no — compatibility surface |
-
-**Do not collapse.** `find_device` / `findDevice`, `async_await` / `_async_await`, `safe_execute` / `_safe_execute` and `safe_cleanup` / `_safe_cleanup` are the 2.7.7 compatibility contract, and the `BLEStateManager` spellings (`current_state`, `is_closing`, `transition_to`, `reset_to_disconnected`, `is_connected`, `can_connect`, `is_connecting`, `is_active`) are `INTERNAL_COMPAT` entries whose status is decided individually. A collapse that treats the whole layer as internal would break the 2.7.7 contract.
-
-**Sites whose public spelling is absent in production** — the resolution exists only for doubles, so the canonical name is the declared one and the double must migrate: `interface.py:2253` (`get_delay`), `interface.py:2881,2900,2930,2965,2992` (connection-verification hooks), `lifecycle_disconnect_runtime.py:116` (`schedule_reconnect`), `notifications.py:576` (neither spelling is declared in production).
-
-**Not parsed by this survey** (different call shapes, same layer): `client.py:411` passes name variables, `lifecycle_primitives.py` resolves through `_best_effort_call`, and `reconnection.py` resolves through its own helper.
+Preserve the documented BLE 2.7.7 entrypoints and dispatch that supports them,
+including discovery, await bridges and error-handler hooks. Preserve the
+`INTERNAL_COMPAT` entries and review their dispatch separately. Single-name
+probes and optional hooks need their own behavior checks.
 
 ### Progress (2026-12-10)
 
@@ -979,13 +911,10 @@ migration: the retry-policy `get_delay` in
 `tests/test_ble_interface_receive_runtime.py:107` and any state-manager double
 reached through `_state_manager_is_connected` that declares only `is_connected`.
 
-**Package-wide scope.** Beyond the units above, direct
-`_resolve_declared_callable` sites resolve dual names in `discovery.py` (3),
-`lifecycle_primitives.py` (3), `notifications.py` (3),
-`lifecycle_disconnect_runtime.py` (2), `reconnection.py` (2), `client.py` (1)
-and `utils.py` (1), and `interface.py` resolves 15 more directly. A complete
-collapse is a package-scale refactor, so the unit list is a starting partition
-rather than the whole surface.
+**Package-wide scope.** The interface and connection helpers are part of the
+inventory. Inspect direct and indirect lookups in discovery, lifecycle
+primitives, notifications, disconnect, reconnection, client and utils too.
+Classify each by receiver and compatibility contract before choosing a change.
 
 **Unit 3 — connection-side dispatch.** `_dispatch_public_or_underscore` adds
 `prefer_instance_type` (which _requires_ the public member on real collaborator
@@ -1146,9 +1075,8 @@ make smoke1                      # or the BLE-specific smoke target the maintain
 - [ ] **Step 2: exercise, at minimum:** discovery of a real peripheral, connect,
       a forced reconnect, notification delivery, a management operation (pair/trust),
       and a clean shutdown.
-- [ ] **Step 3: gate** — option C does **not** enter the 2.8.x handoff until this
-      run is green. Static checks and the API baseline cannot verify these
-      behaviors.
+- [ ] **Step 3: gate** — record a passing hardware run before merging the BLE
+      refactor.
 
 > This step cannot be executed by the agent (no BLE hardware). The branch can be
 > prepared and all software gates run; the smoke gate stays open until the
@@ -1168,7 +1096,7 @@ the stale-branch deletion (audit G1).
 
 **Open maintainer decisions** (no code change planned):
 
-- the nine upstream-only public names in audit §5 (`util.support_info`,
+- the eight additional names and one CLI flag in audit §5 (`util.support_info`,
   `supported_device.pico2`, `mesh_interface.WANT_CONFIG_RETRY_SECS`,
   `tcp_interface.GRACEFUL_CLOSE_TIMEOUT`, `test.testsRunning`,
   `slog.arrow.chunk_size`, `__main__.export_profile`,

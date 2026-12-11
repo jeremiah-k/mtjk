@@ -7,16 +7,9 @@ pinned upstream comparison in §5).
 
 ## Intent and why
 
-mtjk's gates are green, but the tree carries consistency debt that an upstream
-drop-in for 2.8.x would inherit verbatim: the compatibility inventory disagrees
-with the code, the BLE package carries an undocumented internal alias layer plus
-unreferenced members, a third policy document contradicts the code, and a few
-suppressions are loose.
-
-The work is **not** a bug hunt and **not** a refactor program. It makes the fork
-internally true: what the docs claim is what the code does, what the markers
-claim is what the inventory lists, and what ships has a caller or a documented
-reason to exist.
+The audit found gaps between the compatibility inventory and its code markers,
+unused internal helpers, overlapping BLE collaborator spellings, and stale
+policy and CI labels.
 
 ## Goals
 
@@ -26,7 +19,7 @@ reason to exist.
    `docs/compatibility.md` authoritative.
 3. No member ships that has no caller, no export, no protocol, no dynamic
    dispatch and no documented contract.
-4. setURL partial-failure logs say what failed (write vs reconnect), at which
+4. setURL partial-failure logs say what failed (write or recovery), at which
    stage, after how many writes, and which exception type — without exposing
    channel keys or admin credentials.
 5. Every change is verifiable by the repo's gates plus targeted tests; behavior
@@ -37,8 +30,8 @@ reason to exist.
 - Removing or renaming any mtjk feature, public name, documented alias, the
   2.7.7 BLE contract, either BLE facade export list, the legacy Bleak imports,
   the retained underscore entrypoints, or any `INTERNAL_COMPAT` entry.
-- Behavior changes. The only non-comment/doc edit in the handoff set is the
-  setURL diagnostics (added log fields).
+- Changes to supported API and runtime behavior. The setURL diagnostics update
+  operator-facing logs; the helper removals affect private internals.
 - Blanket lint, typing and assertion sweeps (deferred).
 - The 33 production blind-except sites (review queue; would collide with every
   branch).
@@ -51,7 +44,7 @@ reason to exist.
 - A branch that cannot be reviewed on its own.
 - A change whose only verification is "the gates still pass" when a targeted
   test could pin the behavior.
-- Editing a file from two branches.
+- Splitting one edit across multiple branches.
 - Claiming BLE behavior is preserved on the strength of static checks alone.
 
 ## Constraints
@@ -60,9 +53,8 @@ reason to exist.
   internal `_snake_case` (`AGENTS.md`).
 - `docs/compatibility.md` is the compatibility source of truth; markers are its
   grep-able implementation inventory; no new aliases without approval.
-- Marker scope: a `COMPAT_*` marker may sit only on a maintained **public**
-  compatibility name. Private re-exports, internal-module aliases and test
-  helpers are covered by the non-public rules instead.
+- Marker scope: mark maintained compatibility entrypoints, including runtime
+  exports explicitly retained in the compatibility inventory.
 - **BLE preservation:** the 2.7.7 compatibility contract, both facade export
   lists, legacy Bleak imports, documented method signatures and warning
   behavior, the explicitly retained underscore entrypoints, and every existing
@@ -78,39 +70,35 @@ reason to exist.
 
 ### Unreferenced, test-only and dual-name members
 
-| Option | What it does | Trade-off |
-| --- | --- | --- |
-| **A. Document-only** | Markers, inventory rows, policy text; keep every member. | Zero removal risk; ships unreachable members upstream. |
-| **B. Document + prune deep-checked internals** (chosen, narrowed) | A, plus delete only members that clear a deep check: zero references, no `__all__` export, no `Protocol`/`ABC` declaration, no string-literal/dynamic dispatch, no documented contract, unreferenced on both stale branches — 14 members. | No feature, public name, documented alias or test-pinned seam disappears; each deletion is provable; the dual-name layer stays, documented as transitional. |
-| **C. Collapse the dual-name layer** | One canonical method per collaborator; 3 resolvers, 28 resolution sites, 7 alias methods and 8 wrappers removed; test doubles migrated. | Cleanest design; largest diff; must preserve fallback and error behavior; **cannot be verified by static checks alone**. |
+| Option                                                            | What it does                                                                                                                                                                                                                              | Trade-off                                                                                                                                                                         |
+| ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **A. Document-only**                                              | Markers, inventory rows, policy text; keep every member.                                                                                                                                                                                  | Retains unused members.                                                                                                                                                           |
+| **B. Document + prune deep-checked internals** (chosen, narrowed) | A, plus delete only members that clear a deep check: zero references, no `__all__` export, no `Protocol`/`ABC` declaration, no string-literal/dynamic dispatch, no documented contract, unreferenced on both stale branches — 14 members. | No feature, public name, documented alias or test-pinned seam disappears; each deletion has reference and contract checks; the dual-name layer stays, documented as transitional. |
+| **C. Collapse the dual-name layer**                               | Resolve internal collaborator hooks by canonical name and migrate the affected test doubles.                                                                                                                                              | Cleanest design; largest diff; must preserve fallback and error behavior; **cannot be verified by static checks alone**.                                                          |
 
-**Maintainer direction:** narrowed B for the 2.8.x handoff; C as a **separate,
+**Maintainer direction:** narrowed B for the cleanup; C as a **separate,
 behavior-preserving refactor with its own review**, gated on before/after
 compatibility and BLE lifecycle tests (discovery, connect and reconnect,
 notifications, management operations, shutdown) **and a real BLE smoke run**
-before it can enter the handoff.
+before merge.
 
 ### Branch decomposition
 
-One branch per concern with disjoint file ownership, so no two branches edit one
-file:
+One branch per concern:
 
-| Branch | Owns |
-| --- | --- |
-| `docs/audit-2026-12-10` | `docs/audits/…`, `docs/specs/…`, `docs/plans/…` |
-| `fix/compat-inventory` | `docs/compatibility.md`, `AGENTS.md`, `docs/contributing.md`, marker lines across `__init__.py`, `__main__.py`, `version.py`, `node.py`, `cli/config_io.py`, `cli/configure_actions.py`, `interfaces/ble/{discovery,interface}.py`, `powermon/power_supply.py`, `tests/cli_test_utils.py`, plus `meshtastic/tunnel.py` and `meshtastic/tests/test_tunnel.py` |
-| `docs/policy-and-ci-drift` | `.github/copilot-instructions.md`, `.github/workflows/api-baseline.yml`, `docs/maintainers/runtime-state-ownership-audit.md` |
-| `fix/seturl-diagnostics` | `meshtastic/node_runtime/seturl/coordinator.py` + its tests |
-| `chore/dead-code-prune` | the 14 members' files, `meshtastic/__main__.py`, `meshtastic/cli/configure_actions.py` (one suppression) |
-| `fix/test-hygiene` | `meshtastic/tests/test_ble_lifecycle.py`, `tests/test_ble_runner_coverage.py` |
-| `refactor/ble-canonical-collaborators` | `meshtastic/interfaces/ble/{connection,interface,receive_service}.py` + BLE test doubles |
+| Branch                                 | Owns                                                                                                                                                                                                                                                                                                                                                         |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `docs/audit-2026-12-10`                | `docs/audits/…`, `docs/specs/…`, `docs/plans/…`                                                                                                                                                                                                                                                                                                              |
+| `fix/compat-inventory`                 | `docs/compatibility.md`, `AGENTS.md`, `docs/contributing.md`, marker lines across `__init__.py`, `__main__.py`, `version.py`, `node.py`, `cli/config_io.py`, `cli/configure_actions.py`, `interfaces/ble/{discovery,interface}.py`, `powermon/power_supply.py`, `tests/cli_test_utils.py`, plus `meshtastic/tunnel.py` and `meshtastic/tests/test_tunnel.py` |
+| `docs/policy-and-ci-drift`             | `.github/copilot-instructions.md`, `.github/workflows/api-baseline.yml`, `docs/maintainers/runtime-state-ownership-audit.md`                                                                                                                                                                                                                                 |
+| `fix/seturl-diagnostics`               | `meshtastic/node_runtime/seturl/coordinator.py` + its tests                                                                                                                                                                                                                                                                                                  |
+| `chore/dead-code-prune`                | the 14 members' files, `meshtastic/__main__.py` (helpers and lint directives)                                                                                                                                                                                                                                                                                |
+| `fix/test-hygiene`                     | `meshtastic/tests/test_ble_lifecycle.py`, `meshtastic/tests/test_ble_runner_coverage.py`                                                                                                                                                                                                                                                                     |
+| `refactor/ble-canonical-collaborators` | `meshtastic/interfaces/ble/{connection,interface,receive_service}.py` + BLE test doubles                                                                                                                                                                                                                                                                     |
 
-`fix/compat-inventory` and `chore/dead-code-prune` both touch
-`meshtastic/__main__.py` (markers vs deletions) and
-`cli/configure_actions.py` (marker vs suppression). Ownership above assigns the
-marker/suppression lines to `fix/compat-inventory` and the deletions to
-`chore/dead-code-prune`; the two branches must not be merged in either order
-without rebasing the second.
+`fix/compat-inventory` and `chore/dead-code-prune` edit separate portions of `meshtastic/__main__.py` and BLE `interface.py`.
+The prune and BLE refactor also edit separate portions of `receive_service.py`.
+The branches merged cleanly in the combined review checkout.
 
 ### Verification strategy
 
@@ -127,7 +115,7 @@ without rebasing the second.
 
 ## Decisions (maintainer-directed)
 
-1. Narrowed **B** for the handoff; **C** separate, behavior-preserving, own
+1. Narrowed **B** for the cleanup; **C** separate, behavior-preserving, own
    review, hardware-gated.
 2. Marker scope as stated above; applied to the 21 undocumented production
    markers at 14 locations (7 public groups documented, 16 private/internal/test
@@ -145,9 +133,8 @@ without rebasing the second.
    exception and the existing re-raise are preserved.
 8. Blanket lint, typing and assertion sweeps are deferred; the inventory checker
    and stale-branch deletion are skipped.
-9. A pinned, read-only upstream comparison (`c02cc552`) is part of the handoff;
-   its nine upstream-only public names and the `setFixedPosition` delta are
-   recorded as maintainer decisions, not code changes.
+9. The comparison at `c02cc552` records missing names, a CLI flag and the
+   `setFixedPosition` difference for separate compatibility decisions.
 
 ## What's left to the builder
 
