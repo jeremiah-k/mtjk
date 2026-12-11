@@ -872,6 +872,18 @@ $V/python -m pytest tests/test_ble_interface_discovery_compat.py \
 in the root tree lives in `tests/test_ble_connection_edge_cases.py` and
 `tests/test_ble_integration_scenarios.py`, which are included above.)
 
+### Progress (2026-12-10)
+
+Unit 1 of the collapse landed on `refactor/ble-canonical-collaborators`: the
+receive service resolves lifecycle and coordinator hooks by canonical name, the
+`_resolve_private_public_callable` helper and the
+`_resolve_declared_callable` import are gone, and the receive-target and
+empty-queue doubles declare canonical spellings. Parity held against the
+before-evidence (compatibility 45 passed, lifecycle 458 passed, API surface
+unchanged) and across both BLE suites (root 1042 passed, library 844 passed).
+Units 2 and 3 (interface-side dispatch, connection-side dispatch and aliases)
+remain, and the hardware smoke gate is still open.
+
 ### Task 14: collapse the dispatch layer in production code
 
 **Review:** per-task — concurrency
