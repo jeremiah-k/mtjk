@@ -53,6 +53,17 @@ on a library call terminating the whole process should catch exceptions instead.
 The historical `meshtastic.util.our_exit()` helper itself remains available for
 CLI-style callers that explicitly want exit behavior.
 
+### Fixed-position fields preserve explicit zero and allow omission
+
+`Node.setFixedPosition(lat, lon, alt)` accepts `None` for any of its three
+arguments to omit that field from the outgoing `Position` protobuf. Explicit
+zero coordinates and zero altitude are sent, not treated as missing values.
+Latitude and longitude floats are converted from degrees to integer units of
+1e-7 degrees; integer coordinates are already in those units. Altitude is in
+meters. The three arguments remain required; omission refers to the encoded
+field, not the Python argument. Firmware determines how omitted position fields
+are applied; this API does not promise to retain an existing device value.
+
 ### Structured BLE exceptions preserve the historical catch surface
 
 `BLEInterface.BLEError` remains the compatibility base for BLE failures. Typed
