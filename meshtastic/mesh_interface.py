@@ -121,12 +121,6 @@ PACKET_ID_RANDOM_SHIFT_BITS = 10
 QUEUE_WAIT_DELAY_SECONDS = 0.5
 
 UNKNOWN_SNR_QUARTER_DB = -128
-MISSING_NODE_NUM_ERROR_TEMPLATE = "NodeId {destination_id} has no numeric 'num' in DB"
-NODE_NOT_FOUND_IN_DB_ERROR_TEMPLATE = "NodeId {destination_id} not found in DB"
-NODE_NOT_FOUND_DB_UNAVAILABLE_ERROR_TEMPLATE = (
-    "NodeId {destination_id} not found and node DB is unavailable"
-)
-HEX_NODE_ID_TAIL_CHARS = frozenset("0123456789abcdefABCDEF")
 NO_RESPONSE_FIRMWARE_ERROR: str = (
     "No response from node. At least firmware 2.1.22 is required on the destination node."
 )
@@ -150,37 +144,6 @@ def _normalize_json_serializable(value: object) -> JSONValue:
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
     return str(value)
-
-
-def _format_missing_node_num_error(destination_id: int | str) -> str:
-    """Return a consistent error message for nodes missing numeric IDs."""
-    return MISSING_NODE_NUM_ERROR_TEMPLATE.format(destination_id=destination_id)
-
-
-def _format_node_not_found_in_db_error(destination_id: int | str) -> str:
-    """Return a consistent error for node IDs missing from an available node DB."""
-    return NODE_NOT_FOUND_IN_DB_ERROR_TEMPLATE.format(destination_id=destination_id)
-
-
-def _format_node_db_unavailable_error(destination_id: int | str) -> str:
-    """Return a consistent error for node IDs when node DB is unavailable."""
-    return NODE_NOT_FOUND_DB_UNAVAILABLE_ERROR_TEMPLATE.format(
-        destination_id=destination_id
-    )
-
-
-def _extract_hex_node_id_body(destination_id: str) -> str | None:
-    """Return an 8-hex node-id body when ``destination_id`` matches supported forms."""
-    candidate = destination_id
-    if destination_id.startswith("!"):
-        candidate = destination_id[1:]
-    elif destination_id.startswith(("0x", "0X")):
-        candidate = destination_id[2:]
-    if len(candidate) != 8:
-        return None
-    if not all(ch in HEX_NODE_ID_TAIL_CHARS for ch in candidate):
-        return None
-    return candidate
 
 
 def _logger_has_visible_info_handler(target_logger: logging.Logger) -> bool:
