@@ -45,19 +45,6 @@ class _SHA256Digest(Protocol):
         ...  # pylint: disable=unnecessary-ellipsis
 
 
-def _file_sha256(filename: str) -> _SHA256Digest:
-    """Calculate SHA256 hash of a file."""
-    sha256_hash = hashlib.sha256()
-
-    with open(filename, "rb") as firmware:
-        for byte_block in iter(
-            lambda: firmware.read(FILE_HASH_READ_CHUNK_SIZE_BYTES), b""
-        ):
-            sha256_hash.update(byte_block)
-
-    return sha256_hash
-
-
 class OTAError(Exception):
     """Exception for OTA errors."""
 

@@ -11,11 +11,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from meshtastic.ota import (
+    FILE_HASH_READ_CHUNK_SIZE_BYTES,
     OTA_CHUNK_SIZE_BYTES,
     ESP32WiFiOTA,
     OTAError,
     OTATransportError,
-    _file_sha256,
 )
 
 
@@ -35,37 +35,39 @@ def firmware_file_factory(tmp_path: Path) -> Callable[..., str]:
 
 
 @pytest.mark.unit
-def test_file_sha256() -> None:
-    """Test _file_sha256 calculates correct hash."""
-    # Create a temporary file with known content
-    with tempfile.NamedTemporaryFile(mode="wb", delete=False) as f:
-        test_data = b"Hello, World!"
-        f.write(test_data)
-        temp_file = f.name
-
-    try:
-        result = _file_sha256(temp_file)
-        expected_hash = hashlib.sha256(test_data).hexdigest()
-        assert result.hexdigest() == expected_hash
-    finally:
-        os.unlink(temp_file)
+# pylint: disable=redefined-outer-name
+def test_esp32_wifi_ota_hash_bytes_matches_known_digest_for_short_image(
+    firmware_file_factory: Callable[..., str],
+) -> None:
+    """HashBytes returns the known SHA-256 digest of the cached image."""
+    payload = b"Hello, World!"
+    ota = ESP32WiFiOTA(firmware_file_factory(payload), "192.168.1.1")
+    assert ota.hashBytes() == hashlib.sha256(payload).digest()
 
 
 @pytest.mark.unit
-def test_file_sha256_large_file() -> None:
-    """Test _file_sha256 handles files larger than chunk size."""
-    # Create a temporary file with more than 4096 bytes
-    with tempfile.NamedTemporaryFile(mode="wb", delete=False) as f:
-        test_data = b"A" * 8192  # More than 4096 bytes
-        f.write(test_data)
-        temp_file = f.name
+# pylint: disable=redefined-outer-name
+def test_esp32_wifi_ota_hash_hex_matches_known_digest_for_exact_block_image(
+    firmware_file_factory: Callable[..., str],
+) -> None:
+    """HashHex returns the known digest for an image of exactly one read block."""
+    payload = b"A" * FILE_HASH_READ_CHUNK_SIZE_BYTES
+    ota = ESP32WiFiOTA(firmware_file_factory(payload), "192.168.1.1")
+    assert ota.hashHex() == hashlib.sha256(payload).hexdigest()
 
-    try:
-        result = _file_sha256(temp_file)
-        expected_hash = hashlib.sha256(test_data).hexdigest()
-        assert result.hexdigest() == expected_hash
-    finally:
-        os.unlink(temp_file)
+
+@pytest.mark.unit
+# pylint: disable=redefined-outer-name
+def test_esp32_wifi_ota_hash_matches_known_digest_for_multiblock_image(
+    firmware_file_factory: Callable[..., str],
+) -> None:
+    """Both digest spellings match the known hash for a multi-read-block image."""
+    payload = b"B" * (FILE_HASH_READ_CHUNK_SIZE_BYTES * 2 + 17)
+    ota = ESP32WiFiOTA(firmware_file_factory(payload), "192.168.1.1")
+    assert ota.hashBytes() == hashlib.sha256(payload).digest()
+    assert ota.hashHex() == hashlib.sha256(payload).hexdigest()
+    assert len(ota.hashBytes()) == 32
+    assert len(ota.hashHex()) == 64
 
 
 @pytest.mark.unit
@@ -283,6 +285,7 @@ def test_esp32_wifi_ota_update_uses_frozen_snapshot_when_source_changes(
         ota = ESP32WiFiOTA(temp_file, "192.168.1.1")
         assert ota._size == len(original_data)
         assert ota.hash_hex() == hashlib.sha256(original_data).hexdigest()
+        assert ota.hashBytes() == hashlib.sha256(original_data).digest()
         replacement_data = b"B" * ota._size
         with open(temp_file, "wb") as fw:
             fw.write(replacement_data)
@@ -435,6 +438,20 @@ def test_esp32_wifi_ota_init_rejects_empty_firmware() -> None:
             ESP32WiFiOTA(temp_file, "192.168.1.1")
     finally:
         os.unlink(temp_file)
+
+
+@pytest.mark.unit
+# pylint: disable=redefined-outer-name
+def test_esp32_wifi_ota_init_rejects_unreadable_firmware(
+    firmware_file_factory: Callable[..., str],
+) -> None:
+    """Constructor should fail fast when the firmware file cannot be read."""
+    firmware_path = firmware_file_factory(b"firmware")
+    with (
+        patch("builtins.open", side_effect=PermissionError(13, "Permission denied")),
+        pytest.raises(OTAError, match="Unable to read firmware file"),
+    ):
+        ESP32WiFiOTA(firmware_path, "192.168.1.1")
 
 
 @pytest.mark.unit
