@@ -787,7 +787,32 @@ Canonical mapping — one method per collaborator, underscore names win:
   directly is behavior-identical for real collaborators.
 
 **Canonical choice:** the underscore name (internal helpers are `_snake_case`
-per `AGENTS.md`). To keep error behavior, each collapsed site resolves the
+per `AGENTS.md`).
+
+**Corrected site count.** `receive_service.py` holds **11** dual-name resolution
+sites, not 7: seven lifecycle hooks through `_resolve_private_public_callable`
+(`:166,261,356,384,418,450,474`) plus four event hooks resolved directly with
+`_resolve_declared_callable` (`wait_for_event`, `check_and_clear_event`,
+`clear_events`, `clear_event` at `:295,313,326,332`). Total across the three
+modules: **32** resolution sites.
+
+**Precedence and production spellings.** `_resolve_declared_callable(target,
+*names)` returns the first explicitly declared callable in argument order, so
+lifecycle sites resolve private-first and event sites public-first. Production
+spellings: `BLELifecycleController` defines the underscore form of all seven
+lifecycle hooks (including `_close`); `_wait_for_event`,
+`_check_and_clear_event` and `_clear_event` exist only privately;
+`clear_events` and `_clear_events` both exist. Canonical = underscore works for
+every production collaborator.
+
+**Public spellings are separate classes, not aliases.** `set_receive_wanted`,
+`should_run_receive_loop`, `start_receive_thread` belong to
+`BLEReceiveLifecycleCoordinator`; `handle_disconnect` to
+`BLEDisconnectLifecycleCoordinator`; `is_connection_closing` to
+`BLEShutdownLifecycleCoordinator`. The public fallback in the receive service is
+load-bearing only for doubles that expose the public spelling — those are the
+ones to migrate (`tests/test_ble_interface_coverage.py:1650 handle_disconnect`
+is the known one; re-scan before editing). To keep error behavior, each collapsed site resolves the
 canonical member through one small helper that raises the *historical* message
 when it is absent, instead of letting a bare `AttributeError: ... has no
 attribute '_x'` escape.

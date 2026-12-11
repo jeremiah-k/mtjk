@@ -188,9 +188,9 @@ underscore-prefixed collaborator method. Its real size:
 | Dual-name alias methods | `connection.py` ("Internal adapter alias for collaborator migration": `validate_connection_request`, `check_existing_client`, `create_client`, `connect_client`, `update_client_reference`, `safe_close_client`, `establish_connection`) | 7 |
 | Interface-side resolvers | `interface.py:1884` `_compat_dispatch_callable`, `:1907` `_compat_get_bool_member` (`discover_devices`, `is_connected`, `check_existing_client`, `establish_connection` ×2, `safe_close_client` ×2, `update_client_reference`, `should_retry`, `get_delay`) | 2 helpers, 10 pairs |
 | Interface-side marked wrappers | `interface.py:1939,1974,2009,2054,2126,2169,2200,2233` | 8 |
-| Receive-side resolver | `receive_service.py:134` `_resolve_private_public_callable` (`has_ever_connected_session`, `is_connection_closing`, `should_run_receive_loop`, `set_receive_wanted`, `handle_disconnect`, `start_receive_thread`, `close`) | 1 helper, 7 sites |
+| Receive-side resolver | `receive_service.py:134` `_resolve_private_public_callable` (7 lifecycle hooks) **plus 4 direct** `_resolve_declared_callable` event-hook sites (`wait_for_event`, `check_and_clear_event`, `clear_events`, `clear_event`) | 1 helper, **11** sites |
 
-28 resolution sites, 7 alias methods, 8 marked wrappers — none of it in
+32 resolution sites, 7 alias methods, 8 marked wrappers — none of it in
 `docs/compatibility.md`. It is in tension with:
 
 - `AGENTS.md`: "Any BLE methods introduced only in the refactored
@@ -207,6 +207,22 @@ underscore-prefixed collaborator method. Its real size:
 users/tests rely on them"). Maintainer direction: treat it as **transitional**,
 document it as such, and collapse it in a separate behavior-preserving refactor
 with its own review (not a standing policy exemption).
+
+Two properties make the collapse larger than the inventory suggests:
+
+- **Precedence is argument order.** `compat_adapter._resolve_declared_callable`
+  returns the first *explicitly declared* callable in the order given, so the
+  lifecycle-hook sites resolve private-first while the event-hook sites pass
+  public-first. Production defines the private spelling for every lifecycle hook
+  (`BLELifecycleController`) and for three of the four event hooks; `clear_events`
+  exists under both spellings in production.
+- **The public spellings are not aliases of the same object.** `set_receive_wanted`,
+  `should_run_receive_loop` and `start_receive_thread` live on
+  `BLEReceiveLifecycleCoordinator`, `handle_disconnect` on
+  `BLEDisconnectLifecycleCoordinator`, `is_connection_closing` on
+  `BLEShutdownLifecycleCoordinator`, while the lifecycle controller the receive
+  service resolves exposes the underscore spellings. The public fallback is
+  therefore load-bearing for doubles, not for production.
 
 **B2 — Members with zero references anywhere** (code, tests, docs, bin,
 workflows). Not removal proposals — evidence for the decision in B1.
