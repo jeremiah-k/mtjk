@@ -202,7 +202,9 @@ class Tunnel:
         self.TCP_BLACKLIST: set[int] = set(self.TCP_BLACKLIST_DEFAULT)
         self.PROTOCOL_BLACKLIST: set[int] = set(self.PROTOCOL_BLACKLIST_DEFAULT)
 
-        # COMPAT_STABLE_SHIM: legacy instance attribute aliases.
+        # COMPAT_STABLE_SHIM: legacy instance attribute aliases udpBlacklist,
+        # tcpBlacklist and protocolBlacklist; see docs/compatibility.md
+        # (Node and Tunnel).
         self.udpBlacklist = self.UDP_BLACKLIST
         self.tcpBlacklist = self.TCP_BLACKLIST
         self.protocolBlacklist = self.PROTOCOL_BLACKLIST
@@ -626,7 +628,9 @@ class Tunnel:
                 self._cleanup_complete = True
                 self._release_if_drained_locked()
 
-    # COMPAT_STABLE_SHIM: backward-compatible aliases for existing callers/tests.
+    # COMPAT_STABLE_SHIM: backward-compatible aliases _shouldFilterPacket,
+    # _ipToNodeId, _nodeNumToIp and sendPacket; see docs/compatibility.md
+    # (Node and Tunnel).
     def _shouldFilterPacket(self, p: bytes) -> bool:
         """Compatibility wrapper for _should_filter_packet."""
         return self._should_filter_packet(p)

@@ -588,3 +588,24 @@ def test_should_filter_packet_alias_delegates(
         tun._should_filter_packet = MagicMock(return_value=True)  # type: ignore[method-assign]
         assert tun._shouldFilterPacket(b"\x00" * 20) is True
         tun._should_filter_packet.assert_called_once()
+
+
+@pytest.mark.unit
+def test_documented_tunnel_compat_aliases(
+    iface_with_nodes: MeshInterface,
+) -> None:
+    """Documented compatibility aliases stay callable and delegate."""
+    iface = iface_with_nodes
+    iface.noProto = True
+    with _managed_tunnel(iface) as tun:
+        assert tun.udpBlacklist is tun.UDP_BLACKLIST
+        assert tun.tcpBlacklist is tun.TCP_BLACKLIST
+        assert tun.protocolBlacklist is tun.PROTOCOL_BLACKLIST
+
+        tun._ip_to_node_id = MagicMock(return_value="!candidate")  # type: ignore[method-assign]
+        assert tun._ipToNodeId(b"\x00\x00\x12\x34") == "!candidate"
+        tun._ip_to_node_id.assert_called_once()
+
+        tun._node_num_to_ip = MagicMock(return_value="10.0.0.1")  # type: ignore[method-assign]
+        assert tun._nodeNumToIp(0x1234) == "10.0.0.1"
+        tun._node_num_to_ip.assert_called_once()

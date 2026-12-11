@@ -1483,6 +1483,8 @@ class Node:  # pylint: disable=too-many-instance-attributes
         """
         return self._admin_command_runtime.reboot_ota(secs)
 
+    # COMPAT_STABLE_SHIM: legacy keyword aliases (ota_mode, ota_hash, hash) are
+    # accepted silently; see docs/compatibility.md (Node and Tunnel).
     def startOTA(
         self,
         mode: admin_pb2.OTAMode.ValueType | None = None,
