@@ -1,17 +1,24 @@
 # Copilot Instructions for Meshtastic Python
 
+> **Canonical policy lives elsewhere.** `AGENTS.md` (naming, compatibility,
+> deprecation markers), `docs/contributing.md` (workflow, validation,
+> quality-tool ownership), `docs/compatibility.md` (the authoritative
+> compatibility inventory) and `docs/architecture.md` (responsibilities and
+> resource ownership) are the sources of truth. This file is orientation only:
+> it must not restate or contradict them.
+
 ## Project Overview
 
 This is the Meshtastic Python library and CLI - a Python API for interacting with Meshtastic mesh radio devices. It supports communication via Serial, TCP, and BLE interfaces.
 
 ## Technology Stack
 
-- **Language**: Python 3.11+
-- **Package Manager**: uv
+- **Language**: Python 3.11+ (3.11–3.15 supported)
+- **Package Manager**: uv (`uv sync --locked`, `uv run --locked`)
 - **Testing**: pytest with hypothesis for property-based testing
-- **Linting**: pylint, Ruff
-- **Type Checking**: mypy (working toward strict mode)
-- **Documentation**: pdoc3
+- **Linting**: pylint (library and examples), Ruff (tests and maintained Python surfaces)
+- **Type Checking**: mypy `--strict`, enforced in CI and by `make ci`
+- **Documentation**: pdoc 16 (`make docs`)
 - **License**: GPL-3.0
 
 ## Project Structure
@@ -19,36 +26,27 @@ This is the Meshtastic Python library and CLI - a Python API for interacting wit
 ```text
 meshtastic/           # Main library package
 ├── __init__.py       # Core interface classes and pub/sub topics
-├── __main__.py       # CLI entry point
+├── __main__.py       # CLI entry point (compatibility facade)
 ├── mesh_interface.py # Base interface class for all connection types
 ├── serial_interface.py
 ├── tcp_interface.py
-├── ble_interface.py  # BLE compatibility shim (imports from interfaces/ble/)
+├── ble_interface.py  # BLE compatibility facade (includes legacy Bleak exports)
 ├── interfaces/       # Modular interface implementations
-│   └── ble/          # BLE subsystem (refactored)
-│       ├── __init__.py
-│       ├── client.py        # BLEClient wrapper for Bleak
-│       ├── connection.py    # Connection lifecycle management
-│       ├── constants.py     # Configuration and timeouts
-│       ├── coordination.py  # Thread coordination utilities
-│       ├── discovery.py     # Device discovery strategies
-│       ├── errors.py        # Error handling utilities
-│       ├── gating.py        # Process-wide connection gating
-│       ├── interface.py     # Main BLEInterface implementation
-│       ├── notifications.py # Notification subscription management
-│       ├── policies.py      # Retry policies
-│       ├── reconnection.py  # Auto-reconnect scheduling
-│       ├── runner.py        # Singleton asyncio runner
-│       ├── state.py         # Connection state machine
-│       └── utils.py         # BLE utility functions
+│   └── ble/          # BLE subsystem — large and internal; read the directory
 ├── node.py           # Node representation and configuration
 ├── protobuf/         # Generated Protocol Buffer files (*_pb2.py, *_pb2.pyi)
-├── tests/            # Unit and integration tests
 ├── powermon/         # Power monitoring tools
-└── analysis/         # Data analysis tools
+├── analysis/         # Data analysis tools
+├── cli/              # Internal CLI runtime (parser, bootstrap, actions)
+├── mesh_interface_runtime/  # Internal MeshInterface runtime decomposition
+└── node_runtime/     # Internal Node runtime decomposition
 examples/             # Usage examples
 protobufs/            # Protocol Buffer source definitions
+tests/                # Root test tree (BLE-focused)
 ```
+
+Tests live in two trees: `meshtastic/tests/` (library and CLI tests) and `tests/`
+(BLE-focused suites).
 
 ## Coding Standards
 
@@ -63,33 +61,18 @@ protobufs/            # Protocol Buffer source definitions
 
 ### Type Annotations
 
-- Add type hints to all new code
 - Project typing baseline is Python 3.11+.
 - Use PEP 604 unions (`X | None`, `A | B`) and built-in generics (`dict[K, V]`, `list[T]`, `tuple[T, ...]`) in new and edited annotations.
-- Do not convert `|` unions to `Optional`/`Union` for compatibility with Python 3.9 (that is out of scope for this project).
-- Avoid mass formatting-only annotation churn; normalize types in the area you are already changing.
-- If LSP/type-checking appears to reject PEP 604 syntax, fix the interpreter/version configuration (project `venv` / uv environment) before editing code.
-- Protobuf types are in `meshtastic.protobuf.*_pb2` modules
+- Protobuf types are in `meshtastic.protobuf.*_pb2` modules.
+- Full rules, including when _not_ to churn annotations: `docs/contributing.md`,
+  "Python and typing baseline".
 
-### Naming Conventions
+### Naming and compatibility
 
-- Classes: `PascalCase` (e.g., `MeshInterface`, `SerialInterface`)
-- Functions/methods: `camelCase` for public API (e.g., `sendText`, `sendData`)
-- Internal functions: `snake_case` with leading underscore (e.g., `_send_packet`)
-- Canonical compatibility/deprecation inventory is `docs/compatibility.md`; keep
-  alias/warning behavior aligned with that document.
-- BLE compatibility exception: keep the historical BLE public method names from
-  the pre-refactor `meshtastic.ble_interface` surface (snake_case such as
-  `find_device`, `read_gatt_char`, `start_notify`) to preserve existing project
-  compatibility.
-- BLE camelCase promotions are intentionally narrow: keep only `findDevice`,
-  `isConnected`, and `stopNotify` as promoted BLE camelCase names unless
-  maintainers explicitly request additional promotions.
-- When adding approved camelCase BLE names, keep legacy snake_case methods as
-  compatibility wrappers and route both names to one implementation.
-- Avoid mass-generating aliases for internal orchestration methods; aliases are
-  strictly for historically public APIs.
-- Constants: `UPPER_SNAKE_CASE` (e.g., `BROADCAST_ADDR`, `LOCAL_ADDR`)
+See `AGENTS.md` ("Naming Conventions", "Deprecation Tracking") and
+`docs/compatibility.md` for naming rules, exceptions, marker scope, and BLE
+collaborator rules. Follow the canonical documents rather than introducing
+additional naming or compatibility rules here.
 
 ### Error Handling
 
@@ -97,42 +80,24 @@ protobufs/            # Protocol Buffer source definitions
 - Provide meaningful error messages
 - `**/__main__.py`: Use `our_exit()` from `meshtastic.util` for CLI exits with error codes.
 - Treat local `_cli_exit()` helpers as internal/local wrappers only (for module-specific formatting or context).
+- Library code raises; the CLI translates failures into user-facing messages and exit codes.
 
 ## Testing
 
-### Test Organization
+`docs/contributing.md` ("Local setup and validation") owns the commands;
+`pytest.ini` declares the markers (`unit`, `unitslow`, `int`, `smoke1`,
+`smoke2`, `smokevirt`, `smokewifi`, `simradio`, `examples`). Tests use fixtures
+from the `conftest.py` in each tree, `hypothesis` for property-based tests, and
+mocks for serial ports and network connections. Test files are named
+`test_<module_name>.py`.
 
-Tests are in `meshtastic/tests/` and use pytest markers:
+## Development Workflow
 
-- `@pytest.mark.unit` - Fast unit tests (default)
-- `@pytest.mark.unitslow` - Slower unit tests
-- `@pytest.mark.int` - Integration tests
-- `@pytest.mark.smoke1` - Single device smoke tests
-- `@pytest.mark.smoke2` - Two device smoke tests
-- `@pytest.mark.smokevirt` - Virtual device smoke tests
-- `@pytest.mark.examples` - Example validation tests
-
-### Running Tests
-
-```bash
-# Run unit tests only (default)
-make test
-# or
-pytest -m unit
-
-# Run all tests
-pytest
-
-# Run with coverage
-make cov
-```
-
-### Writing Tests
-
-- Use `pytest` fixtures from `conftest.py`
-- Use `hypothesis` for property-based testing where appropriate
-- Mock external dependencies (serial ports, network connections)
-- Test file naming: `test_<module_name>.py`
+`docs/contributing.md` owns the workflow. CI-parity install:
+`uv sync --locked --all-extras --group powermon`, then `make ci` (pytest with
+coverage, pylint, ruff on tests, strict mypy) or the individual commands it
+lists. Trunk is the linter orchestrator and pins standalone tools such as Ruff;
+uv pins Pylint and Mypy.
 
 ## Pub/Sub Events
 
@@ -198,22 +163,10 @@ def on_receive(packet, interface):
 pub.subscribe(on_receive, "meshtastic.receive")
 ```
 
-## Development Workflow
-
-Trunk is the repository's linter orchestrator. It pins standalone tools such as
-Ruff, while uv pins project-aware Python tools such as Pylint and Mypy;
-Trunk invokes the latter through the `pylint-uv` and `mypy-uv`
-definitions. Mypy is the canonical Python type checker.
-
-1. Install dependencies: `uv sync --locked --all-extras`
-2. Make changes
-3. Run unified lint/type checks: `TRUNK_INTERACTIVE=0 .trunk/trunk check --fix --show-existing`
-4. Run tests: `uv run --locked pytest -m unit`
-5. Update documentation if needed
-
 ## CLI Development
 
-The CLI is in `meshtastic/__main__.py`. When adding new CLI commands:
+The CLI is in `meshtastic/__main__.py`, with the implementation in the internal
+`meshtastic.cli` package. When adding new CLI commands:
 
 - Use argparse for argument parsing
 - Support `--dest` for specifying target node
@@ -233,10 +186,12 @@ The CLI is in `meshtastic/__main__.py`. When adding new CLI commands:
 - `requests` - HTTP requests
 - `packaging` - Version parsing and comparison helpers
 - `websockets` - WebSocket transport for the interface proxy
+- `ifaddr`, `dbus-fast` (Linux), `typing-extensions` (Python < 3.13)
+- CLI niceties are core dependencies: `segno`, `print-color`, `argcomplete`, `wcwidth`
 
-### Optional dependencies
+### Optional
 
-- `cli` extra: `segno`, `print-color`, `argcomplete`, `wcwidth`
+- The `cli` extra is a historical no-op; its packages are core dependencies.
 - `analysis` extra: `dash`, `dash-bootstrap-components`, `plotly`, `pandas`, `pandas-stubs`, `pyarrow`, `parse`, `platformdirs`
 - tunnel support is built in (in-tree `LinuxTunDevice`, stdlib only)
 - `powermon` dependency group (`--group powermon`): `riden`, `ppk2-api`, `parse`, `pyarrow`, `platformdirs`
@@ -245,6 +200,6 @@ The CLI is in `meshtastic/__main__.py`. When adding new CLI commands:
 
 - Always test with actual Meshtastic hardware when possible
 - Be mindful of radio regulations in your region
-- The nodedb (`interface.nodes`) is read-only
+- The node database (`interface.nodes`) stays mutable for historical callers; `queryNodes()` returns detached observations
 - Packet IDs are random 32-bit integers
 - Default timeout is 300 seconds for operations
