@@ -13,11 +13,10 @@ import signal
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator
 from types import FrameType, ModuleType
-from typing import IO, Any, NoReturn, Protocol
+from typing import IO, Any, NoReturn
 
-from google.protobuf.descriptor import FieldDescriptor
 from google.protobuf.json_format import MessageToDict
 from pubsub import pub
 
@@ -376,11 +375,6 @@ def _cli_print(message: str, *, force: bool = False) -> None:
             output(message)
         return
     print(message)
-
-
-def _report_pref_validation(message: str) -> None:
-    """Report preference validation through the extracted runtime."""
-    cli_preference_runtime.report_pref_validation(message, cli_print=_cli_print)
 
 
 def supportInfo(*, cli_print: Callable[[str], None] = print) -> None:
@@ -746,14 +740,6 @@ _REDACTED_PREF_VALUE = cli_preference_runtime.REDACTED_PREF_VALUE
 _SET_VALUE_REJECTED_MESSAGE = cli_preference_runtime.SET_VALUE_REJECTED_MESSAGE
 
 
-class _DescriptorLike(Protocol):
-    """Structural descriptor type shared by pure-Python and upb protobuf runtimes."""
-
-    @property
-    def fields(self) -> Sequence[FieldDescriptor]:
-        """Return fields declared by this message descriptor."""
-
-
 _is_secret_pref = cli_preference_runtime.is_secret_pref
 _redact_pref_value = cli_preference_runtime.redact_pref_value
 
@@ -798,37 +784,6 @@ _protobuf_field_type_label = cli_preference_runtime.protobuf_field_type_label
 
 
 _print_channel_field_choices = cli_channel_contact_actions._print_channel_field_choices
-
-
-def _reject_pref_value(
-    field: FieldDescriptor, *, field_path: str, raw_value: Any
-) -> bool:
-    """Compatibility wrapper for preference value rejection/reporting."""
-    return cli_preference_runtime.reject_pref_value(
-        field,
-        field_path=field_path,
-        raw_value=raw_value,
-        cli_print=_cli_print,
-    )
-
-
-def _assign_scalar_pref_value(
-    target: Any,
-    field: FieldDescriptor,
-    value: Any,
-    *,
-    field_path: str,
-    raw_value: Any,
-) -> bool:
-    """Compatibility wrapper for scalar protobuf preference assignment."""
-    return cli_preference_runtime.assign_scalar_pref_value(
-        target,
-        field,
-        value,
-        field_path=field_path,
-        raw_value=raw_value,
-        cli_print=_cli_print,
-    )
 
 
 def setPref(config: Any, comp_name: str, raw_val: Any) -> bool:
@@ -1221,19 +1176,6 @@ def _create_power_meter() -> None:
     meter = replacement
     if previous is not None and previous is not replacement:
         _close_power_meter_quietly(previous)
-
-
-def _power_meter_requested(args: argparse.Namespace) -> bool:
-    """Return whether parsed CLI arguments require powermon meter setup."""
-    return any(
-        (
-            args.power_riden,
-            args.power_ppk2_meter,
-            args.power_ppk2_supply,
-            args.power_sim,
-            args.power_voltage is not None,
-        )
-    )
 
 
 # COMPAT_STABLE_SHIM: legacy snake_case helper for callers importing this module.
