@@ -138,6 +138,93 @@ def test_writeChannel_forwards_admin_index_to_session_key_bootstrap(
     )
 
 
+def _node_with_named_admin_channel(
+    autospec_local_node_iface: Callable[[type[Any]], MagicMock],
+) -> tuple[Node, MagicMock]:
+    """Build a local node whose channel 3 is an enabled channel named ``admin``.
+
+    The interface stub resolves sends through ``sendData`` so tests can observe
+    which admin channel the transport actually used, without device I/O.
+    """
+    iface = autospec_local_node_iface(MeshInterface)
+    anode = Node(iface, "!12345678", noProto=False)
+    iface.localNode = anode
+    admin_channel = Channel(index=3, role=Channel.Role.SECONDARY)
+    admin_channel.settings.name = "admin"
+    anode.channels = [
+        Channel(index=0, role=Channel.Role.PRIMARY),
+        Channel(index=1, role=Channel.Role.DISABLED),
+        Channel(index=2, role=Channel.Role.DISABLED),
+        admin_channel,
+    ]
+    iface._get_or_create_by_num.return_value = {"adminSessionPassKey": b"k"}
+    iface.sendData.return_value = mesh_pb2.MeshPacket()
+    return anode, iface
+
+
+@pytest.mark.unit
+def test_writeChannel_explicit_zero_admin_index_targets_channel_zero(
+    autospec_local_node_iface: Callable[[type[Any]], MagicMock],
+) -> None:
+    """An explicit adminIndex=0 writes on channel 0 even with an ``admin`` channel."""
+    anode, iface = _node_with_named_admin_channel(autospec_local_node_iface)
+
+    anode.writeChannel(0, adminIndex=0)
+
+    assert iface.sendData.call_args.kwargs["channelIndex"] == 0
+    outbound = iface.sendData.call_args.args[0]
+    assert outbound.set_channel.index == 0
+
+
+@pytest.mark.unit
+def test_writeChannel_omitted_admin_index_targets_configured_admin_channel(
+    autospec_local_node_iface: Callable[[type[Any]], MagicMock],
+) -> None:
+    """An omitted adminIndex writes on the configured admin channel."""
+    anode, iface = _node_with_named_admin_channel(autospec_local_node_iface)
+
+    anode.writeChannel(3)
+
+    assert iface.sendData.call_args.kwargs["channelIndex"] == 3
+    outbound = iface.sendData.call_args.args[0]
+    assert outbound.set_channel.index == 3
+
+
+@pytest.mark.unit
+def test_writeChannel_named_admin_channel_at_nonzero_index_preferred_over_zero(
+    autospec_local_node_iface: Callable[[type[Any]], MagicMock],
+) -> None:
+    """Admin traffic rides a named ``admin`` channel; upstream wrote to channel 0."""
+    anode, iface = _node_with_named_admin_channel(autospec_local_node_iface)
+
+    anode.writeChannel(1)
+
+    assert iface.sendData.call_args.kwargs["channelIndex"] == 3
+    outbound = iface.sendData.call_args.args[0]
+    assert outbound.set_channel.index == 1
+
+
+@pytest.mark.unit
+def test_writeChannel_without_admin_channel_targets_channel_zero(
+    autospec_local_node_iface: Callable[[type[Any]], MagicMock],
+) -> None:
+    """Without a configured admin channel, an omitted adminIndex falls back to 0."""
+    iface = autospec_local_node_iface(MeshInterface)
+    anode = Node(iface, "!12345678", noProto=False)
+    iface.localNode = anode
+    anode.channels = [
+        Channel(index=0, role=Channel.Role.PRIMARY),
+        Channel(index=1, role=Channel.Role.DISABLED),
+        Channel(index=2, role=Channel.Role.DISABLED),
+    ]
+    iface._get_or_create_by_num.return_value = {"adminSessionPassKey": b"k"}
+    iface.sendData.return_value = mesh_pb2.MeshPacket()
+
+    anode.writeChannel(0)
+
+    assert iface.sendData.call_args.kwargs["channelIndex"] == 0
+
+
 @pytest.mark.unit
 def test_writeConfig_traffic_management(
     autospec_local_node_iface: Callable[[type[Any]], MagicMock],
