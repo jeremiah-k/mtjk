@@ -168,6 +168,7 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
         self._reconnect_max_delay = self.DEFAULT_RECONNECT_MAX_DELAY
         self._reconnect_lock = threading.RLock()
         self._reconnect_attempt_lock = threading.Lock()
+        self._reconnect_dial = threading.local()
         self._reconnect_attempt_in_progress = False
         self._fatal_disconnect = False
 
@@ -322,13 +323,26 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
 
         Stores the resulting connected socket on self.socket. The shared dial
         helper also serves reconnect attempts and invalidates the previous
-        connection lifetime before
-        the new socket can be observed. A heartbeat send parked from the old
-        lifetime then fails the fence instead of writing into the replacement.
+        connection lifetime before the new socket can be observed. A parked
+        heartbeat then fails the fence instead of writing into the replacement.
         The constructor's first socket has no heartbeat to invalidate, so the
         bump is a no-op before the base constructor creates the heartbeat state.
         """
-        self._dial_and_adopt_socket()
+        adopted = self._dial_and_adopt_socket()
+        if hasattr(self._reconnect_dial, "adopted"):
+            self._reconnect_dial.adopted = adopted
+
+    def _dial_for_reconnect(self) -> socket.socket | None:
+        """Honor myConnect overrides without claiming another thread's socket."""
+        # Only a call through the base adoption path proves ownership. A
+        # custom dial may install its own socket but cannot authorize a drop.
+        self._reconnect_dial.adopted = None
+        try:
+            self.myConnect()
+            adopted: socket.socket | None = self._reconnect_dial.adopted
+            return adopted
+        finally:
+            del self._reconnect_dial.adopted
 
     def _dial_and_adopt_socket(self) -> socket.socket | None:
         """Dial and return the socket only if this call adopts it."""
@@ -710,7 +724,7 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
             # A direct myConnect() call may win after the snapshot.
             adopted_socket = None
             try:
-                adopted_socket = self._dial_and_adopt_socket()
+                adopted_socket = self._dial_for_reconnect()
             except ConnectionError as connect_ex:
                 logger.debug("Reconnect for %s aborted: %s", self.hostname, connect_ex)
                 connect_failed = True

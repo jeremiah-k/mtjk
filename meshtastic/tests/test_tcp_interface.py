@@ -1482,3 +1482,32 @@ def test_reconnect_drop_preserves_active_and_replaced_ack_tombstones() -> None:
         with iface._queue_lock:
             runtime._release_active_send_id_locked(active_id)
         iface.close()
+
+
+@pytest.mark.unit
+def test_reconnect_uses_custom_dial_without_assuming_queue_ownership() -> None:
+    """A tunnel override can reconnect without opening a direct socket."""
+    tunnel = MagicMock()
+
+    class TunnelInterface(TCPInterface):
+        def myConnect(self) -> None:
+            """Install a socket acquired by the tunnel."""
+            self.socket = tunnel
+
+    iface = TunnelInterface("localhost", noProto=True, connectNow=False)
+    iface._rxThread = threading.current_thread()
+    packet = _reconnect_to_radio(_RECONNECT_QUEUED_PACKET_ID)
+    try:
+        iface.queue[packet.packet.id] = packet
+        with (
+            patch("socket.create_connection") as direct,
+            patch.object(iface, "_start_config") as configure,
+            patch.object(iface, "_sleep_reconnect_delay", return_value=True),
+        ):
+            assert iface._attempt_reconnect()
+        direct.assert_not_called()
+        configure.assert_called_once()
+        assert iface.socket is tunnel
+        assert iface.queue[packet.packet.id] is packet
+    finally:
+        iface.close()
