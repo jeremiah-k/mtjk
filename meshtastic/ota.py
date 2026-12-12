@@ -194,7 +194,7 @@ class ESP32WiFiOTA:
         OTAError
             When the line exceeds the response cap, is not valid UTF-8, or
             the phase budget expires. Budget expiry is observed two ways:
-            between reads at the top of the loop, and through a read that
+            before and after each read, and through a read that
             blocks past its clamp when the clamp is the remaining budget
             (no per-read allowance, or a remaining budget no larger than
             the allowance). Both describe a stalled peer rather than an
@@ -224,9 +224,16 @@ class ESP32WiFiOTA:
             try:
                 char = sock.recv(1)
             except socket.timeout as exc:
-                if clamp_is_budget:
+                if clamp_is_budget or (
+                    deadline is not None and _monotonic_time() >= deadline
+                ):
                     raise _phase_timeout_error(stage, budget_seconds) from exc
                 raise
+
+            # A relative socket timeout cannot enforce an absolute deadline
+            # if the caller is descheduled between calculating it and recv().
+            if deadline is not None and _monotonic_time() >= deadline:
+                raise _phase_timeout_error(stage, budget_seconds)
 
             if not char:
                 raise ConnectionError("Connection closed while waiting for response")
@@ -290,7 +297,7 @@ class ESP32WiFiOTA:
         transfer timeout, so a device that never answers the start command
         fails retryably; the silent erase wait that follows ERASING is
         bounded by the ready-phase budget alone. Exhausted budgets —
-        observed between reads or through a read that blocks past its
+        observed before or after reads or through a read that blocks past its
         budget clamp — over-cap response lines, and non-UTF-8 responses
         raise the non-retryable ``OTAError``. A read that times out after
         the full per-read allowance during the initial handshake raises

@@ -115,16 +115,15 @@ class _ScriptedOTASocket:
             self._clock.advance(self._advance_per_read)
             raise chunk
         if isinstance(chunk, _DelayedOTAResponse):
-            current_timeout = self._current_timeout()
-            if current_timeout is not None and (
-                chunk.blocked_seconds > current_timeout
-            ):
-                self._clock.advance(current_timeout)
-                raise socket.timeout()
-            self._clock.advance(chunk.blocked_seconds)
-            return chunk.payload
-        self._clock.advance(self._advance_per_read)
-        return chunk
+            delay, payload = chunk.blocked_seconds, chunk.payload
+        else:
+            delay, payload = self._advance_per_read, chunk
+        current_timeout = self._current_timeout()
+        if current_timeout is not None and delay > current_timeout:
+            self._clock.advance(current_timeout)
+            raise socket.timeout()
+        self._clock.advance(delay)
+        return payload
 
     def close(self) -> None:
         """Record the socket release."""
@@ -1139,8 +1138,12 @@ def test_esp32_wifi_ota_update_restores_transfer_timeout_after_phase(
 ) -> None:
     """Clamped read timeouts are restored before the firmware transfer continues."""
     clock = _FakeOTAClock()
-    chunks = [b"O", b"K", b"\n", b"O", b"K", b"\n"]
-    socket_double = _ScriptedOTASocket(chunks, clock, advance_per_read=6.0)
+    socket_double = _ScriptedOTASocket(
+        [_DelayedOTAResponse(6.0, payload=byte) for byte in (b"O", b"K", b"\n")]
+        + [b"O", b"K", b"\n"],
+        clock,
+        advance_per_read=4.0,
+    )
 
     with (
         patch("meshtastic.ota.socket.create_connection", return_value=socket_double),
@@ -1157,7 +1160,54 @@ def test_esp32_wifi_ota_update_restores_transfer_timeout_after_phase(
         14.0,
         8.0,
     ]
-    assert socket_double.settimeout_calls[3] == OTA_SOCKET_TIMEOUT_SECONDS
+    assert socket_double.settimeout_calls[3:] == [
+        OTA_SOCKET_TIMEOUT_SECONDS,
+        OTA_SOCKET_TIMEOUT_SECONDS,
+        11.0,
+        7.0,
+        OTA_SOCKET_TIMEOUT_SECONDS,
+    ]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("verification", [False, True])
+@pytest.mark.parametrize("pause", [4.0, 5.0, 6.0])
+# pylint: disable=redefined-outer-name
+def test_esp32_wifi_ota_update_checks_deadline_after_final_read(
+    firmware_file_factory: Callable[..., str], verification: bool, pause: float
+) -> None:
+    """A newline buffered during a scheduling pause cannot extend either phase."""
+    clock = _FakeOTAClock()
+    chunks = [b"O", b"K", b"\n", b"O", b"K", b"\n"]
+    socket_double = _ScriptedOTASocket(chunks, clock)
+    set_timeout = socket_double.settimeout
+    final_read_call = 7 if verification else 3
+
+    def pause_after_clamp(value: float) -> None:
+        set_timeout(value)
+        if len(socket_double.settimeout_calls) == final_read_call:
+            clock.advance(pause)
+
+    with (
+        patch("meshtastic.ota.socket.create_connection", return_value=socket_double),
+        patch("meshtastic.ota._monotonic_time", clock),
+        patch("meshtastic.ota.OTA_READY_PHASE_TIMEOUT_SECONDS", 5.0),
+        patch("meshtastic.ota.OTA_VERIFY_PHASE_TIMEOUT_SECONDS", 5.0),
+        patch.object(socket_double, "settimeout", side_effect=pause_after_clamp),
+    ):
+        ota = ESP32WiFiOTA(firmware_file_factory(b"firmware"), "192.168.1.1")
+        if pause < 5.0:
+            ota.update()
+        else:
+            stage = "completion" if verification else "ready"
+            with pytest.raises(
+                OTAError, match=rf"did not finish wait for OTA {stage} response"
+            ) as exc_info:
+                ota.update()
+            assert not isinstance(exc_info.value, OTATransportError)
+
+    assert socket_double.closed
+    assert (b"firmware" in socket_double.sent) is (verification or pause < 5.0)
 
 
 @pytest.mark.unit
