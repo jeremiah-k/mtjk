@@ -12,7 +12,7 @@ from pubsub import pub
 import meshtastic.tcp_interface
 
 
-def onReceive(packet: Any, _interface: Any) -> None:
+def onReceive(packet: Any, interface: Any) -> None:  # pylint: disable=unused-argument
     """Handle an incoming packet."""
     print(f"Received: {packet}")
 
