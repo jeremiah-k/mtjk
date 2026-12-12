@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import glob
 import logging
 import os
@@ -131,6 +130,16 @@ def _linux_by_id_aliases() -> dict[str, str]:
     return _serial_aliases(_LINUX_SERIAL_BY_ID_DIR)
 
 
+def _canonical_port_name(port: str) -> str:
+    """Resolve filesystem aliases without treating COM names as paths."""
+    if platform.system() == "Windows" or not os.path.isabs(port):
+        return port
+    try:
+        return os.path.realpath(port)
+    except OSError:
+        return port
+
+
 def _describe_ports(ports: Sequence[str]) -> list[_PortDescription]:
     """Collect the identifiers available for each detected serial port.
 
@@ -139,20 +148,23 @@ def _describe_ports(ports: Sequence[str]) -> list[_PortDescription]:
     an ambiguous-port error can present one identifier group per port.
     """
     info_by_device: dict[str, Any] = {}
-    for info in serial.tools.list_ports.comports():
+    try:
+        available_ports = serial.tools.list_ports.comports()
+        alias_by_realpath = _linux_by_id_aliases()
+    except (OSError, TypeError, ValueError):
+        # Metadata is optional: USB hot-unplug can invalidate enumeration
+        # after discovery has already established that the choice is ambiguous.
+        logger.debug("Unable to collect serial port identifiers", exc_info=True)
+        return [_PortDescription(port, port, (), None, None, None) for port in ports]
+    for info in available_ports:
         device = getattr(info, "device", None)
         if device:
-            with contextlib.suppress(OSError):
-                info_by_device[os.path.realpath(device)] = info
+            info_by_device[_canonical_port_name(device)] = info
 
-    alias_by_realpath = _linux_by_id_aliases()
     alias_to_device = {alias: resolved for resolved, alias in alias_by_realpath.items()}
     descriptions: list[_PortDescription] = []
     for port in ports:
-        try:
-            device = os.path.realpath(port)
-        except OSError:
-            device = port
+        device = _canonical_port_name(port)
         if port in alias_to_device:
             device = alias_to_device[port]
         info = info_by_device.get(device)

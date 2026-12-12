@@ -445,6 +445,23 @@ def test_describe_ports_reports_the_bare_path_when_nothing_is_known(
     assert detail.usb_ids is None
 
 
+@pytest.mark.unit
+@patch("platform.system", return_value="Windows")
+@patch("os.path.realpath", side_effect=AssertionError("COM names are not paths"))
+@patch("serial.tools.list_ports.comports")
+def test_describe_ports_preserves_windows_com_names(
+    patch_comports: MagicMock, patch_realpath: MagicMock, patch_system: MagicMock
+) -> None:
+    """Windows identifiers remain usable, including when metadata is missing."""
+    patch_comports.return_value = [SimpleNamespace(device="COM10", description="Radio")]
+    details = _describe_ports(["COM10", "COM11"])
+    assert [
+        (detail.device, detail.description, detail.aliases) for detail in details
+    ] == [("COM10", "Radio", ()), ("COM11", None, ())]
+    patch_realpath.assert_not_called()
+    patch_system.assert_called()
+
+
 @pytest.mark.unitslow
 @patch("serial.tools.list_ports.comports")
 def test_findPorts_when_duplicate_found_and_duplicate_option_used(

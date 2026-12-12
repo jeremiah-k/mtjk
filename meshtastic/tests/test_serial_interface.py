@@ -89,6 +89,24 @@ def test_SerialInterface_multiple_ports(mocked_findPorts: MagicMock) -> None:
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    "error", [OSError("unplugged"), TypeError("missing VID"), ValueError("invalid VID")]
+)
+@patch("meshtastic.util.findPorts", return_value=["/dev/ttyUSB0", "/dev/ttyUSB1"])
+def test_multiple_ports_survive_metadata_failure(
+    mocked_find_ports: MagicMock, error: Exception
+) -> None:
+    """A failed optional enumeration must preserve the ambiguity error."""
+    with patch("serial.tools.list_ports.comports", side_effect=error):
+        with pytest.raises(MeshInterface.MeshInterfaceError) as exc_info:
+            SerialInterface(noProto=True)
+    mocked_find_ports.assert_called_once()
+    assert str(exc_info.value).endswith(
+        "  Ports detected:\n    /dev/ttyUSB0\n    /dev/ttyUSB1"
+    )
+
+
+@pytest.mark.unit
 @patch(
     "meshtastic.serial_interface._describe_ports",
 )
@@ -122,7 +140,7 @@ def test_SerialInterface_multiple_ports_message_groups_identifiers(
         SerialInterface(noProto=True)
 
     message = str(exc_info.value)
-    assert "  Detected ports:" in message
+    assert "  Ports detected:" in message
     assert (
         "\n    /dev/ttyUSB0 - RAKwireless WisCore RAK4631 Board (serial DE878BED061287C3)\n"
         in message

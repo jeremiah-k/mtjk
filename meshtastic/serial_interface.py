@@ -113,7 +113,7 @@ def _multi_port_error_message(ports: list[str]) -> str:
         "one serial port must be specified with '--port'.",
         "  Auto-detection cannot disambiguate when multiple compatible devices "
         "or overlapping USB VID/PID aliases are present.",
-        "  Detected ports:",
+        "  Ports detected:",
     ]
     for detail in _describe_ports(ports):
         lines.append(f"    {_port_display_name(detail)}")
