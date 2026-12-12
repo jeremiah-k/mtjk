@@ -28,29 +28,15 @@ from google.protobuf.message import Message
 
 from meshtastic._descriptor import _is_repeated_field
 from meshtastic._interface_errors import MeshInterfaceError
+from meshtastic._pref_conversion import (
+    _UNSIGNED_INTEGER_TYPES,
+    _integer_range_for_width,
+)
 from meshtastic.protobuf import nanopb_pb2
 from meshtastic.schema_metadata import _get_field_limits
 
 _STRING = FieldDescriptor.TYPE_STRING
 _BYTES = FieldDescriptor.TYPE_BYTES
-_SIGNED_INTEGER_TYPES = frozenset(
-    {
-        FieldDescriptor.TYPE_INT32,
-        FieldDescriptor.TYPE_INT64,
-        FieldDescriptor.TYPE_SINT32,
-        FieldDescriptor.TYPE_SINT64,
-        FieldDescriptor.TYPE_SFIXED32,
-        FieldDescriptor.TYPE_SFIXED64,
-    }
-)
-_UNSIGNED_INTEGER_TYPES = frozenset(
-    {
-        FieldDescriptor.TYPE_UINT32,
-        FieldDescriptor.TYPE_UINT64,
-        FieldDescriptor.TYPE_FIXED32,
-        FieldDescriptor.TYPE_FIXED64,
-    }
-)
 
 _SILENT_DROP_NOTE = "the device would silently drop this message instead of applying it"
 
@@ -109,19 +95,14 @@ def _check_integer_width(
     context: str,
 ) -> None:
     """Reject integer values that cannot fit nanopb's configured storage width."""
-    if field.type in _UNSIGNED_INTEGER_TYPES:
-        minimum = 0
-        maximum = (1 << bit_width) - 1
-        range_label = "unsigned"
-    elif field.type in _SIGNED_INTEGER_TYPES:
-        minimum = -(1 << (bit_width - 1))
-        maximum = (1 << (bit_width - 1)) - 1
-        range_label = "signed"
-    else:
+    storage_range = _integer_range_for_width(field.type, bit_width)
+    if storage_range is None:
         # Enum storage is compiler/generator-version sensitive; protobuf enum
         # validity is handled by its own schema and is intentionally not inferred
         # from nanopb int_size here.
         return
+    minimum, maximum = storage_range
+    range_label = "unsigned" if field.type in _UNSIGNED_INTEGER_TYPES else "signed"
 
     elements = value if _is_repeated_field(field) else [value]
     for index, element in enumerate(elements):

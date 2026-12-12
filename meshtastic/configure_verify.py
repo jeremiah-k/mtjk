@@ -16,6 +16,7 @@ import meshtastic.util
 from meshtastic import _descriptor
 from meshtastic._core_constants import DECODE_ERROR_KEY
 from meshtastic._deadline import _current_deadline, _remaining_timeout
+from meshtastic._pref_conversion import _convert_pref_value
 from meshtastic.mesh_interface import MeshInterface
 from meshtastic.mesh_interface_runtime.request_wait import DECODE_FAILED_PREFIX
 from meshtastic.node_runtime.admin_wait import (
@@ -157,10 +158,12 @@ class LocalApplyVerification:
 _is_repeated_field = _descriptor._is_repeated_field
 
 
+# Never equal to any device value, so a refused element always verifies as a
+# mismatch even when its raw form would compare equal to the stored number.
+_REFUSED_ELEMENT = object()
+
+
 def _coerce_element(field_desc: Any, element: Any) -> Any:
-    # TYPE_STRING: preserve as-is (do not apply fromStr)
-    if _is_string_field(field_desc):
-        return element
     # Enum fields: convert enum name to enum number
     if field_desc.enum_type is not None and isinstance(element, str):
         enum_val = field_desc.enum_type.values_by_name.get(element)
@@ -171,11 +174,17 @@ def _coerce_element(field_desc: Any, element: Any) -> Any:
             element,
         )
         return element
-    # Non-string, non-enum fields: apply fromStr for coercion
-    # Note: TYPE_STRING fields are already handled above and returned unchanged
-    if isinstance(element, str) and field_desc.enum_type is None:
-        return meshtastic.util.fromStr(element)
-    return element
+    # Everything else decodes through the one shared preference conversion so
+    # verification agrees with the write side; a refused value is a mismatch.
+    converted, value, refusal = _convert_pref_value(field_desc, element)
+    if not converted:
+        logger.debug(
+            "Refused value %r for repeated element (%s refusal); treating as mismatch.",
+            element,
+            refusal.reason.value if refusal is not None else "unknown",
+        )
+        return _REFUSED_ELEMENT
+    return value
 
 
 def _is_string_field(field_desc: Any) -> bool:
@@ -227,7 +236,8 @@ def _verify_requested_fields(
     Recursively walks *yaml_dict*, converting each camelCase key to
     snake_case and looking up the corresponding field on *proto_message*.
     For leaf values, enum strings are resolved to their numeric form and
-    non-enum strings are coerced via ``meshtastic.util.fromStr()``.
+    every other raw value decodes through the shared descriptor-aware
+    preference conversion, so verification agrees with the write side.
     Repeated fields are compared as lists; non-repeated fields that
     receive a list use only the first element. Repeated message fields
     are compared field-by-field per element.
@@ -290,6 +300,7 @@ def _verify_requested_fields(
                         mismatches.append(f"{section_path}.{snake_key}")
             else:
                 scalar: Any = yaml_value
+                refused = False
                 if field_desc.enum_type is not None and isinstance(yaml_value, str):
                     enum_val = field_desc.enum_type.values_by_name.get(yaml_value)
                     if enum_val is not None:
@@ -303,11 +314,25 @@ def _verify_requested_fields(
                         )
                         scalar = yaml_value
                 if (
-                    isinstance(yaml_value, str)
+                    not isinstance(yaml_value, (list, tuple))
                     and field_desc.enum_type is None
                     and not _is_string_field(field_desc)
                 ):
-                    scalar = meshtastic.util.fromStr(yaml_value)
+                    converted, value, refusal = _convert_pref_value(
+                        field_desc, yaml_value
+                    )
+                    if not converted:
+                        refused = True
+                        logger.debug(
+                            "Refused value %r for field %s.%s (%s); "
+                            "treating as mismatch.",
+                            yaml_value,
+                            section_path,
+                            snake_key,
+                            refusal.reason.value if refusal is not None else "unknown",
+                        )
+                    else:
+                        scalar = value
                 if isinstance(scalar, (list, tuple)):
                     logger.debug(
                         "YAML provided a list for non-repeated field %s.%s; using first element.",
@@ -315,7 +340,7 @@ def _verify_requested_fields(
                         snake_key,
                     )
                     scalar = scalar[0] if scalar else scalar
-                if (
+                if refused or (
                     scalar != actual
                     and snake_key not in _lora_dormant_fields(proto_message)
                     and not _neighbor_info_effective_default_equivalence(
