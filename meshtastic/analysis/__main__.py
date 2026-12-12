@@ -6,7 +6,7 @@ import logging
 import os
 import re
 from collections.abc import Iterable
-from typing import Any, NoReturn, cast
+from typing import Any, NamedTuple, NoReturn, cast
 
 import dash_bootstrap_components as dbc  # type: ignore[import-untyped]
 import numpy as np
@@ -20,11 +20,58 @@ from pyarrow import feather
 from .. import mesh_pb2, powermon_pb2, util
 from ..slog import rootDir
 
-# Configure panda options
-pd.options.mode.copy_on_write = True
-
 BOARD_ID_INTEGER_RE = re.compile(r"^[+-]?[0-9]+$")
 PMON_MARKER_Y_POSITION = 10.0
+POWER_CHART_HEADING = "Meshtastic power analysis"
+CURRENT_FAMILY_COLUMNS: tuple[str, str, str] = ("average_mA", "max_mA", "min_mA")
+LEGACY_FAMILY_COLUMNS: tuple[str, str, str] = ("average_mW", "max_mW", "min_mW")
+CURRENT_FAMILY_Y_AXIS_TITLE = "Current (mA)"
+LEGACY_FAMILY_Y_AXIS_TITLE = "Legacy log value (mW, or mA without voltage)"
+CURRENT_FAMILY_LEGEND_NAMES = (
+    "avg current (mA)",
+    "max current (mA)",
+    "min current (mA)",
+)
+LEGACY_FAMILY_LEGEND_NAMES = ("avg (legacy)", "max (legacy)", "min (legacy)")
+_NO_COMPLETE_FAMILY_ERROR = (
+    "No complete power column family found. Expected all of "
+    f"{CURRENT_FAMILY_COLUMNS} or all of {LEGACY_FAMILY_COLUMNS} "
+    "with non-null values; available columns: {available_columns}"
+)
+_EMPTY_FAMILY_ERROR = (
+    "No non-null power data found in either power column family "
+    f"({CURRENT_FAMILY_COLUMNS} or {LEGACY_FAMILY_COLUMNS})"
+)
+
+
+class _PowerFamily(NamedTuple):
+    """A coherent set of power-series columns with its chart labels.
+
+    Parameters
+    ----------
+    columns : tuple[str, str, str]
+        Average, max, and min column names belonging to one family.
+    y_axis_title : str
+        Measurement axis title including the unit or its caveat.
+    legend_names : tuple[str, str, str]
+        Legend labels for the average, max, and min traces.
+    """
+
+    columns: tuple[str, str, str]
+    y_axis_title: str
+    legend_names: tuple[str, str, str]
+
+
+_CURRENT_POWER_FAMILY = _PowerFamily(
+    columns=CURRENT_FAMILY_COLUMNS,
+    y_axis_title=CURRENT_FAMILY_Y_AXIS_TITLE,
+    legend_names=CURRENT_FAMILY_LEGEND_NAMES,
+)
+_LEGACY_POWER_FAMILY = _PowerFamily(
+    columns=LEGACY_FAMILY_COLUMNS,
+    y_axis_title=LEGACY_FAMILY_Y_AXIS_TITLE,
+    legend_names=LEGACY_FAMILY_LEGEND_NAMES,
+)
 
 
 def _cli_exit(message: str, return_value: int = 1) -> NoReturn:
@@ -357,6 +404,72 @@ def choosePowerColumn(frame: pd.DataFrame, legacy_name: str, new_name: str) -> s
     return choose_power_column(frame, legacy_name, new_name)
 
 
+def _family_is_usable(frame: pd.DataFrame, columns: tuple[str, str, str]) -> bool:
+    """Return True when all three family columns exist and one holds data.
+
+    Parameters
+    ----------
+    frame : pd.DataFrame
+        DataFrame whose columns are searched.
+    columns : tuple[str, str, str]
+        Average, max, and min column names of one measurement family.
+
+    Returns
+    -------
+    bool
+        True when the family is complete and at least one of its columns
+        contains a non-null value.
+    """
+    return all(column in frame.columns for column in columns) and any(
+        frame[column].notna().any() for column in columns
+    )
+
+
+def _select_power_family(frame: pd.DataFrame) -> _PowerFamily:
+    """Select one coherent measurement family for the power chart.
+
+    Prefer the complete current (``*_mA``) family when it holds data, fall
+    back to the complete legacy (``*_mW``) family, and refuse incomplete or
+    fully empty combinations instead of silently mixing columns from both
+    families. Legacy columns are labeled conservatively: without a logged
+    nominal voltage the logger stores mA-equivalent values in them.
+
+    Parameters
+    ----------
+    frame : pd.DataFrame
+        DataFrame read from ``power.feather``.
+
+    Returns
+    -------
+    _PowerFamily
+        The selected family with its columns and chart labels.
+
+    Raises
+    ------
+    ValueError
+        If neither family is complete, or if no complete family contains
+        non-null data.
+    """
+    if _family_is_usable(frame, _CURRENT_POWER_FAMILY.columns):
+        return _CURRENT_POWER_FAMILY
+    if _family_is_usable(frame, _LEGACY_POWER_FAMILY.columns):
+        return _LEGACY_POWER_FAMILY
+    present_power_columns = [
+        column
+        for family in (_CURRENT_POWER_FAMILY, _LEGACY_POWER_FAMILY)
+        for column in family.columns
+        if column in frame.columns
+    ]
+    if not present_power_columns or any(
+        frame[column].notna().any() for column in present_power_columns
+    ):
+        # Neither family is complete for the frame's columns.
+        raise ValueError(  # noqa: TRY003
+            _NO_COMPLETE_FAMILY_ERROR.format(available_columns=list(frame.columns))
+        )
+    raise ValueError(_EMPTY_FAMILY_ERROR)  # noqa: TRY003
+
+
 def _parse_port(value: str) -> int:
     """Validate CLI TCP port values for Dash server binding.
 
@@ -434,6 +547,13 @@ def create_argparser() -> argparse.ArgumentParser:
 def create_dash(slog_path: str) -> Dash:
     """Create a Dash application that visualizes Meshtastic power data from a slog directory.
 
+    All three series come from one measurement family: the current (``*_mA``)
+    columns when that family is complete and holds data, otherwise the legacy
+    (``*_mW``) columns, which may carry current-equivalent values when no
+    nominal voltage was logged. Logs that mix the two families without a
+    complete one are refused with a clear error instead of being plotted
+    with mixed units.
+
     Parameters
     ----------
     slog_path : str
@@ -472,20 +592,20 @@ def create_dash(slog_path: str) -> Dash:
         f["data"][0]["name"] = name
         return f
 
-    avg_col = choose_power_column(dpwr, legacy_name="average_mW", new_name="average_mA")
-    max_col = choose_power_column(dpwr, legacy_name="max_mW", new_name="max_mA")
-    min_col = choose_power_column(dpwr, legacy_name="min_mW", new_name="min_mA")
+    family = _select_power_family(dpwr)
+    avg_col, max_col, min_col = family.columns
+    avg_legend, max_legend, min_legend = family.legend_names
 
     avg_pwr_lines = px.line(dpwr, x="time", y=avg_col).update_traces(line_color="red")
-    _set_legend(avg_pwr_lines, "avg power")
+    _set_legend(avg_pwr_lines, avg_legend)
     max_pwr_points = px.scatter(dpwr, x="time", y=max_col).update_traces(
         marker_color="blue"
     )
-    _set_legend(max_pwr_points, "max power")
+    _set_legend(max_pwr_points, max_legend)
     min_pwr_points = px.scatter(dpwr, x="time", y=min_col).update_traces(
         marker_color="green"
     )
-    _set_legend(min_pwr_points, "min power")
+    _set_legend(min_pwr_points, min_legend)
 
     fake_y = np.full(len(pmon_raises), PMON_MARKER_Y_POSITION)
     pmon_points = px.scatter(pmon_raises, x="time", y=fake_y, text="pm_raises")
@@ -499,12 +619,13 @@ def create_dash(slog_path: str) -> Dash:
     fig = go.Figure(data=figure_data)
 
     fig.update_layout(
-        legend={"yanchor": "top", "y": 0.99, "xanchor": "left", "x": 0.01}
+        legend={"yanchor": "top", "y": 0.99, "xanchor": "left", "x": 0.01},
+        yaxis_title=family.y_axis_title,
     )
 
     # App layout
     app.layout = [
-        html.Div(children="Meshtastic power analysis tool testing..."),
+        html.Div(children=POWER_CHART_HEADING),
         dcc.Graph(figure=fig),
     ]
 

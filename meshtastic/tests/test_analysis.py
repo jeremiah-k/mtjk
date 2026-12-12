@@ -22,6 +22,7 @@ ADDRESS_IN_USE_ERROR = "address already in use"
 try:
     import numpy as np
     import pandas as pd
+    from dash import dcc, html
     from pyarrow import feather
 
     # Depends upon matplotlib & other packages in uv's analysis group, not installed by default
@@ -63,6 +64,74 @@ def _single_bit_power_states() -> tuple[int, int]:
     if len(single_bits) < 2:
         pytest.skip("PowerMon enum must expose at least two single-bit states")
     return single_bits[0], single_bits[1]
+
+
+def _write_power_and_slog(slog_dir: Path, power_data: pd.DataFrame) -> Path:
+    """Write power.feather plus a minimal slog.feather into slog_dir.
+
+    Parameters
+    ----------
+    slog_dir : Path
+        Directory to create; holds the two Feather fixtures.
+    power_data : pd.DataFrame
+        Power rows to write as ``power.feather``.
+
+    Returns
+    -------
+    Path
+        The slog directory that was populated.
+    """
+    slog_dir.mkdir(parents=True, exist_ok=True)
+    feather.write_feather(power_data, str(slog_dir / "power.feather"))
+    slog_data = pd.DataFrame(
+        {
+            "time": pd.array([1, 2, 3], dtype=pd.Int64Dtype()),
+            "pm_mask": pd.array([0, 0, 0], dtype=pd.Int64Dtype()),
+        }
+    )
+    feather.write_feather(slog_data, str(slog_dir / "slog.feather"))
+    return slog_dir
+
+
+def _power_chart_traces(app: Any) -> tuple[Any, dict[str, Any]]:
+    """Return the power graph and its named traces from a Dash app layout.
+
+    Parameters
+    ----------
+    app : Any
+        Dash application whose layout holds exactly one ``dcc.Graph``.
+
+    Returns
+    -------
+    tuple[Any, dict[str, Any]]
+        The graph's figure and a mapping of legend name to trace, excluding
+        unnamed traces such as the power-monitor event markers.
+    """
+    graphs = [component for component in app.layout if isinstance(component, dcc.Graph)]
+    assert len(graphs) == 1
+    figure = cast(Any, graphs[0]).figure
+    traces = {trace.name: trace for trace in figure.data if trace.name}
+    return figure, traces
+
+
+def _chart_heading_texts(app: Any) -> list[str]:
+    """Return the string texts of html.Div headings in a Dash app layout.
+
+    Parameters
+    ----------
+    app : Any
+        Dash application whose layout is inspected for heading divs.
+
+    Returns
+    -------
+    list[str]
+        Heading strings in layout order.
+    """
+    return [
+        component.children
+        for component in app.layout
+        if isinstance(component, html.Div) and isinstance(component.children, str)
+    ]
 
 
 @pytest.mark.unit
@@ -601,6 +670,208 @@ def test_create_dash_with_legacy_mw_columns(tmp_path: Path) -> None:
     assert app is not None
     assert hasattr(app, "layout")
     assert app.layout is not None
+
+
+@pytest.mark.unit
+def test_create_dash_plots_current_family_for_current_only_logs(tmp_path: Path) -> None:
+    """A log with only *_mA columns plots all three traces from those columns."""
+    power_data = pd.DataFrame(
+        {
+            "time": pd.array([1, 2, 3], dtype=pd.Int64Dtype()),
+            "average_mA": pd.array([100.0, 150.0, 200.0], dtype=pd.Float64Dtype()),
+            "max_mA": pd.array([110.0, 160.0, 210.0], dtype=pd.Float64Dtype()),
+            "min_mA": pd.array([90.0, 140.0, 190.0], dtype=pd.Float64Dtype()),
+        }
+    )
+    app = create_dash(str(_write_power_and_slog(tmp_path / "slog", power_data)))
+
+    figure, traces = _power_chart_traces(app)
+
+    assert traces["avg current (mA)"].y == pytest.approx([100.0, 150.0, 200.0])
+    assert traces["max current (mA)"].y == pytest.approx([110.0, 160.0, 210.0])
+    assert traces["min current (mA)"].y == pytest.approx([90.0, 140.0, 190.0])
+    assert figure.layout.yaxis.title.text == "Current (mA)"
+
+
+@pytest.mark.unit
+def test_create_dash_prefers_current_family_when_both_families_exist(
+    tmp_path: Path,
+) -> None:
+    """Distinct *_mA and *_mW families plot the current family, never a mix."""
+    power_data = pd.DataFrame(
+        {
+            "time": pd.array([1, 2, 3], dtype=pd.Int64Dtype()),
+            "average_mA": pd.array([100.0, 150.0, 200.0], dtype=pd.Float64Dtype()),
+            "max_mA": pd.array([110.0, 160.0, 210.0], dtype=pd.Float64Dtype()),
+            "min_mA": pd.array([90.0, 140.0, 190.0], dtype=pd.Float64Dtype()),
+            "average_mW": pd.array([1000.0, 1500.0, 2000.0], dtype=pd.Float64Dtype()),
+            "max_mW": pd.array([1100.0, 1600.0, 2100.0], dtype=pd.Float64Dtype()),
+            "min_mW": pd.array([900.0, 1400.0, 1900.0], dtype=pd.Float64Dtype()),
+        }
+    )
+    app = create_dash(str(_write_power_and_slog(tmp_path / "slog", power_data)))
+
+    figure, traces = _power_chart_traces(app)
+
+    assert sorted(trace.name for trace in figure.data if trace.name) == [
+        "avg current (mA)",
+        "max current (mA)",
+        "min current (mA)",
+    ]
+
+    assert traces["avg current (mA)"].y == pytest.approx([100.0, 150.0, 200.0])
+    assert traces["max current (mA)"].y == pytest.approx([110.0, 160.0, 210.0])
+    assert traces["min current (mA)"].y == pytest.approx([90.0, 140.0, 190.0])
+
+
+@pytest.mark.unit
+def test_create_dash_plots_legacy_family_for_legacy_only_logs(tmp_path: Path) -> None:
+    """A log with only *_mW columns plots all three traces from those columns."""
+    power_data = pd.DataFrame(
+        {
+            "time": pd.array([1, 2, 3], dtype=pd.Int64Dtype()),
+            "average_mW": pd.array([1000.0, 1500.0, 2000.0], dtype=pd.Float64Dtype()),
+            "max_mW": pd.array([1100.0, 1600.0, 2100.0], dtype=pd.Float64Dtype()),
+            "min_mW": pd.array([900.0, 1400.0, 1900.0], dtype=pd.Float64Dtype()),
+        }
+    )
+    app = create_dash(str(_write_power_and_slog(tmp_path / "slog", power_data)))
+
+    _, traces = _power_chart_traces(app)
+
+    assert traces["avg (legacy)"].y == pytest.approx([1000.0, 1500.0, 2000.0])
+    assert traces["max (legacy)"].y == pytest.approx([1100.0, 1600.0, 2100.0])
+    assert traces["min (legacy)"].y == pytest.approx([900.0, 1400.0, 1900.0])
+
+
+@pytest.mark.unit
+def test_create_dash_labels_legacy_values_without_assuming_voltage(
+    tmp_path: Path,
+) -> None:
+    """Legacy-only charts identify their source without assuming a known voltage."""
+    power_data = pd.DataFrame(
+        {
+            "time": pd.array([1, 2, 3], dtype=pd.Int64Dtype()),
+            "average_mW": pd.array([1000.0, 1500.0, 2000.0], dtype=pd.Float64Dtype()),
+            "max_mW": pd.array([1100.0, 1600.0, 2100.0], dtype=pd.Float64Dtype()),
+            "min_mW": pd.array([900.0, 1400.0, 1900.0], dtype=pd.Float64Dtype()),
+        }
+    )
+    app = create_dash(str(_write_power_and_slog(tmp_path / "slog", power_data)))
+
+    figure, traces = _power_chart_traces(app)
+
+    axis_title = figure.layout.yaxis.title.text
+    assert axis_title == "Legacy log value (mW, or mA without voltage)"
+    assert set(traces) == {"avg (legacy)", "max (legacy)", "min (legacy)"}
+    assert _chart_heading_texts(app) == ["Meshtastic power analysis"]
+
+
+@pytest.mark.unit
+def test_create_dash_plots_sparse_legacy_extrema_without_mixing(tmp_path: Path) -> None:
+    """A legacy log with partially null extrema stays on the legacy family."""
+    power_data = pd.DataFrame(
+        {
+            "time": pd.array([1, 2, 3], dtype=pd.Int64Dtype()),
+            "average_mW": pd.array([1000.0, 1500.0, 2000.0], dtype=pd.Float64Dtype()),
+            "max_mW": pd.array([None, 1600.0, 2100.0], dtype=pd.Float64Dtype()),
+            "min_mW": pd.array([900.0, None, 1900.0], dtype=pd.Float64Dtype()),
+        }
+    )
+    app = create_dash(str(_write_power_and_slog(tmp_path / "slog", power_data)))
+
+    _, traces = _power_chart_traces(app)
+
+    assert set(traces) == {"avg (legacy)", "max (legacy)", "min (legacy)"}
+    assert traces["avg (legacy)"].y == pytest.approx([1000.0, 1500.0, 2000.0])
+
+
+@pytest.mark.unit
+def test_create_dash_refuses_incomplete_mixed_families(tmp_path: Path) -> None:
+    """A log mixing families without a complete one is refused, not mixed."""
+    power_data = pd.DataFrame(
+        {
+            "time": pd.array([1, 2, 3], dtype=pd.Int64Dtype()),
+            "average_mA": pd.array([100.0, 150.0, 200.0], dtype=pd.Float64Dtype()),
+            "max_mW": pd.array([1100.0, 1600.0, 2100.0], dtype=pd.Float64Dtype()),
+            "min_mW": pd.array([900.0, 1400.0, 1900.0], dtype=pd.Float64Dtype()),
+        }
+    )
+    with pytest.raises(ValueError, match="No complete power column family"):
+        create_dash(str(_write_power_and_slog(tmp_path / "slog", power_data)))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "family_columns",
+    [
+        ("average_mA", "max_mA", "min_mA"),
+        ("average_mW", "max_mW", "min_mW"),
+    ],
+)
+def test_create_dash_rejects_all_null_power_family(
+    tmp_path: Path, family_columns: tuple[str, str, str]
+) -> None:
+    """A complete family with no data is refused instead of plotted empty."""
+    frame_dict: dict[str, Any] = {
+        "time": pd.array([1, 2, 3], dtype=pd.Int64Dtype()),
+    }
+    for column in family_columns:
+        frame_dict[column] = pd.array([None, None, None], dtype=pd.Float64Dtype())
+    power_data = pd.DataFrame(frame_dict)
+
+    with pytest.raises(ValueError, match="No non-null power data"):
+        create_dash(str(_write_power_and_slog(tmp_path / "slog", power_data)))
+
+
+@pytest.mark.unit
+def test_create_dash_refuses_complete_empty_family_beside_data(
+    tmp_path: Path,
+) -> None:
+    """A complete empty family beside data in an incomplete family is refused as incomplete."""
+    power_data = pd.DataFrame(
+        {
+            "time": pd.array([1, 2, 3], dtype=pd.Int64Dtype()),
+            "average_mA": pd.array([None, None, None], dtype=pd.Float64Dtype()),
+            "max_mA": pd.array([None, None, None], dtype=pd.Float64Dtype()),
+            "min_mA": pd.array([None, None, None], dtype=pd.Float64Dtype()),
+            "average_mW": pd.array([1000.0, 1500.0, 2000.0], dtype=pd.Float64Dtype()),
+        }
+    )
+
+    with pytest.raises(ValueError, match="No complete power column family"):
+        create_dash(str(_write_power_and_slog(tmp_path / "slog", power_data)))
+
+
+@pytest.mark.unit
+def test_create_dash_rejects_all_null_incomplete_families(tmp_path: Path) -> None:
+    """Incomplete families holding no data are refused as empty."""
+    power_data = pd.DataFrame(
+        {
+            "time": pd.array([1, 2, 3], dtype=pd.Int64Dtype()),
+            "average_mA": pd.array([None, None, None], dtype=pd.Float64Dtype()),
+            "max_mW": pd.array([None, None, None], dtype=pd.Float64Dtype()),
+        }
+    )
+
+    with pytest.raises(ValueError, match="No non-null power data"):
+        create_dash(str(_write_power_and_slog(tmp_path / "slog", power_data)))
+
+
+@pytest.mark.unit
+def test_create_dash_refuses_frame_without_power_columns(tmp_path: Path) -> None:
+    """A log with no power column is refused with its available columns named."""
+    power_data = pd.DataFrame(
+        {
+            "time": pd.array([1, 2, 3], dtype=pd.Int64Dtype()),
+        }
+    )
+
+    with pytest.raises(
+        ValueError,
+        match=r"No complete power column family.*available columns: \['time'\]",
+    ):
+        create_dash(str(_write_power_and_slog(tmp_path / "slog", power_data)))
 
 
 @pytest.mark.unit
