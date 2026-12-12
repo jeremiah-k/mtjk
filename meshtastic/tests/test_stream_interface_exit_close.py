@@ -895,6 +895,85 @@ def test_forked_child_does_not_close_parents_interface() -> None:
     assert pipe_data.endswith(disconnect), pipe_data
 
 
+class _RecordingStream:
+    """Minimal stream that records writes and the thread that closed it."""
+
+    def __init__(self) -> None:
+        self.written: list[bytes] = []
+        self.close_threads: list[str] = []
+        self.closed = False
+
+    def write(self, data: bytes) -> int:
+        self.written.append(bytes(data))
+        return len(data)
+
+    def flush(self) -> None:
+        """Accept the transport flush contract without buffering state."""
+
+    def read(self, length: int) -> bytes:
+        """Report an idle device so the reader loop parks in its backoff."""
+        return b""
+
+    def close(self) -> None:
+        if not self.closed:
+            self.close_threads.append(threading.current_thread().name)
+            self.closed = True
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_reader_teardown_during_close_keeps_disconnect_frame() -> None:
+    """A reader that tears down mid-close must not drop the disconnect frame.
+
+    ``_shared_close()`` publishes the shutdown intent before delegating to
+    ``MeshInterface.close()``, so the reader thread can observe ``_wantExit``
+    and run ``_disconnected()`` while close() is still preparing the
+    disconnect write. Transport teardown belongs to the close path: a reader
+    that closes and clears the stream first makes the write raise
+    ``StreamClosedError``, which close() swallows at debug level, and the
+    radio keeps the session open.
+    """
+    from ..mesh_interface import MeshInterface
+    from ..protobuf import mesh_pb2
+    from ..stream_interface import START1, START2
+
+    payload = mesh_pb2.ToRadio(disconnect=True).SerializeToString()
+    disconnect = bytes([START1, START2, 0, len(payload)]) + payload
+
+    stream = _RecordingStream()
+    iface = StreamInterface(noProto=True, connectNow=False)
+    iface.stream = stream
+    iface.connect()
+    iface.noProto = False
+    reader = iface._rxThread
+    assert reader is not None and reader.is_alive()
+
+    original_send_disconnect = MeshInterface._send_disconnect
+
+    def send_disconnect_after_reader_teardown(self: StreamInterface) -> None:
+        # Force the race the exit hook can hit: the reader has already seen the
+        # published shutdown intent and finishes its teardown before the write.
+        thread = getattr(self, "_rxThread", None)
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=5)
+        original_send_disconnect(self)
+
+    try:
+        with patch.object(
+            MeshInterface, "_send_disconnect", send_disconnect_after_reader_teardown
+        ):
+            iface.close()
+    finally:
+        if reader.is_alive():
+            reader.join(timeout=5)
+
+    assert b"".join(stream.written).count(disconnect) == 1, stream.written
+    assert stream.written[-1] == disconnect, stream.written
+    assert stream.close_threads == [
+        threading.current_thread().name
+    ], stream.close_threads
+
+
 @pytest.mark.unit
 def test_import_does_not_register_exit_hook() -> None:
     """Importing the library in a fresh interpreter registers no atexit hook."""

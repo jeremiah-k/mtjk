@@ -582,13 +582,22 @@ class StreamInterface(MeshInterface):
             self.stream = None
 
     def _disconnected(self) -> None:
-        """Perform superclass disconnection cleanup, close the underlying stream if present, and clear the stream reference.
+        """Perform superclass disconnection cleanup and release the transport.
 
-        This method calls MeshInterface._disconnected(self), then, if self.stream is not None, closes it and sets self.stream to None.
+        Calls MeshInterface._disconnected(self), then closes the underlying
+        stream and clears the stream reference. A close() already in progress
+        owns transport teardown: it publishes the shutdown intent this reader
+        reacts to, and it still has to write the disconnect frame on that
+        stream before its own finally block closes it. Tearing the stream down
+        here would make that write raise StreamClosedError, which close()
+        swallows, and the radio would keep the session open.
         """
         super()._disconnected()
 
         with self._connect_lock:
+            if self._stream_close_in_progress:
+                logger.debug("Close in progress; leaving stream teardown to close()")
+                return
             logger.debug("Closing our port")
             self._stable_path = None
             self._close_stream_safely()
