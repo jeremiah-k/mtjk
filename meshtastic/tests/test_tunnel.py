@@ -655,6 +655,8 @@ def test_tunnel_startup_snapshots_valid_addresses_before_logging(
             "missing": {"num": 0x1234},
             "invalid": {"num": 0x1234, "user": None},
             "boolean": {"num": True, "user": {"id": "!bad"}},
+            "negative": {"num": -0xEDCC, "user": {"id": "!negative"}},
+            "overflow": {"num": 0x100001234, "user": {"id": "!overflow"}},
             "valid": {"num": 0x1234, "user": {"id": "!valid"}},
         }
     )

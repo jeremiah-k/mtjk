@@ -6,7 +6,7 @@ from typing import Any
 
 from google.protobuf.descriptor import Descriptor
 
-from meshtastic._core_constants import NODE_NUM_MASK
+from meshtastic._core_constants import BROADCAST_NUM, NODE_NUM_MASK
 from meshtastic.protobuf import mesh_pb2, telemetry_pb2
 
 
@@ -25,7 +25,11 @@ def iter_node_addresses(
             continue
         number = node.get("num")
         user = node.get("user")
-        if not isinstance(number, int) or isinstance(number, bool):
+        if (
+            not isinstance(number, int)
+            or isinstance(number, bool)
+            or not 0 <= number <= BROADCAST_NUM
+        ):
             continue
         node_id = user.get("id") if isinstance(user, dict) else None
         if isinstance(node_id, str) and node_id:
