@@ -14,19 +14,19 @@
     },
     {
       "name": "meshtastic BLE scan",
-      "type": "python",
+      "type": "debugpy",
       "request": "launch",
       "module": "meshtastic",
       "justMyCode": false,
       "args": ["--debug", "--ble-scan"]
     },
     {
-      "name": "meshtastic admin",
+      "name": "meshtastic set modem preset longslow",
       "type": "debugpy",
       "request": "launch",
       "module": "meshtastic",
       "justMyCode": true,
-      "args": ["--debug", "--setch-longslow", "--port", "/dev/ttyUSB1"]
+      "args": ["--debug", "--ch-longslow", "--port", "/dev/ttyUSB1"]
     },
     {
       "name": "meshtastic tunnel",
@@ -43,19 +43,6 @@
       "module": "meshtastic.analysis",
       "justMyCode": false,
       "args": []
-    },
-    {
-      "name": "meshtastic set chan",
-      "type": "debugpy",
-      "request": "launch",
-      "module": "meshtastic",
-      "justMyCode": true,
-      "args": [
-        "--setchan",
-        "psk",
-        "0x1a1a1a1a2b2b2b2b1a1a1a1a2b2b2b2b1a1a1a1a2b2b2b2b1a1a1a1a2b2b2b2b",
-        "--debug"
-      ]
     },
     {
       "name": "meshtastic debug",
@@ -106,7 +93,7 @@
       "args": ["--debug", "--ble", "--info"]
     },
     {
-      "name": "meshtastic debug set region",
+      "name": "meshtastic set region to TW",
       "type": "debugpy",
       "request": "launch",
       "module": "meshtastic",
@@ -159,37 +146,15 @@
       "args": ["--debug", "--set", "telemetry.environment_screen_enabled", "1"]
     },
     {
-      "name": "meshtastic debug setPref telemetry",
-      "type": "debugpy",
-      "request": "launch",
-      "module": "meshtastic",
-      "justMyCode": true,
-      "args": [
-        "--debug",
-        "--set",
-        "telemetry.environment_measurement_enabled",
-        "1"
-      ]
-    },
-    {
-      "name": "meshtastic setpref",
-      "type": "debugpy",
-      "request": "launch",
-      "module": "meshtastic",
-      "justMyCode": true,
-      "args": ["--debug", "--setchan", "psk", ""]
-    },
-    {
-      "name": "meshtastic --ch-set",
+      "name": "meshtastic set channel 0 number to 0",
       "type": "debugpy",
       "request": "launch",
       "module": "meshtastic",
       "justMyCode": true,
       "args": ["--debug", "--ch-set", "channel_num", "0", "--ch-index", "0"]
     },
-
     {
-      "name": "meshtastic seturl",
+      "name": "meshtastic replace channels from example URL",
       "type": "debugpy",
       "request": "launch",
       "module": "meshtastic",
@@ -211,7 +176,7 @@
       "module": "meshtastic",
       "justMyCode": false,
       "args": [
-        "--slog-out",
+        "--slog",
         "default",
         "--power-sim",
         "--power-voltage",
@@ -230,7 +195,7 @@
       "module": "meshtastic",
       "justMyCode": false,
       "args": [
-        "--slog-out",
+        "--slog",
         "default",
         "--power-ppk2-meter",
         "--power-wait",
@@ -270,7 +235,7 @@
       "request": "launch",
       "module": "meshtastic",
       "justMyCode": true,
-      "args": ["--debug", "--settime"]
+      "args": ["--debug", "--set-time"]
     },
     {
       "name": "meshtastic sendtext",
@@ -305,7 +270,7 @@
       "args": [
         "--nodes",
         "--show-fields",
-        "AKA,Pubkey,Role,Role,Role,Latitude,Latitude,deviceMetrics.voltage"
+        "AKA,Pubkey,Role,Latitude,deviceMetrics.voltage"
       ]
     },
     {
@@ -314,7 +279,7 @@
       "request": "launch",
       "module": "meshtastic",
       "justMyCode": true,
-      "args": ["--export-config", "config.json"]
+      "args": ["--export-config", "config.yaml"]
     }
   ]
 }
