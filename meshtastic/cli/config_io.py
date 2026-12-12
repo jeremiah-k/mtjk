@@ -932,6 +932,42 @@ def _write_export_file(
         _terminate_cli(cli_exit, f"ERROR: Failed to write config file: {exc}", 1)
 
 
+_YAML_PARSE_FAILURE_PREFIX = "ERROR: Failed to parse YAML configuration"
+_YAML_PARSE_FAILURE_UNMARKED_SUFFIX = "invalid YAML syntax"
+
+
+def _yaml_error_location(yaml_error: yaml.YAMLError) -> str | None:
+    """Return a one-based location summary from problem or context marks.
+
+    Only the numeric coordinates are read. PyYAML error strings embed the
+    offending source line, which can carry credentials, so the mark's
+    buffer, name, and snippet are never surfaced.
+    """
+    for mark_attribute in ("problem_mark", "context_mark"):
+        mark = getattr(yaml_error, mark_attribute, None)
+        if mark is None:
+            continue
+        try:
+            return f"line {mark.line + 1}, column {mark.column + 1}"
+        except (AttributeError, TypeError):
+            continue
+    return None
+
+
+def _yaml_parse_failure_message(
+    yaml_error: yaml.YAMLError, prefix: str = _YAML_PARSE_FAILURE_PREFIX
+) -> str:
+    """Build a malformed-YAML diagnostic without reproducing document text.
+
+    ``prefix`` selects the command's own failure wording; the location and
+    unmarked fallback share one shape across every YAML-consuming command.
+    """
+    location = _yaml_error_location(yaml_error)
+    if location is None:
+        return f"{prefix}: {_YAML_PARSE_FAILURE_UNMARKED_SUFFIX}"
+    return f"{prefix} at {location}"
+
+
 def _decode_configure_document(
     raw_bytes: bytes | str, path: str, *, cli_exit: CliExit
 ) -> dict[str, Any] | None:
@@ -991,20 +1027,22 @@ def _decode_configure_document(
         except ValueError as exc:
             _fail_invalid_profile(exc)
 
+    yaml_failure_message: str | None = None
     try:
         configuration = yaml.safe_load(text)
     except yaml.YAMLError as yaml_error:
         # A valid protobuf can occasionally contain only YAML-permitted UTF-8
         # bytes. Accept it only when it has recognized DeviceProfile fields;
-        # otherwise preserve the historical malformed-YAML diagnostic.
+        # otherwise report the failure location without reproducing document
+        # text, which PyYAML error strings would otherwise embed.
         try:
             return _decode_profile()
         except ValueError:
-            _terminate_cli(
-                cli_exit,
-                f"ERROR: Failed to parse YAML configuration: {yaml_error}",
-                1,
-            )
+            yaml_failure_message = _yaml_parse_failure_message(yaml_error)
+    if yaml_failure_message is not None:
+        # Raised outside the YAML exception scope so exit seams that surface
+        # tracebacks cannot chain the offending document into them.
+        _terminate_cli(cli_exit, yaml_failure_message, 1)
     if isinstance(configuration, dict) or configuration is None:
         return configuration
     try:

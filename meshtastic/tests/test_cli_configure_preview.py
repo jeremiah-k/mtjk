@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import contextvars
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -613,6 +614,35 @@ def test_preview_configure_rejects_remote_channel_url_with_writes(
         )
 
     assert any("separate operations" in message for message in exits)
+    iface.getNode.assert_not_called()
+    _assert_no_mutations(node, sleeps)
+
+
+@pytest.mark.unit
+def test_preview_configure_rejects_malformed_yaml_without_document_text(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A malformed YAML document fails the dry run without echoing its lines."""
+    secret = "synthetic-secret-marker"
+    path = _write_document(tmp_path, f"config:\n  lora:\n    psk: [{secret}\n")
+    node = _target_node()
+    iface = _interface(node)
+    exits: list[str] = []
+    hooks = _hooks(cli_exit=_recording_exit(exits))
+    sleeps = _install_clock(monkeypatch)
+
+    with pytest.raises(SystemExit):
+        configure_actions._preview_configure_command(
+            hooks, iface, _configure_args(path), {}
+        )
+
+    exit_message = "\n".join(exits)
+    assert re.search(
+        r"Failed to parse YAML configuration at line \d+, column \d+", exit_message
+    )
+    assert secret not in exit_message
+    assert secret not in "\n".join(_printed_lines(hooks))
+    assert CONFIGURE_PREVIEW_HEADER not in _printed_lines(hooks)
     iface.getNode.assert_not_called()
     _assert_no_mutations(node, sleeps)
 

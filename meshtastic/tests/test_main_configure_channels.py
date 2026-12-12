@@ -457,17 +457,24 @@ def test_main_configure_rejects_malformed_yaml(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test --configure exits cleanly on malformed YAML input."""
+    """Malformed YAML fails with a location-only diagnostic and exits cleanly."""
+    secret = "synthetic-secret-marker"
     config_path = tmp_path / "malformed_config.yaml"
-    config_path.write_text("config:\n  lora: [\n", encoding="utf-8")
+    config_path.write_text(f"config:\n  lora:\n    psk: [{secret}\n", encoding="utf-8")
     iface, target_node = _build_configure_interface()
 
-    with pytest.raises(SystemExit) as excinfo:
-        _run_main_configure_file(config_path, iface, monkeypatch)
+    with caplog.at_level(logging.DEBUG):
+        with pytest.raises(SystemExit) as excinfo:
+            _run_main_configure_file(config_path, iface, monkeypatch)
 
-    _, err = capsys.readouterr()
+    out, err = capsys.readouterr()
     assert "Failed to parse YAML configuration" in err
+    assert re.search(r"Failed to parse YAML configuration at line \d+, column \d+", err)
+    assert secret not in out
+    assert secret not in err
+    assert secret not in caplog.text
     assert excinfo.value.code == 1
     target_node.beginSettingsTransaction.assert_not_called()
 

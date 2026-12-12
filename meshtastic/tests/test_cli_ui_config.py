@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import logging
+import re
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,6 +12,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+import yaml
 
 import meshtastic.cli.device_actions as device_actions
 import meshtastic.cli.parser as cli_parser
@@ -253,6 +256,54 @@ def test_load_ui_config_document_terminates_on_missing_file() -> None:
         )
     assert exits and exits[0][1] == 1
     assert "Failed to read UI config" in exits[0][0]
+
+
+@pytest.mark.unit
+def test_load_ui_config_document_yaml_failure_reports_location_only(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A marked UI config YAML failure reports the location without the line."""
+    secret = "synthetic-secret-marker"
+    bad = tmp_path / "bad.yaml"
+    bad.write_text(f"version: 1\ntheme: [{secret}\n", encoding="utf8")
+    exits: list[tuple[str, int]] = []
+
+    with caplog.at_level(logging.DEBUG):
+        with pytest.raises(SystemExit):
+            device_actions._load_ui_config_document(str(bad), _hooks(exits=exits))
+
+    assert exits and exits[0][1] == 1
+    assert re.search(
+        r"Failed to parse UI config YAML at line \d+, column \d+", exits[0][0]
+    )
+    assert secret not in exits[0][0]
+    assert "theme" not in exits[0][0]
+    assert secret not in caplog.text
+
+
+@pytest.mark.unit
+def test_load_ui_config_document_unmarked_yaml_failure_uses_fixed_diagnostic(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A UI config YAML failure without location marks uses a fixed diagnostic."""
+    secret = "synthetic-secret-marker"
+    exits: list[tuple[str, int]] = []
+    payload = tmp_path / "unmarked.yaml"
+    payload.write_text(f"version: 1\ntheme: {secret}\n", encoding="utf8")
+
+    def _raise_unmarked(_text: str) -> None:
+        """Simulate a YAML failure that carries no location mark."""
+        raise yaml.YAMLError()
+
+    monkeypatch.setattr("yaml.safe_load", _raise_unmarked)
+
+    with pytest.raises(SystemExit):
+        device_actions._load_ui_config_document(str(payload), _hooks(exits=exits))
+
+    assert [message for message, _ in exits] == [
+        "ERROR: Failed to parse UI config YAML: invalid YAML syntax"
+    ]
+    assert secret not in exits[0][0]
 
 
 @pytest.mark.unit

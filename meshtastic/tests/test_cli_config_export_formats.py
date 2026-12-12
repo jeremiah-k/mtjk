@@ -3,6 +3,7 @@
 import argparse
 import base64
 import os
+import re
 from pathlib import Path
 from typing import Any, cast
 from unittest.mock import MagicMock
@@ -230,6 +231,73 @@ def test_decode_rejects_garbage_with_combined_error() -> None:
     assert exits
     assert "YAML config" in exits[0]
     assert "DeviceProfile" in exits[0]
+
+
+@pytest.mark.unit
+def test_decode_yaml_failure_reports_location_without_document_text() -> None:
+    """Marked YAML failures report line and column without the offending line."""
+    secret = "synthetic-secret-marker"
+    exits: list[str] = []
+
+    def fake_exit(message: str, code: int = 0) -> None:
+        exits.append(message)
+        raise SystemExit(code)
+
+    hooks = MagicMock()
+    hooks.cli_exit = fake_exit
+    document = f"config:\n  lora:\n    psk: [{secret}\n".encode("utf-8")
+
+    with pytest.raises(SystemExit) as excinfo:
+        configure_actions._decode_configure_document(hooks, document, "bad.yaml")
+
+    assert excinfo.value.code == 1
+    assert len(exits) == 1
+    assert re.search(
+        r"Failed to parse YAML configuration at line \d+, column \d+", exits[0]
+    )
+    assert secret not in exits[0]
+    assert "psk" not in exits[0]
+
+
+@pytest.mark.unit
+def test_decode_unmarked_yaml_failure_uses_fixed_diagnostic(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """YAML failures without location marks fail with a fixed diagnostic."""
+    secret = "synthetic-secret-marker"
+    exits: list[str] = []
+
+    def fake_exit(message: str, code: int = 0) -> None:
+        exits.append(message)
+        raise SystemExit(code)
+
+    def _raise_unmarked(_text: str) -> None:
+        """Simulate a YAML failure that carries no location mark."""
+        raise yaml.YAMLError()
+
+    hooks = MagicMock()
+    hooks.cli_exit = fake_exit
+    document = f"owner: {secret}\n".encode("utf-8")
+    monkeypatch.setattr("yaml.safe_load", _raise_unmarked)
+
+    with pytest.raises(SystemExit):
+        configure_actions._decode_configure_document(hooks, document, "bad.yaml")
+
+    assert exits == ["ERROR: Failed to parse YAML configuration: invalid YAML syntax"]
+    assert secret not in exits[0]
+
+
+@pytest.mark.unit
+def test_decode_binary_profile_round_trips_marker_values() -> None:
+    """The location-only diagnostic does not restrict valid DeviceProfile files."""
+    secret = "synthetic-secret-marker"
+    payload = clientonly_pb2.DeviceProfile(long_name=secret)
+
+    decoded = configure_actions._decode_configure_document(
+        MagicMock(), payload.SerializeToString(), "node.cfg"
+    )
+
+    assert decoded == {"owner": secret}
 
 
 @pytest.mark.unit
