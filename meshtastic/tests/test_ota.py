@@ -1297,3 +1297,51 @@ def test_esp32_wifi_ota_update_unexpected_final_response(
 
     finally:
         os.unlink(temp_file)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("failure", ["last_write", "eof", "reset"])
+def test_ota_uncertain_completion_does_not_invite_replay(
+    failure: str, firmware_file_factory: Callable[..., str]
+) -> None:
+    """A failed final send can still have delivered the whole image."""
+    sock = MagicMock()
+    sock.recv.side_effect = [
+        b"O",
+        b"K",
+        b"\n",
+        ConnectionResetError("lost") if failure == "reset" else b"",
+    ]
+    if failure == "last_write":
+        sock.sendall.side_effect = [None, None, BrokenPipeError("lost")]
+    ota = ESP32WiFiOTA(
+        firmware_file_factory(b"x" * (OTA_CHUNK_SIZE_BYTES + 1)), "mesh.local"
+    )
+
+    with patch("meshtastic.ota.socket.create_connection", return_value=sock):
+        with pytest.raises(OTAError) as caught:
+            ota.update()
+
+    assert not isinstance(caught.value, OTATransportError)
+    assert "check the device" in str(caught.value)
+    assert sock.sendall.call_count == 3
+    sock.close.assert_called_once()
+
+
+@pytest.mark.unit
+def test_ota_incomplete_image_send_remains_retryable(
+    firmware_file_factory: Callable[..., str],
+) -> None:
+    """A failed non-final write cannot have delivered the whole image."""
+    sock = MagicMock()
+    sock.recv.side_effect = [b"O", b"K", b"\n"]
+    sock.sendall.side_effect = [None, BrokenPipeError("lost")]
+    ota = ESP32WiFiOTA(
+        firmware_file_factory(b"x" * (OTA_CHUNK_SIZE_BYTES + 1)), "mesh.local"
+    )
+
+    with patch("meshtastic.ota.socket.create_connection", return_value=sock):
+        with pytest.raises(OTATransportError, match="send firmware chunk"):
+            ota.update()
+
+    sock.close.assert_called_once()

@@ -80,7 +80,7 @@ class OTAError(Exception):
 
 
 class OTATransportError(OTAError):
-    """Retryable OTA transport exception (connect/send/read socket failures)."""
+    """Retryable transport failure before the final firmware write."""
 
 
 def _phase_timeout_error(stage: str, budget_seconds: float | None) -> OTAError:
@@ -293,8 +293,10 @@ class ESP32WiFiOTA:
         observed between reads or through a read that blocks past its
         budget clamp — over-cap response lines, and non-UTF-8 responses
         raise the non-retryable ``OTAError``. A read that times out after
-        the full per-read allowance with budget remaining is an ordinary
-        socket fault and raises the retryable ``OTATransportError``.
+        the full per-read allowance during the initial handshake raises
+        the retryable ``OTATransportError``. Once the final write starts,
+        a transport error leaves the device state uncertain and must
+        not trigger an automatic retry.
         """
         firmware_image = memoryview(self._file_bytes)
         size = self._size
@@ -313,6 +315,7 @@ class ESP32WiFiOTA:
             file_hash.hexdigest(),
         )
 
+        final_write_started = False
         transport_stage = "connect"
         try:
             self._socket = socket.create_connection(
@@ -356,6 +359,8 @@ class ESP32WiFiOTA:
             for offset in range(0, size, OTA_CHUNK_SIZE_BYTES):
                 transport_stage = "send firmware chunk"
                 chunk = firmware_image[offset : offset + OTA_CHUNK_SIZE_BYTES]
+                # sendall cannot report how many bytes reached the peer on error.
+                final_write_started = offset + len(chunk) == size
                 self._socket.sendall(chunk)
                 sent_bytes += len(chunk)
 
@@ -400,14 +405,17 @@ class ESP32WiFiOTA:
                 elif response != "ACK":
                     logger.warning("Unexpected final response: %s", response)
             self._restore_transfer_timeout()
-        except (ConnectionError, OSError) as exc:
-            raise OTATransportError(
-                OTA_TRANSPORT_ERROR.format(
-                    endpoint=_format_endpoint(self._hostname, self._port),
-                    stage=transport_stage,
-                    error=exc,
-                )
-            ) from exc
+        except OSError as exc:
+            message = OTA_TRANSPORT_ERROR.format(
+                endpoint=_format_endpoint(self._hostname, self._port),
+                stage=transport_stage,
+                error=exc,
+            )
+            if final_write_started:
+                raise OTAError(
+                    f"{message}. Firmware may have been received, check the device before retrying."
+                ) from exc
+            raise OTATransportError(message) from exc
         finally:
             if self._socket:
                 self._socket.close()
