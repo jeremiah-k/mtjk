@@ -1393,7 +1393,9 @@ def test_main_onReceive_unrelated_destination_no_reply(
 
 @pytest.mark.unit
 @pytest.mark.usefixtures("reset_mt_config")
-@pytest.mark.parametrize("bad_source", ["456", True, None, 0, 1, 3])
+@pytest.mark.parametrize(
+    "bad_source", ["456", True, None, -1, 0, 1, 3, 0xFFFFFFFF, 0x100000000]
+)
 def test_main_onReceive_invalid_source_no_reply(
     bad_source: object, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1492,7 +1494,7 @@ def test_main_onReceive_broadcast_from_reserved_source_no_reply(
 
 @pytest.mark.unit
 @pytest.mark.usefixtures("reset_mt_config")
-@pytest.mark.parametrize("bad_destination", ["123", True, None])
+@pytest.mark.parametrize("bad_destination", ["123", True, None, -1, 0x100000000])
 def test_main_onReceive_invalid_destination_no_reply(
     bad_destination: object, capsys: pytest.CaptureFixture[str]
 ) -> None:

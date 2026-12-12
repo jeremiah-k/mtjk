@@ -616,7 +616,11 @@ def _is_node_number(value: object) -> TypeGuard[int]:
     Booleans are ``int`` subclasses in Python but never valid node numbers,
     so they are rejected explicitly.
     """
-    return isinstance(value, int) and not isinstance(value, bool)
+    return (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and 0 <= value <= BROADCAST_NUM
+    )
 
 
 # Node numbers reserved for future protocol use never identify a peer. The
@@ -633,7 +637,7 @@ def _is_replyable_sender(value: object) -> TypeGuard[int]:
     """
     if isinstance(value, bool) or not isinstance(value, int):
         return False
-    return value != BROADCAST_NUM and value > _RESERVED_NODE_NUM_MAX
+    return _RESERVED_NODE_NUM_MAX < value < BROADCAST_NUM
 
 
 def _on_receive_with_sink(
