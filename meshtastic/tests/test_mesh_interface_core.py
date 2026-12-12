@@ -10,6 +10,7 @@ import re
 import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -1019,20 +1020,24 @@ def test_prepare_for_connect_idempotent() -> None:
         assert iface.isConnected.is_set() is True
 
 
+def _capture_publications(monkeypatch: pytest.MonkeyPatch) -> list[Callable[[], None]]:
+    """Capture this module's deferred work without replacing the shared executor."""
+    queued: list[Callable[[], None]] = []
+    monkeypatch.setattr(
+        mesh_interface_module,
+        "publishingThread",
+        SimpleNamespace(queueWork=queued.append),
+    )
+    return queued
+
+
 @pytest.mark.unit
 @pytest.mark.usefixtures("reset_mt_config")
 def test_connected_publishes_established_once_per_connected_session(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """_connected() should publish established once per connect transition."""
-    queued_callbacks: list[Any] = []
-
-    def _queue_work(callback: Any) -> None:
-        queued_callbacks.append(callback)
-
-    monkeypatch.setattr(
-        "meshtastic.mesh_interface.publishingThread.queueWork", _queue_work
-    )
+    queued_callbacks = _capture_publications(monkeypatch)
 
     with MeshInterface(noProto=True) as iface:
         monkeypatch.setattr(iface, "_start_heartbeat", lambda *_args: None)
@@ -1053,14 +1058,7 @@ def test_disconnected_publishes_lost_once_per_connection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """_disconnected() should publish at most once for each connected session."""
-    queued_callbacks: list[Any] = []
-
-    def _queue_work(callback: Any) -> None:
-        queued_callbacks.append(callback)
-
-    monkeypatch.setattr(
-        "meshtastic.mesh_interface.publishingThread.queueWork", _queue_work
-    )
+    queued_callbacks = _capture_publications(monkeypatch)
 
     with MeshInterface(noProto=True) as iface:
         iface.isConnected.set()
@@ -1101,8 +1099,11 @@ def _queue_publications_immediately(
     monkeypatch.setattr(
         mesh_interface_module, "pub", SimpleNamespace(sendMessage=_record_topic)
     )
+    # Replace only the facade binding. Other modules share the real executor.
     monkeypatch.setattr(
-        "meshtastic.mesh_interface.publishingThread.queueWork", lambda cb: cb()
+        mesh_interface_module,
+        "publishingThread",
+        SimpleNamespace(queueWork=lambda cb: cb()),
     )
     return topics
 
@@ -1225,10 +1226,11 @@ def test_established_not_published_when_session_ends_during_initial_send(
 
         send_started = threading.Event()
         release_send = threading.Event()
+        send_released: list[bool] = []
 
         def blocking_send() -> None:
             send_started.set()
-            release_send.wait(timeout=5.0)
+            send_released.append(release_send.wait(timeout=5.0))
 
         monkeypatch.setattr(iface, "sendHeartbeat", blocking_send)
 
@@ -1242,6 +1244,7 @@ def test_established_not_published_when_session_ends_during_initial_send(
             release_send.set()
             connect_thread.join(timeout=5.0)
         assert not connect_thread.is_alive()
+        assert send_released == [True], "initial heartbeat timed out before release"
         assert fake_timer_cls.created[0].cancelled is True
 
         assert topics == ["meshtastic.connection.lost"]
@@ -1253,23 +1256,17 @@ def test_recorder_ignores_publications_from_other_interfaces(
     monkeypatch: pytest.MonkeyPatch,
     fake_timer_cls: type["FakeTimer"],
 ) -> None:
-    """A connection topic published for another interface never reaches the recording.
+    """Deliver an earlier session's queued callbacks during a fresh recording."""
+    queued = _capture_publications(monkeypatch)
+    with MeshInterface(noProto=True) as previous:
+        previous._connected()
+        previous._disconnected()
+    assert len(queued) == 2
 
-    The publishing worker is process-wide and drains closures left queued by
-    earlier tests, and each closure publishes with the interface that
-    enqueued it. A stale established event delivered while this test's
-    recorder is installed must stay out of the recorded sequence, which
-    otherwise sees a connection that never happened on the interface under
-    test.
-    """
     with MeshInterface(noProto=True) as iface:
         topics = _queue_publications_immediately(monkeypatch, iface)
-
-        # A stale established event from an earlier test's interface, the
-        # way the publishing worker would deliver it.
-        mesh_interface_module.pub.sendMessage(  # type: ignore[attr-defined]
-            "meshtastic.connection.established", interface=object()
-        )
+        for publish in queued:
+            publish()
         assert topics == []
 
         iface._connected()
