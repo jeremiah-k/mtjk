@@ -689,3 +689,83 @@ def test_install_identity_rejects_string_prefix_outside_venv(tmp_path: Path) -> 
         smoke._assert_install_identity(
             observed, venv_dir, EXPECTATIONS, profile="wheel-core"
         )
+
+
+def test_local_contract_examples_are_present_in_the_repository() -> None:
+    """The gate's example list names real files under examples/."""
+    examples_dir = Path(__file__).resolve().parents[2] / "examples"
+    for name in smoke.LOCAL_CONTRACT_EXAMPLES:
+        assert (examples_dir / name).is_file(), name
+
+
+def test_local_contract_examples_run_copied_scripts_in_the_cell(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Each example is copied into the owned cell and executed from there."""
+    repo_root = Path(__file__).resolve().parents[2]
+    cell_dir = tmp_path / "cell-wheel-core"
+    cell_dir.mkdir()
+    venv_python = tmp_path / "venv" / "bin" / "python"
+    executed: list[tuple[list[str], str | None]] = []
+
+    def _run_command(argv: list[str], **kwargs: Any) -> str:
+        executed.append(([str(part) for part in argv], kwargs.get("phase")))
+        return f"PASS {Path(argv[1]).stem}\n"
+
+    monkeypatch.setattr(smoke, "run_command", _run_command)
+    smoke._run_local_contract_examples(
+        venv_python, cell_dir, repo_root, profile="wheel-core"
+    )
+    assert [phase for _, phase in executed] == ["examples"] * len(
+        smoke.LOCAL_CONTRACT_EXAMPLES
+    )
+    for argv, _ in executed:
+        script = Path(argv[1])
+        assert script.parent == cell_dir
+        assert script.read_text(encoding="utf-8") == (
+            (repo_root / "examples" / script.name).read_text(encoding="utf-8")
+        )
+    assert len(executed) == len(smoke.LOCAL_CONTRACT_EXAMPLES)
+
+
+def test_local_contract_examples_fail_closed_on_missing_example(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A listed example that is missing from the repository fails the gate."""
+    monkeypatch.setattr(
+        smoke, "LOCAL_CONTRACT_EXAMPLES", ("missing_contract_example.py",)
+    )
+    with pytest.raises(SmokeGateError, match="missing from the repository"):
+        smoke._run_local_contract_examples(
+            tmp_path / "python", tmp_path, tmp_path, profile="wheel-core"
+        )
+
+
+def test_local_contract_examples_fail_closed_on_silent_example(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An example that exits 0 without output is not a passing example."""
+    monkeypatch.setattr(smoke, "run_command", lambda *_argv, **_kwargs: "")
+    examples_dir = tmp_path / "examples"
+    examples_dir.mkdir()
+    (examples_dir / smoke.LOCAL_CONTRACT_EXAMPLES[0]).write_text("", encoding="utf-8")
+    with pytest.raises(SmokeGateError, match="produced no output"):
+        smoke._run_local_contract_examples(
+            tmp_path / "python", tmp_path, tmp_path, profile="wheel-core"
+        )
+
+
+def test_local_contract_examples_fail_closed_without_pass_marker(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An example that exits 0 without its PASS line is not a passing example."""
+    monkeypatch.setattr(
+        smoke, "run_command", lambda *_argv, **_kwargs: "all checks ran\n"
+    )
+    examples_dir = tmp_path / "examples"
+    examples_dir.mkdir()
+    (examples_dir / smoke.LOCAL_CONTRACT_EXAMPLES[0]).write_text("", encoding="utf-8")
+    with pytest.raises(SmokeGateError, match="did not report its PASS marker"):
+        smoke._run_local_contract_examples(
+            tmp_path / "python", tmp_path, tmp_path, profile="wheel-core"
+        )
