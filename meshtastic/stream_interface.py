@@ -484,9 +484,10 @@ class StreamInterface(MeshInterface):
             # close() intent is not accidentally cleared by an early-return connect().
             self._wantExit = False
             self._prepare_for_connect()
-            # Discard any torn partial frame left over from the previous
-            # connection lifetime so the new reader starts on a frame boundary.
-            self._rxBuf.clear()
+            # Discard any torn partial frame or log line left over from the
+            # previous connection lifetime so the new reader starts on a
+            # frame boundary.
+            self._reset_connection_decoder()
             should_wake_stream = requires_stream and self.stream is not None
             if should_wake_stream:
                 # Send bogus UART characters to wake sleeping devices and force parser
@@ -867,6 +868,20 @@ class StreamInterface(MeshInterface):
             self.cur_log_line = ""
             return
         self.cur_log_line += utf
+
+    def _reset_connection_decoder(self) -> None:
+        """Discard all per-connection stream decoder state.
+
+        Clears the pending frame buffer and the device log line accumulator so
+        decoding restarts on a frame boundary. StreamInterface.connect() calls
+        this before a new reader starts, and transports that replace their
+        stream on the reader thread (for example the automatic TCP reconnect)
+        call it when the reader adopts the replacement connection, so bytes
+        from two connection lifetimes can never combine into one frame or one
+        log line.
+        """
+        self._rxBuf.clear()
+        self.cur_log_line = ""
 
     def _reader(self) -> None:
         """Background reader loop that reads from the configured stream and dispatches device log bytes and framed radio messages.

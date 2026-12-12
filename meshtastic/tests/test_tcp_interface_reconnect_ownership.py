@@ -3,15 +3,19 @@
 These tests pin the reconnect state machine guarantees around socket
 ownership: a reconnect attempt must never report success for a socket it no
 longer owns, a waiting ``connect()`` must respect shutdown/fatal intent
-immediately, and an already-active socket keeps the historical silent-return
-path in ``_connect_socket_if_needed()``.
+immediately, an already-active socket keeps the historical silent-return
+path in ``_connect_socket_if_needed()``, and stream decoding restarts on a
+frame boundary when the reader adopts a replacement socket.
 """
 
 import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from ..stream_interface import START1, START2
 from ..tcp_interface import TCPInterface
 
 pytestmark = pytest.mark.unit
@@ -21,6 +25,71 @@ def _make_reconnect_test_interface() -> TCPInterface:
     """Build a TCPInterface without touching the network or reader thread."""
     with patch("socket.socket"):
         return TCPInterface(hostname="localhost", noProto=True, connectNow=False)
+
+
+def _frame_script(payload: bytes) -> list[bytes]:
+    """Return one-byte recv results for a single valid FromRadio frame."""
+    frame = (
+        bytes([START1, START2, (len(payload) >> 8) & 0xFF, len(payload) & 0xFF])
+        + payload
+    )
+    return [frame[index : index + 1] for index in range(len(frame))]
+
+
+def _scripted_socket(
+    script: list[bytes],
+    *,
+    on_eof: Callable[[], None] | None = None,
+    on_recv: Callable[[int], None] | None = None,
+) -> MagicMock:
+    """Build a fake socket whose recv returns the scripted items in order.
+
+    Each script item is one recv result; the reader requests one byte at a
+    time, so frame bytes are scripted individually. ``on_recv`` observes each
+    one-based recv call number before the item is returned, letting tests
+    install a replacement socket while a read is in flight. An exhausted
+    script models a dead socket: recv returns b"" from then on.
+    """
+    remaining = list(script)
+    recv_calls = 0
+
+    def _recv(_length: int) -> bytes:
+        nonlocal recv_calls
+        recv_calls += 1
+        if on_recv is not None:
+            on_recv(recv_calls)
+        if not remaining:
+            if on_eof is not None:
+                on_eof()
+            return b""
+        return remaining.pop(0)
+
+    sock = MagicMock()
+    sock.recv.side_effect = _recv
+    return sock
+
+
+@contextmanager
+def _reader_patches(
+    iface: TCPInterface, replacement_socket: MagicMock
+) -> Iterator[None]:
+    """Patch reconnect collaborators so a scripted reader never dials the network.
+
+    The reconnect path adopts ``replacement_socket`` in place of ``myConnect()``
+    and post-reconnect configuration is skipped; reader idle backoff and reader
+    teardown publication are no-ops so the reader runs synchronously.
+    """
+
+    def _adopt_replacement() -> None:
+        iface.socket = replacement_socket
+
+    with (
+        patch.object(iface, "myConnect", side_effect=_adopt_replacement),
+        patch.object(iface, "_start_config"),
+        patch.object(iface, "_disconnected"),
+        patch("meshtastic.stream_interface.time.sleep", lambda _seconds: None),
+    ):
+        yield
 
 
 def test_waiting_connect_raises_immediately_on_shutdown() -> None:
@@ -309,5 +378,139 @@ def test_connect_with_installed_socket_is_noop_even_during_shutdown_intent() -> 
             iface._connect_socket_if_needed()
             connect.assert_not_called()
         assert iface.socket is current
+    finally:
+        iface.close()
+
+
+def test_frame_from_replacement_socket_survives_torn_predecessor() -> None:
+    """A torn frame from a retired socket cannot consume the replacement's first frame.
+
+    The retired socket delivers a header declaring a three-byte payload plus
+    only one payload byte before EOF, and the replacement then delivers one
+    complete frame. Exactly one dispatch must occur, of the valid frame only.
+    """
+    iface = _make_reconnect_test_interface()
+    torn_socket = _scripted_socket(
+        [bytes([START1]), bytes([START2]), b"\x00", b"\x03", b"\xaa"]
+    )
+    replacement_socket = _scripted_socket(
+        _frame_script(b"Z"), on_eof=lambda: setattr(iface, "_wantExit", True)
+    )
+    iface.socket = torn_socket
+    try:
+        with _reader_patches(iface, replacement_socket):
+            with patch.object(iface, "_handle_from_radio") as handle_from_radio:
+                iface._reader()
+        handle_from_radio.assert_called_once_with(b"Z")
+    finally:
+        iface.close()
+
+
+def test_writer_detached_socket_discards_torn_frame_on_replacement() -> None:
+    """A socket detached by a failed write cannot complete its torn frame.
+
+    The writer failure path detaches the socket after it delivered a frame
+    header with no payload bytes, and the reader reconnects from the missing
+    socket. The replacement then delivers one complete frame; only that frame
+    may dispatch.
+    """
+    iface = _make_reconnect_test_interface()
+    torn_socket = _scripted_socket(
+        [bytes([START1]), bytes([START2]), b"\x00", b"\x03"],
+        on_eof=lambda: setattr(iface, "socket", None),
+    )
+    replacement_socket = _scripted_socket(
+        _frame_script(b"Z"), on_eof=lambda: setattr(iface, "_wantExit", True)
+    )
+    iface.socket = torn_socket
+    try:
+        with _reader_patches(iface, replacement_socket):
+            with patch.object(iface, "_handle_from_radio") as handle_from_radio:
+                iface._reader()
+        handle_from_radio.assert_called_once_with(b"Z")
+    finally:
+        iface.close()
+
+
+def test_log_line_does_not_straddle_socket_replacement() -> None:
+    """A partial device log line from a retired socket is not mixed with new bytes.
+
+    The retired socket delivers 'Hel' without a newline and the replacement
+    delivers 'lo' plus a complete frame. The log line accumulator must restart
+    at the socket boundary so only 'lo' dispatches.
+    """
+    iface = _make_reconnect_test_interface()
+    torn_socket = _scripted_socket([b"H", b"e", b"l"])
+    replacement_socket = _scripted_socket(
+        [b"l", b"o", b"\n"] + _frame_script(b"Z"),
+        on_eof=lambda: setattr(iface, "_wantExit", True),
+    )
+    iface.socket = torn_socket
+    try:
+        with _reader_patches(iface, replacement_socket):
+            with (
+                patch.object(iface, "_handle_log_line") as handle_log_line,
+                patch.object(iface, "_handle_from_radio") as handle_from_radio,
+            ):
+                iface._reader()
+        handle_log_line.assert_called_once_with("lo")
+        handle_from_radio.assert_called_once_with(b"Z")
+    finally:
+        iface.close()
+
+
+def test_stale_read_result_from_retired_socket_is_discarded() -> None:
+    """Bytes returned by a socket retired mid-read neither reach the reader nor reset backoff.
+
+    The retired socket's recv completes successfully after a replacement was
+    installed. The result must be reported as no data, and the replacement's
+    reconnect retry counter and fatal flag must stay untouched.
+    """
+    iface = _make_reconnect_test_interface()
+    replacement_socket = MagicMock()
+
+    def _replace_on_first_call(call: int) -> None:
+        if call == 1:
+            iface.socket = replacement_socket
+
+    stale_socket = _scripted_socket([b"\x01"], on_recv=_replace_on_first_call)
+    iface.socket = stale_socket
+    iface._reconnect_attempts = 5
+    iface._fatal_disconnect = True
+    try:
+        assert iface._read_bytes(1) == b""
+        assert iface.socket is replacement_socket
+        assert iface._reconnect_attempts == 5
+        assert iface._fatal_disconnect is True
+    finally:
+        iface.close()
+
+
+def test_stale_bytes_from_retired_socket_never_complete_a_frame() -> None:
+    """A stale recv result must not feed pending decoder state.
+
+    The retired socket delivers a frame header, then its next read completes
+    with a payload byte after the replacement was installed. That stale byte
+    must be discarded; the replacement's own frame is the only dispatch.
+    """
+    iface = _make_reconnect_test_interface()
+    replacement_socket = _scripted_socket(
+        _frame_script(b"Z"), on_eof=lambda: setattr(iface, "_wantExit", True)
+    )
+
+    def _replace_socket_mid_read(call: int) -> None:
+        if call == 5:
+            iface.socket = replacement_socket
+
+    stale_socket = _scripted_socket(
+        [bytes([START1]), bytes([START2]), b"\x00", b"\x03", b"\xaa"],
+        on_recv=_replace_socket_mid_read,
+    )
+    iface.socket = stale_socket
+    try:
+        with _reader_patches(iface, replacement_socket):
+            with patch.object(iface, "_handle_from_radio") as handle_from_radio:
+                iface._reader()
+        handle_from_radio.assert_called_once_with(b"Z")
     finally:
         iface.close()

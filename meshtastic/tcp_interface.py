@@ -156,6 +156,9 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
         self.noNodes = noNodes
 
         self.socket: socket.socket | None = None
+        # The socket whose bytes the stream decoder currently holds. Owned by
+        # the reader thread; None until the reader adopts its first socket.
+        self._decoder_socket: socket.socket | None = None
         if networkInterface is not None:
             _network_addresses(networkInterface)
         self._reconnect_attempts = 0
@@ -557,6 +560,22 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
                 raise
             raise
 
+    def _adopt_decoder_socket_locked(self, sock: socket.socket) -> None:
+        """Adopt `sock` as the connection the stream decoder is assembled against.
+
+        Must be called while holding ``_reconnect_lock`` with ``sock`` verified
+        as the current socket. When the reader moves from a retired socket to
+        its replacement, the pending frame buffer and the device log line
+        accumulator are discarded exactly once, so bytes from two connection
+        lifetimes can never combine into one frame or one log line. Pauses
+        between bytes on one socket never discard state, and a failed dial
+        never reaches this method because no bytes are returned.
+        """
+        if self._decoder_socket is sock:
+            return
+        self._reset_connection_decoder()
+        self._decoder_socket = sock
+
     def _compute_reconnect_delay(self) -> float:
         """Compute exponential reconnect backoff delay in seconds."""
         return _exponential_retry_delay(
@@ -773,7 +792,8 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
         -------
         bytes
             The received bytes, or `b""` if no data was returned
-            because the socket is absent, a reconnect was started, or shutdown was requested.
+            because the socket is absent, a reconnect was started, the result
+            came from a retired socket, or shutdown was requested.
 
         Raises
         ------
@@ -811,6 +831,16 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
                     )
                 return b""
             with self._reconnect_lock:
+                # Discard a result returned by a socket that was retired while
+                # this read was in flight: the bytes belong to a dead
+                # connection lifetime and must neither reach the decoder nor
+                # reset the reconnect backoff of the replacement.
+                if self.socket is not sock:
+                    return b""
+                # Start decoding on a clean boundary when the reader moves
+                # from a retired socket to its replacement. Decoder state is
+                # mutated here on the owning reader thread only.
+                self._adopt_decoder_socket_locked(sock)
                 # Reset reconnect backoff after any successful read from the active
                 # socket so transient disconnects do not keep stale penalties.
                 self._reconnect_attempts = 0
