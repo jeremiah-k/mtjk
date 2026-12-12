@@ -2499,6 +2499,25 @@ class MeshInterface:  # pylint: disable=R0902
         """
         return self._receive_pipeline._get_or_create_by_num(nodeNum)
 
+    def _node_id_for_num_suffix(self, suffix: int) -> str | None:
+        """Return the first node ID whose node number ends with ``suffix``.
+
+        The node view computes the match under the node database lock, so
+        callers receive an answer derived from a consistent snapshot of the
+        node database even while the receive path inserts node records.
+
+        Parameters
+        ----------
+        suffix : int
+            Low 16 bits of a node number to match against.
+
+        Returns
+        -------
+        str | None
+            The matching node ID string, or ``None`` when no node matches.
+        """
+        return self._node_view._node_id_for_num_suffix(suffix)
+
     def _handle_channel(self, channel: channel_pb2.Channel) -> None:
         """Record a received local channel descriptor for later configuration.
 

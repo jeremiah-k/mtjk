@@ -492,6 +492,29 @@ class NodeView:
         reporter(output)
         return output
 
+    def _node_id_for_num_suffix(self, suffix: int) -> str | None:
+        """Return the first node ID whose node number ends with ``suffix``.
+
+        The scan runs under the node database lock, so the answer is computed
+        from a consistent snapshot of the node database even while the receive
+        path inserts node records. Callers must not hold another interface
+        lock across this call.
+
+        Parameters
+        ----------
+        suffix : int
+            Low 16 bits of a node number to match against.
+
+        Returns
+        -------
+        str | None
+            The node ID string of the first node whose masked node number
+            equals ``suffix``, or ``None`` when the database is empty or no
+            node matches.
+        """
+        with self._node_db_lock:
+            return node_data.node_id_for_num_suffix(self.nodes, suffix)
+
     def get_node(
         self,
         nodeId: str,

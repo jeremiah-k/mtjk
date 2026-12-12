@@ -15,12 +15,14 @@ addressing, and shutdown behavior.
 import logging
 import platform
 import threading
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from typing import Any
 
 from pubsub import pub
 
 from meshtastic import mt_config
+from meshtastic._core_constants import NODE_NUM_MASK
+from meshtastic.mesh_interface_runtime import node_data
 from meshtastic.protobuf import mesh_pb2, portnums_pb2
 from meshtastic.tunnel_device import LinuxTunDevice
 from meshtastic.util import ipstr, readnet_u16
@@ -47,7 +49,6 @@ IP_OCTET_MASK = 0xFF
 
 # Tunnel node mapping constants
 OCTET_MULTIPLIER = 256
-NODE_NUM_MASK = 0xFFFF
 RX_THREAD_JOIN_TIMEOUT = 2.0
 MIN_IPV4_HEADER_LEN = 20
 MIN_ICMP_HEADER_LEN = 4
@@ -218,11 +219,14 @@ class Tunnel:
                 _tunnel_owner = self
             myAddr = self._node_num_to_ip(my_info.my_node_num)
 
-            if self.iface.nodes:
-                for node in self.iface.nodes.values():
-                    nodeId = node["user"]["id"]
-                    ip = self._node_num_to_ip(node["num"])
-                    logger.info("Node %s has IP address %s", nodeId, ip)
+            # Copy just the address pairs. Logging can call arbitrary handlers
+            # and must happen after the database lock has been released.
+            with getattr(self.iface, "_node_db_lock", nullcontext()):
+                addresses = tuple(node_data.iter_node_addresses(self.iface.nodes))
+            for number, node_id in addresses:
+                logger.info(
+                    "Node %s has IP address %s", node_id, self._node_num_to_ip(number)
+                )
 
             # Data.payload is the tunneled IP packet itself. Keep the TUN MTU
             # pinned to the generated firmware/protobuf payload contract.
@@ -458,7 +462,9 @@ class Tunnel:
         """Convert a 4-byte IP address to the corresponding mesh node ID.
 
         Uses the last 16 bits of the IP address to match against the low 16 bits
-        of known node numbers in the mesh.
+        of known node numbers in the mesh. The match is resolved by the
+        interface from a consistent snapshot of the node database, so a
+        receive-side update cannot interleave with the scan.
 
         Parameters
         ----------
@@ -479,22 +485,15 @@ class Tunnel:
         if ip_bits == NODE_NUM_MASK:
             return "^all"
 
-        if not self.iface.nodes:
-            return None
+        lookup = getattr(self.iface, "_node_id_for_num_suffix", None)
+        if callable(lookup):
+            node_id: str | None = lookup(ip_bits)
+            return node_id
 
-        for node in self.iface.nodes.values():
-            node_num = node.get("num") if isinstance(node, dict) else None
-            if not isinstance(node_num, int):
-                continue
-            node_num &= NODE_NUM_MASK
-            # logger.debug(f"Considering nodenum 0x{node_num:x} for ipBits 0x{ip_bits:x}")
-            if node_num == ip_bits:
-                user = node.get("user") if isinstance(node, dict) else None
-                if isinstance(user, dict):
-                    node_id = user.get("id")
-                    if isinstance(node_id, str):
-                        return node_id
-        return None
+        # Standalone adapters can supply a stable nodes mapping without a
+        # MeshInterface node view. Honor their database lock when provided.
+        with getattr(self.iface, "_node_db_lock", nullcontext()):
+            return node_data.node_id_for_num_suffix(self.iface.nodes, ip_bits)
 
     def _node_num_to_ip(self, node_num: int) -> str:
         """Construct an IPv4 address in the tunnel subnet for a given node number.
