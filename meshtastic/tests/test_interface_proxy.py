@@ -40,6 +40,7 @@ from meshtastic.interfaces.ble.constants import (
 )
 from meshtastic.interfaces.ble.interface import BLEInterface
 from meshtastic.interfaces.ble.state import BLEStateManager
+from meshtastic.stream_interface import START2, WAKE_BYTE_COUNT
 
 
 @pytest.fixture(autouse=True)
@@ -480,6 +481,128 @@ def test_serial_upstream_wakes_device_and_closes(
         finally:
             await channel.close()
         assert fake.closed
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("wake_written", [0, WAKE_BYTE_COUNT - 1])
+def test_serial_wake_short_write_fails_open_and_closes_port(
+    monkeypatch: pytest.MonkeyPatch, wake_written: int
+) -> None:
+    """A partially reported wake sequence fails the open without resending."""
+
+    async def scenario() -> None:
+        import serial
+
+        class FakeSerial:
+            def __init__(self, *_args: Any, **kwargs: Any) -> None:
+                assert kwargs["port"] is None
+                self.writes: list[bytes] = []
+                self.close_count = 0
+                self.port: str | None = None
+                self.dtr = False
+                self.rts = True
+
+            def open(self) -> None:
+                assert self.port == "/dev/fake"
+                assert self.dtr is True
+                assert self.rts is False
+
+            def write(self, data: bytes) -> int:
+                assert len(self.writes) == 0, "wake write must not be retried"
+                self.writes.append(data)
+                return min(wake_written, len(data))
+
+            def close(self) -> None:
+                self.close_count += 1
+
+        opened: list[FakeSerial] = []
+
+        def create_serial(*args: Any, **kwargs: Any) -> FakeSerial:
+            fake = FakeSerial(*args, **kwargs)
+            opened.append(fake)
+            return fake
+
+        monkeypatch.setattr(serial, "Serial", create_serial)
+        from meshtastic.interface_proxy.channels import SerialChannel
+
+        wake_bytes = bytes([START2]) * WAKE_BYTE_COUNT
+        with pytest.raises(
+            OSError,
+            match=rf"serial proxy short write: {wake_written}/{len(wake_bytes)}",
+        ):
+            await SerialChannel.open("/dev/fake")
+        fake = opened[0]
+        assert fake.writes == [wake_bytes]
+        assert fake.close_count == 1
+
+    asyncio.run(scenario())
+
+
+def test_serial_wake_write_error_fails_open_and_closes_port(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A wake write that raises fails the open with exactly one close."""
+
+    async def scenario() -> None:
+        import serial
+
+        class FakeSerial:
+            def __init__(self, *_args: Any, **kwargs: Any) -> None:
+                assert kwargs["port"] is None
+                self.writes: list[bytes] = []
+                self.close_count = 0
+                self.port: str | None = None
+                self.dtr = False
+                self.rts = True
+
+            def open(self) -> None:
+                assert self.port == "/dev/fake"
+                assert self.dtr is True
+                assert self.rts is False
+
+            def write(self, data: bytes) -> int:
+                self.writes.append(data)
+                raise OSError("device gone")
+
+            def close(self) -> None:
+                self.close_count += 1
+
+        opened: list[FakeSerial] = []
+
+        def create_serial(*args: Any, **kwargs: Any) -> FakeSerial:
+            fake = FakeSerial(*args, **kwargs)
+            opened.append(fake)
+            return fake
+
+        monkeypatch.setattr(serial, "Serial", create_serial)
+        from meshtastic.interface_proxy.channels import SerialChannel
+
+        with pytest.raises(OSError, match="device gone"):
+            await SerialChannel.open("/dev/fake")
+        fake = opened[0]
+        assert fake.writes == [bytes([START2]) * WAKE_BYTE_COUNT]
+        assert fake.close_count == 1
+
+    asyncio.run(scenario())
+
+
+def test_serial_frame_short_write_raises_without_retry() -> None:
+    """A short frame write raises the shared short-write error exactly once."""
+    from meshtastic.interface_proxy.channels import SerialChannel
+
+    async def scenario() -> None:
+        port = MagicMock()
+        port.write.side_effect = lambda data: len(data) - 1
+        channel = SerialChannel(port)
+        frame_bytes = frame(b"\x08\x01")
+        with pytest.raises(
+            OSError,
+            match=rf"serial proxy short write: {len(frame_bytes) - 1}/{len(frame_bytes)}",
+        ):
+            await channel.send(b"\x08\x01")
+        assert port.write.call_count == 1
+        port.write.assert_called_once_with(frame(b"\x08\x01"))
 
     asyncio.run(scenario())
 

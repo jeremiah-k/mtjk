@@ -41,6 +41,7 @@ if TYPE_CHECKING:
 _LOG = logging.getLogger(__name__)
 _READ_CHUNK = 4096
 _CLAIM_LOCK_POLL_SECONDS = 0.05
+_SERIAL_SHORT_WRITE_ERROR: str = "serial proxy short write: {written}/{length}"
 _BLE_DISCONNECT_TIMEOUT_SECONDS = 10.0
 _BLE_RECEIVE_STOP_TIMEOUT_SECONDS = 5.0
 _ble_close_tasks: set[asyncio.Task[None]] = set()
@@ -63,6 +64,22 @@ async def _serial_io(
         with contextlib.suppress(Exception):
             await worker
         raise
+
+
+async def _write_exactly(port: _SerialPort, data: bytes) -> None:
+    """Write the complete buffer or fail; a short write is never retried.
+
+    A partially written stream leaves the peer's frame decoder in an
+    ambiguous state, so a backend reporting fewer bytes than requested —
+    including none — raises instead of resending the remainder. The write
+    runs through ``_serial_io``, so cancellation still waits for the worker
+    before the port may close.
+    """
+    written = await _serial_io(port.write, data)
+    if written != len(data):
+        raise OSError(
+            _SERIAL_SHORT_WRITE_ERROR.format(written=written, length=len(data))
+        )
 
 
 class PacketChannel(Protocol):
@@ -165,8 +182,10 @@ class SerialChannel:
                 await asyncio.to_thread(port.close)
             raise
         try:
-            # Match SerialInterface's wake/resynchronization behavior.
-            await _serial_io(port.write, bytes([START2] * WAKE_BYTE_COUNT))
+            # Match SerialInterface's wake/resynchronization behavior. The
+            # whole wake sequence must land before the channel is exposed, so
+            # a backend reporting a partial wake fails the open.
+            await _write_exactly(port, bytes([START2] * WAKE_BYTE_COUNT))
             await asyncio.sleep(DEVICE_WAKE_DELAY)
         except BaseException:
             await asyncio.to_thread(port.close)
@@ -185,10 +204,7 @@ class SerialChannel:
 
     async def send(self, payload: bytes) -> None:
         """Send exactly one frame, rejecting partial/zero-progress writes."""
-        data = frame(payload)
-        written = await _serial_io(self._port.write, data)
-        if written != len(data):
-            raise OSError(f"serial proxy short write: {written}/{len(data)}")
+        await _write_exactly(self._port, frame(payload))
 
     async def close(self) -> None:
         """Close the serial port; the bounded read timeout unblocks recv."""
