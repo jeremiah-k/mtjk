@@ -961,22 +961,30 @@ def _write_export_file(
         )
         replaced = False
         try:
-            with _os_fdopen(descriptor, "wb") as staging_file:
-                descriptor = -1
-                staging_file.write(data)
+            # mkstemp applies the process umask. Restore the documented
+            # owner-only mode even under a restrictive umask.
+            fchmod = getattr(os, "fchmod", None)
+            if callable(fchmod):
+                fchmod(descriptor, EXPORT_FILE_MODE)
+            staging_file = _os_fdopen(descriptor, "wb")
+            descriptor = -1
+            with staging_file:
+                if staging_file.write(data) != len(data):
+                    raise OSError("Incomplete configuration export write")
                 staging_file.flush()
             _os_replace(staging_path, export_path)
             replaced = True
         finally:
-            if descriptor >= 0:
-                _os_close(descriptor)
-            if not replaced:
-                try:
-                    _os_unlink(staging_path)
-                except OSError:
-                    # The primary failure already terminates the CLI, so a
-                    # stale staging file must not mask that message.
-                    pass
+            try:
+                if descriptor >= 0:
+                    _os_close(descriptor)
+            finally:
+                if not replaced:
+                    try:
+                        _os_unlink(staging_path)
+                    except OSError:
+                        # Cleanup must not mask the primary export failure.
+                        pass
     except OSError as exc:
         _terminate_cli(cli_exit, f"ERROR: Failed to write config file: {exc}", 1)
 

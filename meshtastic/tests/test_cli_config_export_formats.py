@@ -435,7 +435,15 @@ def test_binary_profile_write_closes_raw_descriptor_on_fdopen_failure(
 _PREVIOUS_EXPORT_BYTES = b"config:\n  security:\n    privateKey: original\n"
 _REPLACEMENT_EXPORT_BYTES = b"config:\n  security:\n    privateKey: replacement\n"
 
-_EXPORT_FAILURE_STAGES = ("create", "fdopen", "write", "flush", "close", "replace")
+_EXPORT_FAILURE_STAGES = (
+    "create",
+    "fdopen",
+    "short-write",
+    "write",
+    "flush",
+    "close",
+    "replace",
+)
 
 
 def _recording_cli_exit() -> tuple[CliExit, list[str]]:
@@ -464,6 +472,8 @@ class _FaultInjectionFile:
         """Forward the staged write or raise at the injected stage."""
         if self._fail_at == "write":
             raise OSError("staged write forced")
+        if self._fail_at == "short-write":
+            return self._target.write(data[:-1])
         return self._target.write(data)
 
     def flush(self) -> None:
@@ -475,9 +485,9 @@ class _FaultInjectionFile:
     def close(self) -> None:
         """Close the real file or raise at the injected stage, exactly once."""
         self._close_attempts.append(self._fail_at)
+        self._target.close()
         if self._fail_at == "close":
             raise OSError("staged close forced")
-        self._target.close()
 
     def __enter__(self) -> "_FaultInjectionFile":
         """Enter the wrapped file's context and expose this wrapper."""
@@ -513,9 +523,11 @@ def test_failed_export_preserves_previous_contents(
     monkeypatch.setattr(config_io, "_os_close", spying_close)
 
     if fail_at == "create":
-        # A read-only directory blocks staging-file creation; the destination
-        # itself stays writable so the injection isolates the creation stage.
-        os.chmod(tmp_path, 0o500)
+
+        def failing_mkstemp(*_args: Any, **_kwargs: Any) -> Any:
+            raise PermissionError("staging creation forced")
+
+        monkeypatch.setattr(config_io, "_mkstemp", failing_mkstemp)
     else:
 
         def wrapping_fdopen(descriptor: int, *_args: Any, **_kwargs: Any) -> Any:
@@ -537,14 +549,10 @@ def test_failed_export_preserves_previous_contents(
         monkeypatch.setattr(config_io, "_os_replace", failing_replace)
 
     cli_exit, exits = _recording_cli_exit()
-    try:
-        with pytest.raises(SystemExit):
-            config_io._write_export_file(
-                str(destination), _REPLACEMENT_EXPORT_BYTES, cli_exit
-            )
-    finally:
-        if fail_at == "create":
-            os.chmod(tmp_path, 0o700)
+    with pytest.raises(SystemExit):
+        config_io._write_export_file(
+            str(destination), _REPLACEMENT_EXPORT_BYTES, cli_exit
+        )
 
     assert "Failed to write config file" in exits[0]
     assert destination.read_bytes() == _PREVIOUS_EXPORT_BYTES
@@ -569,6 +577,30 @@ def test_export_new_destination_writes_owner_only_file(tmp_path: Path) -> None:
     assert exits == []
     assert destination.read_text(encoding="utf-8") == "config: true\n"
     assert destination.stat().st_mode & 0o777 == config_io.EXPORT_FILE_MODE
+
+
+@pytest.mark.unit
+@pytest.mark.skipif(not hasattr(os, "fchmod"), reason="requires POSIX file modes")
+def test_export_restores_owner_permissions_under_restrictive_umask(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A staging file created with no mode bits still lands with mode 0600."""
+    real_mkstemp = config_io._mkstemp
+
+    def restrictive_mkstemp(*args: Any, **kwargs: Any) -> tuple[int, str]:
+        descriptor, name = real_mkstemp(*args, **kwargs)
+        os.chmod(name, 0)
+        return descriptor, name
+
+    monkeypatch.setattr(config_io, "_mkstemp", restrictive_mkstemp)
+    destination = tmp_path / "config.yaml"
+    cli_exit, exits = _recording_cli_exit()
+
+    config_io._write_export_file(str(destination), b"config: true\n", cli_exit)
+
+    assert exits == []
+    assert destination.stat().st_mode & 0o777 == config_io.EXPORT_FILE_MODE
+    assert destination.read_bytes() == b"config: true\n"
 
 
 @pytest.mark.unit
