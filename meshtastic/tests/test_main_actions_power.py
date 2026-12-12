@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from typing import IO, Any, cast
+from typing import IO, Any, NoReturn, cast
 from unittest.mock import MagicMock, call, mock_open, patch
 
 import pytest
@@ -23,7 +23,7 @@ from meshtastic.__main__ import (
     printConfig,
     tunnelMain,
 )
-from meshtastic.protobuf import admin_pb2
+from meshtastic.protobuf import admin_pb2, localonly_pb2, remote_hardware_pb2
 
 # from ..ble_interface import BLEInterface
 from ..node import Node
@@ -32,6 +32,7 @@ from ..node import Node
 # import meshtastic.config_pb2
 from ..ota import OTAError, OTATransportError
 from ..protobuf.channel_pb2 import Channel  # pylint: disable=E0611
+from ..remote_hardware import onGPIOreceive
 from ..serial_interface import SerialInterface
 from ..tcp_interface import TCPInterface
 from ._main_legacy_support import (
@@ -40,7 +41,6 @@ from ._main_legacy_support import (
     _run_main_configure_file,
 )
 
-# from ..remote_hardware import onGPIOreceive
 # from ..config_pb2 import Config
 
 MAIN_LOCAL_ADDR: str = cast(str, main_module.__dict__["LOCAL_ADDR"])
@@ -83,608 +83,194 @@ def test_main_gpio_rd_no_dest(capsys: pytest.CaptureFixture[str]) -> None:
         assert re.search(r"Warning: Must use a destination node ID", combined)
 
 
-# TODO
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# @patch('time.sleep')
-# def test_main_gpio_rd(caplog, capsys):
-#    """Test --gpio_rd with a named gpio channel"""
-#    # Note: On the Heltec v2.1, there is a GPIO pin GPIO 13 that does not have a
-#    # red arrow (meaning ok to use for our purposes)
-#    # See https://resource.heltec.cn/download/WiFi_LoRa_32/WIFI_LoRa_32_V2.pdf
-#    # To find out the mask for GPIO 13, let us assign n as 13.
-#    # 1. Find the 2^n or 2^13 (8192)
-#    # 2. Convert 8192 decimal to hex (0x2000)
-#    # You can use python:
-#    # >>> print(hex(2**13))
-#    # 0x2000
-#    sys.argv = ['', '--gpio-rd', '0x1000', '--dest', '!1234']
-#    mt_config.args = sys.argv  # type: ignore[assignment]
-#
-#    channel = Channel(index=1, role=1)
-#    channel.settings.modem_config = 3
-#    channel.settings.psk = b'\x01'
-#
-#    packet = {
-#
-#            'from': 682968668,
-#            'to': 682968612,
-#            'channel': 1,
-#            'decoded': {
-#                'portnum': 'REMOTE_HARDWARE_APP',
-#                'payload': b'\x08\x05\x18\x80 ',
-#                'requestId': 1629980484,
-#                'remotehw': {
-#                    'typ': 'READ_GPIOS_REPLY',
-#                    'gpioValue': '4096',
-#                    'raw': 'faked',
-#                    'id': 1693085229,
-#                    'rxTime': 1640294262,
-#                    'rxSnr': 4.75,
-#                    'hopLimit': 3,
-#                    'wantAck': True,
-#                    }
-#                }
-#            }
-#
-#    iface = MagicMock(autospec=SerialInterface)
-#    iface.localNode.getChannelByName.return_value = channel
-#    with patch('meshtastic.serial_interface.SerialInterface', return_value=iface) as mo:
-#        with caplog.at_level(logging.DEBUG):
-#            main()
-#            onGPIOreceive(packet, mo)
-#    out, err = capsys.readouterr()
-#    assert re.search(r'Connected to radio', out, re.MULTILINE)
-#    assert re.search(r'Reading GPIO mask 0x1000 ', out, re.MULTILINE)
-#    assert re.search(r'Received RemoteHardware typ=READ_GPIOS_REPLY, gpio_value=4096', out, re.MULTILINE)
-#    assert err == ''
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+@patch("time.sleep")
+def test_main_gpio_rd_reads_mask_from_destination(
+    _mocked_sleep: Any,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """--gpio-rd with a destination stages the mask and logs the reply value.
+
+    The read request carries the parsed mask to the requested destination,
+    the staged mask feeds the reply handler, and a READ_GPIOS_REPLY whose
+    gpioValue falls inside the mask logs the masked value.
+    """
+    sys.argv = ["", "--gpio-rd", "0x1000", "--dest", "!1234"]
+    mt_config.args = sys.argv  # type: ignore[assignment]
+
+    channel = Channel(index=1, role=Channel.Role.SECONDARY)
+    channel.settings.psk = b"\x01"
+    channel.settings.name = "gpio"
+
+    packet = {
+        "from": 682968668,
+        "to": 682968612,
+        "channel": 1,
+        "decoded": {
+            "portnum": "REMOTE_HARDWARE_APP",
+            "remotehw": {
+                "type": "READ_GPIOS_REPLY",
+                "gpioValue": "4096",
+            },
+        },
+    }
+
+    iface = MagicMock(autospec=SerialInterface)
+    iface.__enter__ = MagicMock(return_value=iface)
+    iface.__exit__ = MagicMock(return_value=None)
+    iface.localNode.getChannelByName.return_value = channel
+    iface.localNode.getChannelCopyByName.return_value = channel
+    with patch("meshtastic.serial_interface.SerialInterface", return_value=iface):
+        main()
+        with caplog.at_level(logging.INFO):
+            onGPIOreceive(packet, iface)
+    out, err = capsys.readouterr()
+    assert re.search(r"Connected to radio", out, re.MULTILINE)
+    assert re.search(r"Reading GPIO mask 0x1000 from !1234", out, re.MULTILINE)
+    assert iface.mask == 0x1000
+    iface.sendData.assert_called_once()
+    args, _kwargs = iface.sendData.call_args
+    assert args[0].type == remote_hardware_pb2.HardwareMessage.Type.READ_GPIOS
+    assert args[0].gpio_mask == 0x1000
+    assert args[1] == "!1234"
+    assert "gpio_value=4096 value=4096" in caplog.text
+    assert iface.gotResponse is True
+    assert err == ""
 
 
-# TODO
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# @patch('time.sleep')
-# def test_main_gpio_rd_with_no_gpioMask(caplog, capsys):
-#    """Test --gpio_rd with a named gpio channel"""
-#    sys.argv = ['', '--gpio-rd', '0x1000', '--dest', '!1234']
-#    mt_config.args = sys.argv  # type: ignore[assignment]
-#
-#    channel = Channel(index=1, role=1)
-#    channel.settings.modem_config = 3
-#    channel.settings.psk = b'\x01'
-#
-#    # Note: Intentionally do not have gpioValue in response as that is the
-#    # default value
-#    packet = {
-#            'from': 682968668,
-#            'to': 682968612,
-#            'channel': 1,
-#            'decoded': {
-#                'portnum': 'REMOTE_HARDWARE_APP',
-#                'payload': b'\x08\x05\x18\x80 ',
-#                'requestId': 1629980484,
-#                'remotehw': {
-#                    'typ': 'READ_GPIOS_REPLY',
-#                    'raw': 'faked',
-#                    'id': 1693085229,
-#                    'rxTime': 1640294262,
-#                    'rxSnr': 4.75,
-#                    'hopLimit': 3,
-#                    'wantAck': True,
-#                    }
-#                }
-#            }
-#
-#    iface = MagicMock(autospec=SerialInterface)
-#    iface.localNode.getChannelByName.return_value = channel
-#    with patch('meshtastic.serial_interface.SerialInterface', return_value=iface) as mo:
-#        with caplog.at_level(logging.DEBUG):
-#            main()
-#            onGPIOreceive(packet, mo)
-#    out, err = capsys.readouterr()
-#    assert re.search(r'Connected to radio', out, re.MULTILINE)
-#    assert re.search(r'Reading GPIO mask 0x1000 ', out, re.MULTILINE)
-#    assert re.search(r'Received RemoteHardware typ=READ_GPIOS_REPLY, gpio_value=0', out, re.MULTILINE)
-#    assert err == ''
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_main_gpio_watch_watches_mask_until_interrupted(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """--gpio-watch prints the watch banner and loops until its sleep exits.
+
+    The watch request carries the parsed mask to the requested destination
+    and registers the mask for the reply handler before the process ends.
+    """
+    sys.argv = ["", "--gpio-watch", "0x1000", "--dest", "!1234"]
+    mt_config.args = sys.argv  # type: ignore[assignment]
+
+    channel = Channel(index=1, role=Channel.Role.SECONDARY)
+    channel.settings.psk = b"\x01"
+    channel.settings.name = "gpio"
+
+    iface = MagicMock(autospec=SerialInterface)
+    iface.__enter__ = MagicMock(return_value=iface)
+    iface.__exit__ = MagicMock(return_value=None)
+    iface.localNode.getChannelByName.return_value = channel
+    iface.localNode.getChannelCopyByName.return_value = channel
+
+    def _exit_after_first_tick(_amount: float) -> NoReturn:
+        """End the watch loop the way an interrupted process would."""
+        raise SystemExit(3)
+
+    with patch("time.sleep", side_effect=_exit_after_first_tick):
+        with patch("meshtastic.serial_interface.SerialInterface", return_value=iface):
+            with pytest.raises(SystemExit) as pytest_wrapped_e:
+                main()
+    assert pytest_wrapped_e.type is SystemExit
+    assert pytest_wrapped_e.value.code == 3
+    out, err = capsys.readouterr()
+    assert re.search(r"Connected to radio", out, re.MULTILINE)
+    assert re.search(r"Watching GPIO mask 0x1000 from !1234", out, re.MULTILINE)
+    iface.sendData.assert_called_once()
+    args, _kwargs = iface.sendData.call_args
+    assert args[0].type == remote_hardware_pb2.HardwareMessage.Type.WATCH_GPIOS
+    assert args[0].gpio_mask == 0x1000
+    assert args[1] == "!1234"
+    assert err == ""
 
 
-# TODO
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_gpio_watch(caplog, capsys):
-#    """Test --gpio_watch with a named gpio channel"""
-#    sys.argv = ['', '--gpio-watch', '0x1000', '--dest', '!1234']
-#    mt_config.args = sys.argv  # type: ignore[assignment]
-#
-#    def my_sleep(amount: float) -> None:
-#        print(f'{amount}')
-#        sys.exit(3)
-#
-#    channel = Channel(index=1, role=1)
-#    channel.settings.modem_config = 3
-#    channel.settings.psk = b'\x01'
-#
-#    packet = {
-#
-#            'from': 682968668,
-#            'to': 682968612,
-#            'channel': 1,
-#            'decoded': {
-#                'portnum': 'REMOTE_HARDWARE_APP',
-#                'payload': b'\x08\x05\x18\x80 ',
-#                'requestId': 1629980484,
-#                'remotehw': {
-#                    'typ': 'READ_GPIOS_REPLY',
-#                    'gpioValue': '4096',
-#                    'raw': 'faked',
-#                    'id': 1693085229,
-#                    'rxTime': 1640294262,
-#                    'rxSnr': 4.75,
-#                    'hopLimit': 3,
-#                    'wantAck': True,
-#                    }
-#                }
-#            }
-#
-#    with patch('time.sleep', side_effect=my_sleep):
-#        with pytest.raises(SystemExit) as pytest_wrapped_e:
-#            iface = MagicMock(autospec=SerialInterface)
-#            iface.localNode.getChannelByName.return_value = channel
-#            with patch('meshtastic.serial_interface.SerialInterface', return_value=iface) as mo:
-#                with caplog.at_level(logging.DEBUG):
-#                    main()
-#                    onGPIOreceive(packet, mo)
-#        assert pytest_wrapped_e.type is SystemExit
-#        assert pytest_wrapped_e.value.code == 3
-#        out, err = capsys.readouterr()
-#        assert re.search(r'Connected to radio', out, re.MULTILINE)
-#        assert re.search(r'Watching GPIO mask 0x1000 ', out, re.MULTILINE)
-#        assert err == ''
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_main_gpio_wrb_writes_parsed_bitmask(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """--gpio-wrb parses bit/value pairs into one masked write request."""
+    sys.argv = ["", "--gpio-wrb", "4", "1", "--dest", "!1234"]
+    mt_config.args = sys.argv  # type: ignore[assignment]
+
+    channel = Channel(index=1, role=Channel.Role.SECONDARY)
+    channel.settings.psk = b"\x01"
+    channel.settings.name = "gpio"
+
+    iface = MagicMock(autospec=SerialInterface)
+    iface.__enter__ = MagicMock(return_value=iface)
+    iface.__exit__ = MagicMock(return_value=None)
+    iface.localNode.getChannelByName.return_value = channel
+    iface.localNode.getChannelCopyByName.return_value = channel
+    with patch("meshtastic.serial_interface.SerialInterface", return_value=iface):
+        main()
+    out, err = capsys.readouterr()
+    assert re.search(r"Connected to radio", out, re.MULTILINE)
+    assert re.search(
+        r"Writing GPIO mask 0x10 with value 0x10 to !1234", out, re.MULTILINE
+    )
+    iface.sendData.assert_called_once()
+    args, _kwargs = iface.sendData.call_args
+    assert args[0].type == remote_hardware_pb2.HardwareMessage.Type.WRITE_GPIOS
+    assert args[0].gpio_mask == 0x10
+    assert args[0].gpio_value == 0x10
+    assert args[1] == "!1234"
+    assert err == ""
 
 
-# TODO
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_gpio_wrb(caplog, capsys):
-#    """Test --gpio_wrb with a named gpio channel"""
-#    sys.argv = ['', '--gpio-wrb', '4', '1', '--dest', '!1234']
-#    mt_config.args = sys.argv  # type: ignore[assignment]
-#
-#    channel = Channel(index=1, role=1)
-#    channel.settings.modem_config = 3
-#    channel.settings.psk = b'\x01'
-#
-#    packet = {
-#
-#            'from': 682968668,
-#            'to': 682968612,
-#            'channel': 1,
-#            'decoded': {
-#                'portnum': 'REMOTE_HARDWARE_APP',
-#                'payload': b'\x08\x05\x18\x80 ',
-#                'requestId': 1629980484,
-#                'remotehw': {
-#                    'typ': 'READ_GPIOS_REPLY',
-#                    'gpioValue': '16',
-#                    'raw': 'faked',
-#                    'id': 1693085229,
-#                    'rxTime': 1640294262,
-#                    'rxSnr': 4.75,
-#                    'hopLimit': 3,
-#                    'wantAck': True,
-#                    }
-#                }
-#            }
-#
-#
-#    iface = MagicMock(autospec=SerialInterface)
-#    iface.localNode.getChannelByName.return_value = channel
-#    with patch('meshtastic.serial_interface.SerialInterface', return_value=iface) as mo:
-#        with caplog.at_level(logging.DEBUG):
-#            main()
-#            onGPIOreceive(packet, mo)
-#    out, err = capsys.readouterr()
-#    assert re.search(r'Connected to radio', out, re.MULTILINE)
-#    assert re.search(r'Writing GPIO mask 0x10 with value 0x10 to !1234', out, re.MULTILINE)
-#    assert re.search(r'Received RemoteHardware typ=READ_GPIOS_REPLY, gpio_value=16 value=0', out, re.MULTILINE)
-#    assert err == ''
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_get_pref_displays_camel_case_names_under_camel_mode(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """getPref() renders field paths in camelCase while camel mode is set."""
+    mt_config.camel_case = True
+    node = SimpleNamespace(
+        localConfig=localonly_pb2.LocalConfig(),
+        moduleConfig=localonly_pb2.LocalModuleConfig(),
+        requestConfig=MagicMock(),
+    )
+    node.localConfig.network.wifi_ssid = "home-mesh"
+
+    assert main_module.getPref(node, "network.wifiSsid") is True
+
+    out, err = capsys.readouterr()
+    assert "network.wifiSsid: home-mesh" in out
+    assert err == ""
 
 
-# TODO
-# need to restructure these for nested configs
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_getPref_valid_field(capsys: pytest.CaptureFixture[str]) -> None:
-#    """Test getPref() with a valid field"""
-#    prefs = MagicMock()
-#    prefs.DESCRIPTOR.fields_by_name.get.return_value = "ls_secs"
-#    prefs.wifi_ssid = "foo"
-#    prefs.ls_secs = 300
-#    prefs.fixed_position = False
-#
-#    getPref(prefs, "ls_secs")
-#    out, err = capsys.readouterr()
-#    assert re.search(r"ls_secs: 300", out, re.MULTILINE)
-#    assert err == ""
-#
-#
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_getPref_valid_field_camel(capsys: pytest.CaptureFixture[str]) -> None:
-#    """Test getPref() with a valid field"""
-#    mt_config.camel_case = True
-#    prefs = MagicMock()
-#    prefs.DESCRIPTOR.fields_by_name.get.return_value = "ls_secs"
-#    prefs.wifi_ssid = "foo"
-#    prefs.ls_secs = 300
-#    prefs.fixed_position = False
-#
-#    getPref(prefs, "ls_secs")
-#    out, err = capsys.readouterr()
-#    assert re.search(r"lsSecs: 300", out, re.MULTILINE)
-#    assert err == ""
-#
-#
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_getPref_valid_field_string(capsys: pytest.CaptureFixture[str]) -> None:
-#    """Test getPref() with a valid field and value as a string"""
-#    prefs = MagicMock()
-#    prefs.DESCRIPTOR.fields_by_name.get.return_value = "wifi_ssid"
-#    prefs.wifi_ssid = "foo"
-#    prefs.ls_secs = 300
-#    prefs.fixed_position = False
-#
-#    getPref(prefs, "wifi_ssid")
-#    out, err = capsys.readouterr()
-#    assert re.search(r"wifi_ssid: foo", out, re.MULTILINE)
-#    assert err == ""
-#
-#
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_getPref_valid_field_string_camel(capsys: pytest.CaptureFixture[str]) -> None:
-#    """Test getPref() with a valid field and value as a string"""
-#    mt_config.camel_case = True
-#    prefs = MagicMock()
-#    prefs.DESCRIPTOR.fields_by_name.get.return_value = "wifi_ssid"
-#    prefs.wifi_ssid = "foo"
-#    prefs.ls_secs = 300
-#    prefs.fixed_position = False
-#
-#    getPref(prefs, "wifi_ssid")
-#    out, err = capsys.readouterr()
-#    assert re.search(r"wifiSsid: foo", out, re.MULTILINE)
-#    assert err == ""
-#
-#
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_getPref_valid_field_bool(capsys: pytest.CaptureFixture[str]) -> None:
-#    """Test getPref() with a valid field and value as a bool"""
-#    prefs = MagicMock()
-#    prefs.DESCRIPTOR.fields_by_name.get.return_value = "fixed_position"
-#    prefs.wifi_ssid = "foo"
-#    prefs.ls_secs = 300
-#    prefs.fixed_position = False
-#
-#    getPref(prefs, "fixed_position")
-#    out, err = capsys.readouterr()
-#    assert re.search(r"fixed_position: False", out, re.MULTILINE)
-#    assert err == ""
-#
-#
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_getPref_valid_field_bool_camel(capsys: pytest.CaptureFixture[str]) -> None:
-#    """Test getPref() with a valid field and value as a bool"""
-#    mt_config.camel_case = True
-#    prefs = MagicMock()
-#    prefs.DESCRIPTOR.fields_by_name.get.return_value = "fixed_position"
-#    prefs.wifi_ssid = "foo"
-#    prefs.ls_secs = 300
-#    prefs.fixed_position = False
-#
-#    getPref(prefs, "fixed_position")
-#    out, err = capsys.readouterr()
-#    assert re.search(r"fixedPosition: False", out, re.MULTILINE)
-#    assert err == ""
-#
-#
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_getPref_invalid_field(capsys: pytest.CaptureFixture[str]) -> None:
-#    """Test getPref() with an invalid field"""
-#
-#    class Field:
-#        """Simple class for testing."""
-#
-#        def __init__(self, name):
-#            """constructor"""
-#            self.name = name
-#
-#    prefs = MagicMock()
-#    prefs.DESCRIPTOR.fields_by_name.get.return_value = None
-#
-#    # Note: This is a subset of the real fields
-#    ls_secs_field = Field("ls_secs")
-#    is_router = Field("is_router")
-#    fixed_position = Field("fixed_position")
-#
-#    fields = [ls_secs_field, is_router, fixed_position]
-#    prefs.DESCRIPTOR.fields = fields
-#
-#    getPref(prefs, "foo")
-#
-#    out, err = capsys.readouterr()
-#    assert re.search(r"does not have an attribute called foo", out, re.MULTILINE)
-#    # ensure they are sorted
-#    assert re.search(r"fixed_position\s+is_router\s+ls_secs", out, re.MULTILINE)
-#    assert err == ""
-#
-#
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_getPref_invalid_field_camel(capsys: pytest.CaptureFixture[str]) -> None:
-#    """Test getPref() with an invalid field"""
-#    mt_config.camel_case = True
-#
-#    class Field:
-#        """Simple class for testing."""
-#
-#        def __init__(self, name):
-#            """constructor"""
-#            self.name = name
-#
-#    prefs = MagicMock()
-#    prefs.DESCRIPTOR.fields_by_name.get.return_value = None
-#
-#    # Note: This is a subset of the real fields
-#    ls_secs_field = Field("ls_secs")
-#    is_router = Field("is_router")
-#    fixed_position = Field("fixed_position")
-#
-#    fields = [ls_secs_field, is_router, fixed_position]
-#    prefs.DESCRIPTOR.fields = fields
-#
-#    getPref(prefs, "foo")
-#
-#    out, err = capsys.readouterr()
-#    assert re.search(r"does not have an attribute called foo", out, re.MULTILINE)
-#    # ensure they are sorted
-#    assert re.search(r"fixedPosition\s+isRouter\s+lsSecs", out, re.MULTILINE)
-#    assert err == ""
-#
-#
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_setPref_valid_field_int_as_string(capsys: pytest.CaptureFixture[str]) -> None:
-#    """Test setPref() with a valid field"""
-#
-#    class Field:
-#        """Simple class for testing."""
-#
-#        def __init__(self, name, enum_type):
-#            """constructor"""
-#            self.name = name
-#            self.enum_type = enum_type
-#
-#    ls_secs_field = Field("ls_secs", "int")
-#    prefs = MagicMock()
-#    prefs.DESCRIPTOR.fields_by_name.get.return_value = ls_secs_field
-#
-#    setPref(prefs, "ls_secs", "300")
-#    out, err = capsys.readouterr()
-#    assert re.search(r"Set ls_secs to 300", out, re.MULTILINE)
-#    assert err == ""
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+@pytest.mark.parametrize(
+    ("comp_name", "raw_value", "camel_case", "diagnostic_name"),
+    [
+        pytest.param("lora.region", "foo", False, "lora.region", id="snake"),
+        pytest.param(
+            "device.rebroadcast_mode", "foo", True, "device.rebroadcastMode", id="camel"
+        ),
+    ],
+)
+def test_set_pref_lists_sorted_enum_names_for_invalid_value(
+    comp_name: str,
+    raw_value: str,
+    camel_case: bool,
+    diagnostic_name: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An invalid enum value names the field and lists its choices sorted."""
+    mt_config.camel_case = camel_case
+    config = localonly_pb2.LocalConfig()
 
+    assert main_module.setPref(config, comp_name, raw_value) is False
 
-# TODO
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_setPref_valid_field_invalid_enum(capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture) -> None:
-#    """Test setPref() with a valid field but invalid enum value"""
-#
-#    radioConfig = RadioConfig()
-#    prefs = radioConfig.preferences
-#
-#    with caplog.at_level(logging.DEBUG):
-#        setPref(prefs, 'charge_current', 'foo')
-#        out, err = capsys.readouterr()
-#        assert re.search(r'charge_current does not have an enum called foo', out, re.MULTILINE)
-#        assert re.search(r'Choices in sorted order are', out, re.MULTILINE)
-#        assert re.search(r'MA100', out, re.MULTILINE)
-#        assert re.search(r'MA280', out, re.MULTILINE)
-#        assert err == ''
-
-
-# TODO
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_setPref_valid_field_invalid_enum_where_enums_are_camel_cased_values(
-#    capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
-# ) -> None:
-#    """Test setPref() with a valid field but invalid enum value"""
-#
-#    radioConfig = RadioConfig()
-#    prefs = radioConfig.preferences
-#
-#    with caplog.at_level(logging.DEBUG):
-#        setPref(prefs, 'region', 'foo')
-#        out, err = capsys.readouterr()
-#        assert re.search(r'region does not have an enum called foo', out, re.MULTILINE)
-#        assert re.search(r'Choices in sorted order are', out, re.MULTILINE)
-#        assert re.search(r'ANZ', out, re.MULTILINE)
-#        assert re.search(r'CN', out, re.MULTILINE)
-#        assert err == ''
-
-
-# TODO
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_setPref_valid_field_invalid_enum_camel(capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture) -> None:
-#    """Test setPref() with a valid field but invalid enum value"""
-#    mt_config.camel_case = True
-#
-#    radioConfig = RadioConfig()
-#    prefs = radioConfig.preferences
-#
-#    with caplog.at_level(logging.DEBUG):
-#        setPref(prefs, 'charge_current', 'foo')
-#        out, err = capsys.readouterr()
-#        assert re.search(r'chargeCurrent does not have an enum called foo', out, re.MULTILINE)
-#        assert err == ''
-
-
-# TODO
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_setPref_valid_field_valid_enum(capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture) -> None:
-#    """Test setPref() with a valid field and valid enum value"""
-#
-#    # charge_current
-#    # some valid values:   MA100 MA1000 MA1080
-#
-#    radioConfig = RadioConfig()
-#    prefs = radioConfig.preferences
-#
-#    with caplog.at_level(logging.DEBUG):
-#        setPref(prefs, 'charge_current', 'MA100')
-#        out, err = capsys.readouterr()
-#        assert re.search(r'Set charge_current to MA100', out, re.MULTILINE)
-#        assert err == ''
-
-
-# TODO
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_setPref_valid_field_valid_enum_camel(capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture) -> None:
-#    """Test setPref() with a valid field and valid enum value"""
-#    mt_config.camel_case = True
-#
-#    # charge_current
-#    # some valid values:   MA100 MA1000 MA1080
-#
-#    radioConfig = RadioConfig()
-#    prefs = radioConfig.preferences
-#
-#    with caplog.at_level(logging.DEBUG):
-#        setPref(prefs, 'charge_current', 'MA100')
-#        out, err = capsys.readouterr()
-#        assert re.search(r'Set chargeCurrent to MA100', out, re.MULTILINE)
-#        assert err == ''
-
-# TODO
-# need to update for nested configs
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_setPref_invalid_field(capsys: pytest.CaptureFixture[str]) -> None:
-#    """Test setPref() with a invalid field"""
-#
-#    class Field:
-#        """Simple class for testing."""
-#
-#        def __init__(self, name):
-#            """constructor"""
-#            self.name = name
-#
-#    prefs = MagicMock()
-#    prefs.DESCRIPTOR.fields_by_name.get.return_value = None
-#
-#    # Note: This is a subset of the real fields
-#    ls_secs_field = Field("ls_secs")
-#    is_router = Field("is_router")
-#    fixed_position = Field("fixed_position")
-#
-#    fields = [ls_secs_field, is_router, fixed_position]
-#    prefs.DESCRIPTOR.fields = fields
-#
-#    setPref(prefs, "foo", "300")
-#    out, err = capsys.readouterr()
-#    assert re.search(r"does not have an attribute called foo", out, re.MULTILINE)
-#    # ensure they are sorted
-#    assert re.search(r"fixed_position\s+is_router\s+ls_secs", out, re.MULTILINE)
-#    assert err == ""
-#
-#
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_setPref_invalid_field_camel(capsys: pytest.CaptureFixture[str]) -> None:
-#    """Test setPref() with a invalid field"""
-#    mt_config.camel_case = True
-#
-#    class Field:
-#        """Simple class for testing."""
-#
-#        def __init__(self, name):
-#            """constructor"""
-#            self.name = name
-#
-#    prefs = MagicMock()
-#    prefs.DESCRIPTOR.fields_by_name.get.return_value = None
-#
-#    # Note: This is a subset of the real fields
-#    ls_secs_field = Field("ls_secs")
-#    is_router = Field("is_router")
-#    fixed_position = Field("fixed_position")
-#
-#    fields = [ls_secs_field, is_router, fixed_position]
-#    prefs.DESCRIPTOR.fields = fields
-#
-#    setPref(prefs, "foo", "300")
-#    out, err = capsys.readouterr()
-#    assert re.search(r"does not have an attribute called foo", out, re.MULTILINE)
-#    # ensure they are sorted
-#    assert re.search(r"fixedPosition\s+isRouter\s+lsSecs", out, re.MULTILINE)
-#    assert err == ""
-#
-#
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_setPref_ignore_incoming_123(capsys):
-#    """Test setPref() with ignore_incoming"""
-#
-#    class Field:
-#        """Simple class for testing."""
-#
-#        def __init__(self, name, enum_type):
-#            """constructor"""
-#            self.name = name
-#            self.enum_type = enum_type
-#
-#    ignore_incoming_field = Field("ignore_incoming", "list")
-#    prefs = MagicMock()
-#    prefs.DESCRIPTOR.fields_by_name.get.return_value = ignore_incoming_field
-#
-#    setPref(prefs, "ignore_incoming", "123")
-#    out, err = capsys.readouterr()
-#    assert re.search(r"Adding '123' to the ignore_incoming list", out, re.MULTILINE)
-#    assert re.search(r"Set ignore_incoming to 123", out, re.MULTILINE)
-#    assert err == ""
-#
-#
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_setPref_ignore_incoming_0(capsys):
-#    """Test setPref() with ignore_incoming"""
-#
-#    class Field:
-#        """Simple class for testing."""
-#
-#        def __init__(self, name, enum_type):
-#            """constructor"""
-#            self.name = name
-#            self.enum_type = enum_type
-#
-#    ignore_incoming_field = Field("ignore_incoming", "list")
-#    prefs = MagicMock()
-#    prefs.DESCRIPTOR.fields_by_name.get.return_value = ignore_incoming_field
-#
-#    setPref(prefs, "ignore_incoming", "0")
-#    out, err = capsys.readouterr()
-#    assert re.search(r"Clearing ignore_incoming list", out, re.MULTILINE)
-#    assert re.search(r"Set ignore_incoming to 0", out, re.MULTILINE)
-#    assert err == ""
+    out, err = capsys.readouterr()
+    assert f"{diagnostic_name} does not have an enum called {raw_value}" in out
+    assert "Choices in sorted order are:" in out
+    choices = out.split("Choices in sorted order are:", 1)[1]
+    names = [token for token in choices.split() if token]
+    assert names == sorted(names)
+    assert len(names) > 1
+    assert err == ""
 
 
 @pytest.mark.unit
@@ -792,33 +378,39 @@ def test_main_ch_set_psk_with_supported_encodings(
     mo.assert_called()
 
 
-# TODO
-# doesn't work properly with nested/module config stuff
-# @pytest.mark.unit
-# @pytest.mark.usefixtures("reset_mt_config")
-# def test_main_ch_set_name_with_ch_index(capsys: pytest.CaptureFixture[str]) -> None:
-#    """Test --ch-set setting other than psk"""
-#    sys.argv = [
-#        "",
-#        "--ch-set",
-#        "name",
-#        "foo",
-#        "--host",
-#        "meshtastic.local",
-#        "--ch-index",
-#        "0",
-#    ]
-#    mt_config.args = sys.argv  # type: ignore[assignment]
-#
-#    iface = MagicMock(autospec=TCPInterface)
-#    with patch("meshtastic.tcp_interface.TCPInterface", return_value=iface) as mo:
-#        main()
-#    out, err = capsys.readouterr()
-#    assert re.search(r"Connected to radio", out, re.MULTILINE)
-#    assert re.search(r"Set name to foo", out, re.MULTILINE)
-#    assert re.search(r"Writing modified channels to device", out, re.MULTILINE)
-#    assert err == ""
-#    mo.assert_called()
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_main_ch_set_name_with_ch_index(capsys: pytest.CaptureFixture[str]) -> None:
+    """--ch-set name applies the setting to the selected channel and writes it."""
+    sys.argv = [
+        "",
+        "--ch-set",
+        "name",
+        "foo",
+        "--host",
+        "meshtastic.local",
+        "--ch-index",
+        "0",
+    ]
+    mt_config.args = sys.argv  # type: ignore[assignment]
+
+    channel = Channel(index=0, role=Channel.Role.PRIMARY)
+    iface = MagicMock(autospec=TCPInterface)
+    iface.__enter__ = MagicMock(return_value=iface)
+    iface.__exit__ = MagicMock(return_value=None)
+    node = iface.getNode.return_value
+    node.channels = [channel]
+    with patch("meshtastic.tcp_interface.TCPInterface", return_value=iface) as mo:
+        main()
+    out, err = capsys.readouterr()
+    assert re.search(r"Connected to radio", out, re.MULTILINE)
+    assert re.search(r"Set name to foo", out, re.MULTILINE)
+    assert re.search(r"Writing modified channels to device", out, re.MULTILINE)
+    assert channel.settings.name == "foo"
+    assert channel.role == Channel.Role.PRIMARY
+    node.writeChannel.assert_called_once_with(0)
+    assert err == ""
+    mo.assert_called()
 
 
 @pytest.mark.unit
