@@ -521,3 +521,75 @@ def test_stale_bytes_from_retired_socket_never_complete_a_frame() -> None:
         handle_from_radio.assert_called_once_with(b"Z")
     finally:
         iface.close()
+
+
+@pytest.mark.parametrize("contender", ["close", "reader_eof"])
+def test_close_preserves_disconnect_write(contender: str) -> None:
+    """Only the close owner may retire a socket while disconnect is pending."""
+    import socket
+
+    from ..mesh_interface import MeshInterface
+    from ..protobuf import mesh_pb2
+
+    iface = _make_reconnect_test_interface()
+    local, peer = socket.socketpair()
+    iface.socket = local
+    iface.noProto = False
+    peer.settimeout(5)
+    original_send = MeshInterface._send_disconnect
+
+    def send_after_competing_close(self: MeshInterface) -> None:
+        # Reentrant close and a reader observing a peer half-close are both
+        # legitimate while the owner prepares its final protocol write.
+        if contender == "close":
+            iface.close()
+            assert iface.socket is local
+            peer.shutdown(socket.SHUT_WR)
+        else:
+            peer.shutdown(socket.SHUT_WR)
+            assert iface._read_bytes(1) == b""
+            assert iface.socket is local
+        original_send(self)
+
+    try:
+        with patch.object(
+            MeshInterface, "_send_disconnect", send_after_competing_close
+        ):
+            iface.close()
+        received = bytearray()
+        while chunk := peer.recv(64):
+            received.extend(chunk)
+        payload = mesh_pb2.ToRadio(disconnect=True).SerializeToString()
+        assert received == bytes([START1, START2, 0, len(payload)]) + payload
+        assert iface.socket is None
+        assert not iface._stream_close_in_progress
+    finally:
+        iface.close()
+        local.close()
+        peer.close()
+
+
+def test_close_gate_covers_native_teardown_and_reader_join() -> None:
+    """A competing close cannot run teardown after the owner enters native close."""
+    iface = _make_reconnect_test_interface()
+    sock = MagicMock()
+    iface.socket = sock
+    observations: list[bool] = []
+
+    def join_reader() -> None:
+        observations.append(iface._stream_close_in_progress)
+        if len(observations) == 1:
+            iface.close()
+
+    try:
+        with (
+            patch.object(iface, "_drain_closing_socket"),
+            patch.object(iface, "_join_reader_thread", side_effect=join_reader),
+        ):
+            iface.close()
+        assert observations == [True]
+        sock.close.assert_called_once()
+        assert iface.socket is None
+        assert not iface._stream_close_in_progress
+    finally:
+        iface.close()
