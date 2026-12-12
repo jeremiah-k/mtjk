@@ -372,7 +372,7 @@ def test_TCPInterface_read_empty_does_not_reconnect_when_closing() -> None:
             iface._wantExit = True
 
             with (
-                patch.object(iface, "myConnect") as mock_connect,
+                patch.object(iface, "_dial_and_adopt_socket") as mock_connect,
                 patch.object(iface, "_start_config") as mock_start_config,
                 patch("meshtastic.tcp_interface.time.sleep") as mock_sleep,
             ):

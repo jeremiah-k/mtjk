@@ -719,17 +719,17 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
                 connect_failed = True
 
             if not connect_failed:
-                if self.socket is None:
+                with self._reconnect_lock:
+                    reconnect_socket = self.socket
+                if reconnect_socket is None:
                     logger.warning(
                         "TCP dial returned without setting socket for %s",
                         self.hostname,
                     )
                 elif self._wantExit:
                     # close() may race while we reconnect; tear down the new socket.
-                    reconnect_sock = self.socket
-                    self._close_socket_if_current(reconnect_sock)
+                    self._close_socket_if_current(reconnect_socket)
                 else:
-                    reconnect_socket = self.socket
                     # A reader that lost adoption must not retire the winning
                     # socket's queue. Identity also fences a subsequent handoff.
                     if (
