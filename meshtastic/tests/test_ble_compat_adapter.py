@@ -13,7 +13,6 @@ from meshtastic.interfaces.ble.compat_adapter import (
     _iter_declared_callables,
     _iter_declared_members,
     _resolve_declared_callable,
-    _resolve_declared_member,
 )
 
 pytestmark = pytest.mark.unit
@@ -76,13 +75,18 @@ def test_declared_member_preserves_custom_attribute_access() -> None:
     assert _get_declared_member(_CustomAttributeOwner(), "current") == "custom-value"
 
 
-def test_resolve_member_prefers_current_then_legacy_and_skips_none() -> None:
-    """Current names win, while explicit ``None`` permits legacy fallback."""
+def test_iter_members_prefers_current_then_legacy_and_skips_none() -> None:
+    """Current names yield first, while explicit ``None`` permits legacy fallback."""
     owner = SimpleNamespace(current="new", legacy="old")
-    assert _resolve_declared_member(owner, "current", "legacy") == "new"
+    assert list(_iter_declared_members(owner, "current", "legacy")) == [
+        ("current", "new"),
+        ("legacy", "old"),
+    ]
 
     owner.current = None
-    assert _resolve_declared_member(owner, "current", "legacy") == "old"
+    assert list(_iter_declared_members(owner, "current", "legacy")) == [
+        ("legacy", "old"),
+    ]
 
 
 def test_resolve_callable_ignores_noncallable_current_member() -> None:

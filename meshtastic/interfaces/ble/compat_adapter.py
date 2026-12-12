@@ -103,32 +103,6 @@ def _iter_declared_callables(
             yield name, cast(Callable[..., Any], candidate)
 
 
-def _resolve_declared_member(
-    target: object | None,
-    *names: str,
-    default: T | None = None,
-) -> object | T | None:
-    """Resolve the first non-``None`` explicitly declared compatibility member.
-
-    Parameters
-    ----------
-    target : object | None
-        Collaborator exposing current and/or legacy members.
-    *names : str
-        Member names in precedence order.
-    default : T | None
-        Fallback returned when no usable member exists.
-
-    Returns
-    -------
-    object | T | None
-        First declared non-``None`` member or ``default``.
-    """
-    for _name, candidate in _iter_declared_members(target, *names):
-        return candidate
-    return default
-
-
 def _resolve_declared_callable(
     target: object | None,
     *names: str,

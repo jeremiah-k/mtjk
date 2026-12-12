@@ -1267,31 +1267,47 @@ class TestBLEReceiveLifecycleCoordinator:
         )
         assert result is False
 
-    def test_is_current_receive_thread_current(self) -> None:
-        """Test _is_current_receive_thread returns True for current thread."""
-        current = threading.current_thread()
-        result = BLEReceiveLifecycleCoordinator._is_current_receive_thread(current)
-        assert result is True
+    def test_probe_receive_thread_current_object(self) -> None:
+        """The probe reports object identity as current in one snapshot."""
+        probe = BLEReceiveLifecycleCoordinator._probe_receive_thread(
+            threading.current_thread()
+        )
+        assert probe.is_current is True
+        assert probe.is_alive is True
 
-    def test_is_current_receive_thread_none(self) -> None:
-        """Test _is_current_receive_thread returns False for None."""
-        result = BLEReceiveLifecycleCoordinator._is_current_receive_thread(None)
-        assert result is False
+    def test_probe_receive_thread_ident_equivalent_proxy(self) -> None:
+        """A proxy sharing the current thread ident probes as current."""
+        proxy = MagicMock()
+        proxy.ident = threading.get_ident()
+        proxy.is_alive = MagicMock(return_value=True)
 
-    def test_is_current_receive_thread_different_thread(self) -> None:
-        """Test _is_current_receive_thread returns False for different thread."""
+        probe = BLEReceiveLifecycleCoordinator._probe_receive_thread(proxy)
+        assert probe.is_current is True
+        assert probe.ident == threading.get_ident()
+
+    def test_probe_receive_thread_none_reference(self) -> None:
+        """A missing receive thread probes as not current and not alive."""
+        probe = BLEReceiveLifecycleCoordinator._probe_receive_thread(None)
+        assert probe.is_current is False
+        assert probe.is_alive is False
+        assert probe.ident is None
+        assert probe.display_name == "<no receive thread>"
+
+    def test_probe_receive_thread_different_ident_not_current(self) -> None:
+        """An unstarted worker thread never probes as the current thread."""
         other_thread = threading.Thread(target=lambda: None)
-        result = BLEReceiveLifecycleCoordinator._is_current_receive_thread(other_thread)
-        assert result is False
+        probe = BLEReceiveLifecycleCoordinator._probe_receive_thread(other_thread)
+        assert probe.is_current is False
+        assert probe.ident is None
 
-    def test_is_current_receive_thread_with_ident(self) -> None:
-        """Test _is_current_receive_thread compares by ident."""
-        current = threading.current_thread()
+    def test_probe_receive_thread_survives_failing_liveness_probe(self) -> None:
+        """A raising liveness probe degrades to not alive without propagating."""
         mock_thread = MagicMock()
-        mock_thread.ident = current.ident
+        mock_thread.is_alive = MagicMock(side_effect=RuntimeError("probe failure"))
 
-        result = BLEReceiveLifecycleCoordinator._is_current_receive_thread(mock_thread)
-        assert result is True
+        probe = BLEReceiveLifecycleCoordinator._probe_receive_thread(mock_thread)
+        assert probe.is_current is False
+        assert probe.is_alive is False
 
     def test_check_receive_start_conditions_interface_closed(
         self, coordinator: BLEReceiveLifecycleCoordinator, mock_iface: MagicMock
@@ -2550,19 +2566,6 @@ class TestLifecyclePrimitivesEdgeCases:
             name="test",
             reset_recovery=True,
         )
-        assert result is True
-
-    def test_is_current_receive_thread_ident_comparison(self) -> None:
-        """Test _is_current_receive_thread with ident comparison."""
-        current_ident = threading.current_thread().ident
-
-        # Create mock with same ident
-        mock_thread = MagicMock()
-        mock_thread.ident = current_ident
-        mock_thread.is_alive = MagicMock(return_value=True)
-
-        # Should match by ident
-        result = BLEReceiveLifecycleCoordinator._is_current_receive_thread(mock_thread)
         assert result is True
 
     def test_deferred_restart_with_enforce_pending_timeout(
