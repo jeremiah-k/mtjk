@@ -574,12 +574,19 @@ class StreamInterface(MeshInterface):
         return None
 
     def _close_stream_safely(self) -> None:
-        """Best-effort close and clear of the underlying stream handle."""
+        """Best-effort close and clear of the underlying stream handle.
+
+        The handle is released even when the backend close raises an error
+        outside ``STREAM_CLOSE_EXCEPTIONS``, so a transport that cannot be
+        closed is never retried or left referenced by a later teardown.
+        """
         s = getattr(self, "stream", None)
         if s is not None:
-            with contextlib.suppress(*STREAM_CLOSE_EXCEPTIONS):
-                s.close()
-            self.stream = None
+            try:
+                with contextlib.suppress(*STREAM_CLOSE_EXCEPTIONS):
+                    s.close()
+            finally:
+                self.stream = None
 
     def _disconnected(self) -> None:
         """Perform superclass disconnection cleanup and release the transport.
@@ -841,8 +848,14 @@ class StreamInterface(MeshInterface):
             super().close()
         finally:
             with self._connect_lock:
-                self._close_stream_safely()
-                self._stream_close_in_progress = False
+                try:
+                    self._close_stream_safely()
+                finally:
+                    # A teardown that raises must not leave the gate set: a
+                    # stuck gate turns close() into a silent no-op, makes
+                    # connect() warn and ignore, and suppresses the reader's
+                    # own teardown on an unexpected disconnect.
+                    self._stream_close_in_progress = False
 
     def _join_reader_thread(self) -> None:
         """Join the reader thread when it is alive and not the current thread."""

@@ -920,6 +920,30 @@ class _RecordingStream:
             self.closed = True
 
 
+class _CloseFailsOnceStream:
+    """Stream whose first close() raises outside STREAM_CLOSE_EXCEPTIONS."""
+
+    def __init__(self) -> None:
+        self.written: list[bytes] = []
+        self.close_calls = 0
+
+    def write(self, data: bytes) -> int:
+        self.written.append(bytes(data))
+        return len(data)
+
+    def flush(self) -> None:
+        """Accept the transport flush contract without buffering state."""
+
+    def read(self, length: int) -> bytes:
+        """Report an idle device so the reader loop parks in its backoff."""
+        return b""
+
+    def close(self) -> None:
+        self.close_calls += 1
+        if self.close_calls == 1:
+            raise RuntimeError("transport close failed")
+
+
 @pytest.mark.unit
 @pytest.mark.usefixtures("reset_mt_config")
 def test_reader_teardown_during_close_keeps_disconnect_frame() -> None:
@@ -972,6 +996,60 @@ def test_reader_teardown_during_close_keeps_disconnect_frame() -> None:
     assert stream.close_threads == [
         threading.current_thread().name
     ], stream.close_threads
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_failed_transport_close_releases_gate_and_stream() -> None:
+    """A transport teardown that raises must not wedge the interface.
+
+    ``_shared_close()`` clears the close gate after its teardown call, and
+    ``_close_stream_safely()`` clears the handle after the backend close, so an
+    error outside ``STREAM_CLOSE_EXCEPTIONS`` skips both resets. A gate that
+    stays set turns a later close() into a silent no-op, makes connect() warn
+    and ignore, and leaves the transport open on an unexpected disconnect.
+    """
+    stream = _CloseFailsOnceStream()
+    iface = StreamInterface(noProto=True, connectNow=False)
+    iface.stream = stream
+    iface.connect()
+    reader = iface._rxThread
+
+    try:
+        with pytest.raises(RuntimeError, match="transport close failed"):
+            iface.close()
+
+        assert iface._stream_close_in_progress is False
+        assert iface.stream is None
+        assert stream.close_calls == 1
+    finally:
+        if reader is not None and reader.is_alive():
+            reader.join(timeout=5)
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_close_after_failed_transport_close_still_runs() -> None:
+    """A wedged gate must not turn a later close() into a silent no-op."""
+    from ..mesh_interface import MeshInterface
+
+    stream = _CloseFailsOnceStream()
+    iface = StreamInterface(noProto=True, connectNow=False)
+    iface.stream = stream
+    iface.connect()
+    reader = iface._rxThread
+
+    try:
+        with pytest.raises(RuntimeError, match="transport close failed"):
+            iface.close()
+
+        with patch.object(MeshInterface, "close", autospec=True) as super_close:
+            iface.close()
+
+        assert super_close.called
+    finally:
+        if reader is not None and reader.is_alive():
+            reader.join(timeout=5)
 
 
 @pytest.mark.unit
