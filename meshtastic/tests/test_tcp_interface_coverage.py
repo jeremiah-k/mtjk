@@ -1531,17 +1531,11 @@ def test_TCPInterface_auto_reconnect_invalidates_heartbeat_before_binding(
     try:
         previous = iface._connection_generation
         socket_after_reconnect = MagicMock()
-        observed: list[int] = []
-
-        def bind_socket() -> None:
-            observed.append(iface._connection_generation)
-            iface.socket = socket_after_reconnect
-
-        monkeypatch.setattr(iface, "myConnect", bind_socket)
         monkeypatch.setattr(iface, "_start_config", lambda: None)
         monkeypatch.setattr(iface, "_sleep_reconnect_delay", lambda _delay: True)
-        assert iface._attempt_reconnect()
-        assert observed == [previous + 1]
+        with patch("socket.create_connection", return_value=socket_after_reconnect):
+            assert iface._attempt_reconnect()
+        assert iface.socket is socket_after_reconnect
         assert iface._connection_generation == previous + 1
         _connection_fence_begin(previous)
         try:

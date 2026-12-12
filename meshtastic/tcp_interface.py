@@ -300,12 +300,20 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
         # Invalidate the socket under the same lock as reconnect success before
         # performing native close. Closing first left a window where reconnect
         # could report a closed handle as its current successful owner.
+        retired_generation = None
         with self._reconnect_lock:
             is_current = self.socket is sock
             if is_current:
-                self.socket = None
-        # A replaced attempt must retire only its own old handle, never the
-        # socket that another thread has since installed.
+                # Transport ownership precedes the heartbeat lock, as on
+                # adoption. close() handles retirement once closing begins.
+                with self._heartbeat_lock:
+                    if not self._closing:
+                        retired_generation = self._connection_generation
+                    self.socket = None
+        # A native close may block while another thread adopts a successor.
+        # Notify outside both locks and never read the generation again.
+        if retired_generation is not None:
+            self._delivery_runtime._disconnect(retired_generation)
         self._close_socket_handle(sock)
         return is_current
 
@@ -320,7 +328,6 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
         The constructor's first socket has no heartbeat to invalidate, so the
         bump is a no-op before the base constructor creates the heartbeat state.
         """
-        self._bump_connection_generation()
         logger.debug("Connecting to %s", self.hostname)
         server_address = (self.hostname, self.portNumber)
         if self._network_interface is not None:
@@ -351,6 +358,9 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
                 elif self.socket is not None:
                     discard_redundant_socket = True
                 else:
+                    # A dial can overlap failure of the installed socket.
+                    # Advance the fence only when this handle wins adoption.
+                    self._bump_connection_generation()
                     self.socket = connected_socket
                     self._fatal_disconnect = False
         except BaseException:
@@ -484,7 +494,9 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
 
         Uses ``select.select`` to wait for socket writability before each partial
         send so this method cannot block indefinitely inside a single ``send()``
-        call.
+        call. When a transport failure detaches the current socket, the
+        connection lifetime's pending delivery outcomes are retired before the
+        error propagates.
 
         Parameters
         ----------
@@ -680,10 +692,8 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
                 return False
             reconnect_ok = False
             connect_failed = False
-            # Reconnection does not call StreamInterface.connect(). Invalidate
-            # any heartbeat belonging to the old socket before adopting a new
-            # one, including after a reader disconnect without close().
-            self._bump_connection_generation()
+            # Only myConnect can tell whether this dial won adoption. A
+            # concurrent caller may already have installed a live socket.
             try:
                 self.myConnect()
             except ConnectionError as connect_ex:
@@ -778,8 +788,9 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
         """Read up to `length` bytes from the TCP socket, handling dead connections and automatic reconnection.
 
         If a socket is present and data is available, returns the received bytes. If the
-        socket is detected as disconnected, the method initiates a reconnect sequence and
-        returns `b""`. If no socket is available, the method attempts reconnect unless a
+        socket is detected as disconnected, the method retires the connection lifetime's
+        pending delivery outcomes, initiates a reconnect sequence, and returns
+        `b""`. If no socket is available, the method attempts reconnect unless a
         shutdown is already requested.
 
         Parameters
@@ -822,7 +833,8 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
             # we need to handle it to avoid an infinite loop reading from null socket
             if data == b"":
                 logger.debug("dead socket, re-connecting")
-                # cleanup and reconnect socket without breaking reader thread
+                # Detach the dead socket, retire its pending delivery
+                # outcomes, and reconnect without breaking the reader thread.
                 if self._close_socket_if_current(sock):
                     self._attempt_reconnect()
                 else:

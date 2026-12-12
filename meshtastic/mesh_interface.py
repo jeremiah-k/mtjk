@@ -2237,7 +2237,7 @@ class MeshInterface:  # pylint: disable=R0902
                 self._queue_send_runtime._send_to_radio(
                     toRadio,
                     send_impl=self._send_to_radio_impl,
-                    sleep_fn=time.sleep,
+                    sleep_fn=managed_send.wait_for_progress,
                     managed_send=managed_send,
                 )
         except QueueWaitError as exc:
