@@ -835,6 +835,25 @@ def _true_defaults_in_present_sections(
     return present
 
 
+class _ProfileFixedPositionLocation(dict[str, Any]):
+    """Location mapping decoded from a binary DeviceProfile fixed position.
+
+    Carries the profile's scaled integer coordinates beside the normalized
+    degree values, so a configuration apply can send the exact wire-unit
+    integers to the device instead of re-deriving them from the degree
+    floats. Plain YAML documents never produce this mapping type.
+    """
+
+    __slots__ = ("scaled_coordinates",)
+
+    def __init__(
+        self, mapping: Mapping[str, Any], *, scaled_coordinates: tuple[int, int]
+    ) -> None:
+        """Build the location mapping and attach the decoder's scaled pair."""
+        super().__init__(mapping)
+        self.scaled_coordinates = scaled_coordinates
+
+
 def _profile_to_configuration(
     profile: clientonly_pb2.DeviceProfile,
 ) -> dict[str, Any]:
@@ -868,11 +887,14 @@ def _profile_to_configuration(
         configuration["is_licensed"] = profile.is_licensed
     if profile.HasField("fixed_position"):
         fixed = profile.fixed_position
-        configuration["location"] = {
-            "lat": fixed.latitude_i / 1e7,
-            "lon": fixed.longitude_i / 1e7,
-            "alt": fixed.altitude,
-        }
+        configuration["location"] = _ProfileFixedPositionLocation(
+            {
+                "lat": fixed.latitude_i / 1e7,
+                "lon": fixed.longitude_i / 1e7,
+                "alt": fixed.altitude,
+            },
+            scaled_coordinates=(fixed.latitude_i, fixed.longitude_i),
+        )
     if profile.HasField("config"):
         config = MessageToDict(profile.config)
         prefix_base64_bytes_fields(profile.config, config)

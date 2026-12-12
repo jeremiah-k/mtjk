@@ -2,6 +2,7 @@
 
 import argparse
 import base64
+import contextvars
 import os
 import re
 from pathlib import Path
@@ -14,7 +15,11 @@ import yaml
 
 from meshtastic.__main__ import setPref
 from meshtastic.cli import config_io, configure_actions
-from meshtastic.cli.configure_actions import ConfigureActionHooks
+from meshtastic.cli.configure_actions import (
+    ConfigureActionHooks,
+    ConfigureHooks,
+    ConfigureReconnectResult,
+)
 from meshtastic.cli.context import ActionOutcome, CliContext, CliExit
 from meshtastic.mesh_interface import MeshInterface
 from meshtastic.protobuf import clientonly_pb2, config_pb2, localonly_pb2
@@ -864,3 +869,151 @@ def test_profile_export_retains_raw_neighbor_info_and_security_keys() -> None:
     assert configuration["config"]["security"]["adminKey"] == [admin_b64]
     assert profile.config.security.private_key == bytes(range(32))
     assert list(profile.config.security.admin_key) == [b"\xaa" * 32]
+
+
+def _configure_exit_recorder() -> tuple[CliExit, list[str]]:
+    """Return an exit seam recording every user-facing failure message."""
+    exits: list[str] = []
+
+    def fake_exit(message: str, code: int = 0) -> None:
+        exits.append(message)
+        raise SystemExit(code)
+
+    return cast(CliExit, fake_exit), exits
+
+
+def _configure_runtime_hooks(cli_exit: CliExit) -> ConfigureHooks:
+    """Build configure-runtime hooks for direct prepare and apply calls."""
+    return ConfigureHooks(
+        cli_exit=cli_exit,
+        cli_print=MagicMock(),
+        traverse_config=MagicMock(return_value=True),
+        preflight_mode=contextvars.ContextVar(
+            "export_formats_preflight", default=False
+        ),
+        is_local_destination=MagicMock(return_value=True),
+        post_seturl_stability_check=MagicMock(return_value=True),
+        post_configure_reconnect_and_verify=MagicMock(
+            return_value=ConfigureReconnectResult.VERIFIED
+        ),
+        channel_url_matches_current_device_state=MagicMock(return_value=False),
+        pace_configure_write=MagicMock(),
+    )
+
+
+def _apply_profile_document(
+    tmp_path: Path, profile: clientonly_pb2.DeviceProfile, filename: str
+) -> tuple[MagicMock, ConfigureHooks]:
+    """Prepare and apply one binary profile file through the real seams.
+
+    Returns the node double and the hooks, so assertions can capture the
+    fixed-position arguments and the user-facing output.
+    """
+    path = tmp_path / filename
+    path.write_bytes(profile.SerializeToString())
+    cli_exit, _exits = _configure_exit_recorder()
+    hooks = _configure_runtime_hooks(cli_exit)
+    prepared = configure_actions._load_and_validate_configure_document(hooks, str(path))
+    node = MagicMock()
+    configure_actions._apply_direct_configuration(hooks, node, prepared)
+    return node, hooks
+
+
+def _fixed_position_profile(
+    latitude_i: int, longitude_i: int, altitude: int = 7
+) -> clientonly_pb2.DeviceProfile:
+    """Build a DeviceProfile carrying one fixed position."""
+    profile = clientonly_pb2.DeviceProfile()
+    profile.fixed_position.latitude_i = latitude_i
+    profile.fixed_position.longitude_i = longitude_i
+    profile.fixed_position.altitude = altitude
+    return profile
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("latitude_i", "longitude_i"),
+    [
+        (400000040, -400000040),
+        (-400000040, 400000040),
+        (0, 0),
+        (900000000, -1800000000),
+        (-900000000, 1800000000),
+    ],
+)
+def test_profile_apply_passes_scaled_coordinates_through(
+    tmp_path: Path, latitude_i: int, longitude_i: int
+) -> None:
+    """A binary profile's exact scaled coordinates reach setFixedPosition."""
+    node, _hooks = _apply_profile_document(
+        tmp_path, _fixed_position_profile(latitude_i, longitude_i), "profile.cfg"
+    )
+
+    node.setFixedPosition.assert_called_once_with(latitude_i, longitude_i, 7)
+
+
+@pytest.mark.unit
+def test_suffixless_binary_profile_applies_scaled_coordinates(
+    tmp_path: Path,
+) -> None:
+    """A binary profile without a profile suffix still applies exact integers."""
+    node, _hooks = _apply_profile_document(
+        tmp_path, _fixed_position_profile(400000040, -400000040), "profile.data"
+    )
+
+    node.setFixedPosition.assert_called_once_with(400000040, -400000040, 7)
+
+
+@pytest.mark.unit
+def test_textual_cfg_document_applies_degree_floats(
+    tmp_path: Path,
+) -> None:
+    """A YAML document inside a .cfg file applies degree floats unchanged."""
+    path = tmp_path / "profile.cfg"
+    path.write_text(
+        "location:\n  lat: 40.5\n  lon: -122.25\n  alt: 7\n", encoding="utf-8"
+    )
+    cli_exit, _exits = _configure_exit_recorder()
+    hooks = _configure_runtime_hooks(cli_exit)
+    prepared = configure_actions._load_and_validate_configure_document(hooks, str(path))
+    node = MagicMock()
+    configure_actions._apply_direct_configuration(hooks, node, prepared)
+
+    node.setFixedPosition.assert_called_once_with(40.5, -122.25, 7)
+
+
+@pytest.mark.unit
+def test_yaml_float_coordinates_keep_degree_floats(
+    tmp_path: Path,
+) -> None:
+    """YAML coordinates stay degree floats with the writer's truncation."""
+    path = tmp_path / "profile.yaml"
+    path.write_text(
+        "location:\n  lat: 40.5\n  lon: -122.25\n  alt: 7\n", encoding="utf-8"
+    )
+    cli_exit, _exits = _configure_exit_recorder()
+    hooks = _configure_runtime_hooks(cli_exit)
+    prepared = configure_actions._load_and_validate_configure_document(hooks, str(path))
+    node = MagicMock()
+    configure_actions._apply_direct_configuration(hooks, node, prepared)
+
+    node.setFixedPosition.assert_called_once_with(40.5, -122.25, 7)
+    sent = node.setFixedPosition.call_args[0]
+    assert isinstance(sent[0], float)
+    assert isinstance(sent[1], float)
+
+
+@pytest.mark.unit
+def test_malformed_profile_out_of_range_latitude_rejected_like_yaml(
+    tmp_path: Path,
+) -> None:
+    """An out-of-range binary latitude gets the YAML geographic bounds error."""
+    cli_exit, exits = _configure_exit_recorder()
+    hooks = _configure_runtime_hooks(cli_exit)
+    path = tmp_path / "profile.cfg"
+    path.write_bytes(_fixed_position_profile(2000000000, 0).SerializeToString())
+
+    with pytest.raises(SystemExit):
+        configure_actions._load_and_validate_configure_document(hooks, str(path))
+
+    assert any("must be between -90 and 90" in message for message in exits)
