@@ -721,6 +721,7 @@ class _GatedQueueDropWaiter:
         self.probe_finished = threading.Event()
         self.queue_len_during_notify: int | None = None
         self.probe_lock_acquired: bool | None = None
+        self.probe_finished_during_notify: bool | None = None
         self._iface = iface
 
     def set_exception(self, exc: BaseException) -> None:
@@ -728,12 +729,14 @@ class _GatedQueueDropWaiter:
         self.errors.append(exc)
         self.queue_len_during_notify = len(self._iface.queue)
         self.notified.set()
-        assert self.probe_finished.wait(_GATE_TIMEOUT_SECONDS)
+        self.probe_finished_during_notify = self.probe_finished.wait(
+            _GATE_TIMEOUT_SECONDS
+        )
 
     def run_lock_probe(self) -> None:
         """Try to acquire the queue lock while the waiter is being notified."""
         assert self.notified.wait(_GATE_TIMEOUT_SECONDS)
-        acquired = self._iface._queue_lock.acquire(timeout=_GATE_TIMEOUT_SECONDS)
+        acquired = self._iface._queue_lock.acquire(blocking=False)
         self.probe_lock_acquired = acquired
         if acquired:
             self._iface._queue_lock.release()
@@ -943,6 +946,7 @@ def test_reader_reconnect_notifies_waiters_without_holding_queue_lock() -> None:
             probe.join(_GATE_TIMEOUT_SECONDS)
             assert not probe.is_alive()
 
+        assert waiter.probe_finished_during_notify is True
         assert waiter.probe_lock_acquired is True
         assert waiter.queue_len_during_notify == 0
         assert len(waiter.errors) == 1
