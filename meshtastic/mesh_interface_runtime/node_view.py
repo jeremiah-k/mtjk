@@ -11,18 +11,11 @@ from typing import IO, Any, TypeAlias
 
 from google.protobuf.json_format import MessageToDict
 from google.protobuf.message import Message
-
-try:
-    import print_color  # type: ignore[import-untyped]
-except ImportError:
-    print_color = None
-
-from pubsub import pub
 from tabulate import tabulate
 
 import meshtastic.node
 from meshtastic._command_scope import _get_command_output
-from meshtastic._core_constants import BROADCAST_ADDR, BROADCAST_NUM, LOCAL_ADDR
+from meshtastic._core_constants import BROADCAST_ADDR, LOCAL_ADDR
 from meshtastic.nodes import _INTERNAL_NODE_FIELDS, NodeQueryResult
 from meshtastic.protobuf import mesh_pb2
 from meshtastic.util import convert_mac_addr, messageToJson
@@ -135,54 +128,6 @@ class NodeView:
     def metadata(self) -> mesh_pb2.DeviceMetadata | None:
         """Return device metadata, or None if not yet received."""
         return self._port.metadata
-
-    def _print_log_line(self, line: str) -> None:
-        """Print a formatted device log line to the configured debug output.
-
-        Parameters
-        ----------
-        line : str
-            The raw log text to print.
-        """
-        debug_out = self._port.debug_out
-        if print_color is not None and debug_out == sys.stdout:
-            if "DEBUG" in line:
-                print_color.print(line, color="cyan")
-            elif "INFO" in line:
-                print_color.print(line, color="white")
-            elif "WARN" in line:
-                print_color.print(line, color="yellow")
-            elif "ERR" in line:
-                print_color.print(line, color="red")
-            else:
-                print_color.print(line)
-        elif callable(debug_out):
-            debug_out(line)
-        elif debug_out is not None and hasattr(debug_out, "write"):
-            debug_out.write(line + "\n")
-
-    def _handle_log_line(self, line: str) -> None:
-        """Publish a device log line to the "meshtastic.log.line" topic, normalizing any trailing newline.
-
-        Parameters
-        ----------
-        line : str
-            Log text received from the device; a trailing newline (if present) is removed before publishing.
-        """
-        if line.endswith("\n"):
-            line = line[:-1]
-
-        pub.sendMessage("meshtastic.log.line", line=line, interface=self._port.facade)
-
-    def _handle_log_record(self, record: mesh_pb2.LogRecord) -> None:
-        """Process a protobuf LogRecord by extracting its message text and handling it as a device log line.
-
-        Parameters
-        ----------
-        record : mesh_pb2.LogRecord
-            Protobuf log record containing the `message` field to be processed.
-        """
-        self._handle_log_line(record.message)
 
     def show_info(self, file: IO[str] | None = None) -> str:
         """Return a human-readable JSON summary of the mesh interface including owner, local node info, metadata, and known nodes.
@@ -673,112 +618,3 @@ class NodeView:
         if node is not None:
             return node.get_ringtone()
         return None
-
-    def _fixup_position(self, position: dict[str, Any]) -> dict[str, Any]:
-        """Convert integer micro-degree coordinates in a position dict to floating-point degrees.
-
-        If present, 'latitudeI' and 'longitudeI' are converted to 'latitude' and 'longitude'
-        by multiplying by 1e-7 (micro-degrees -> degrees) and stored back into the same dict.
-
-        Parameters
-        ----------
-        position : dict[str, Any]
-            Position dictionary that may contain integer keys 'latitudeI' and 'longitudeI'.
-
-        Returns
-        -------
-        dict[str, Any]
-            The same position dictionary with 'latitude' and/or 'longitude' set to float degrees when corresponding integer fields were present.
-        """
-        if "latitudeI" in position:
-            position["latitude"] = position["latitudeI"] * 1e-7
-        if "longitudeI" in position:
-            position["longitude"] = position["longitudeI"] * 1e-7
-        return position
-
-    def _node_num_to_id(self, num: int, isDest: bool = True) -> str | None:
-        """Map a mesh numeric node number to its node ID string or a broadcast/unknown literal.
-
-        If num equals the broadcast numeric constant, returns BROADCAST_ADDR when isDest is True
-        or the string "Unknown" when isDest is False. Otherwise looks up and returns the stored
-        user ID for that node number.
-
-        Parameters
-        ----------
-        num : int
-            Numeric node identifier.
-        isDest : bool
-            When True treat the broadcast number as a destination (return
-            BROADCAST_ADDR); when False treat it as an unknown source (return "Unknown"). (Default value = True)
-
-        Returns
-        -------
-        str | None
-            The node ID string, BROADCAST_ADDR for broadcast destinations, "Unknown" for
-            broadcast sources, or `None` if the node number is not present in the local node map.
-        """
-        if num == BROADCAST_NUM:
-            return BROADCAST_ADDR if isDest else "Unknown"
-
-        with self._node_db_lock:
-            nodes = self.nodes_by_num
-            if nodes is None:
-                logger.debug(
-                    "Node database not initialized while resolving node id for %s", num
-                )
-                return None
-            node = nodes.get(num)
-            if not isinstance(node, dict):
-                logger.debug("Node %s not found for fromId", num)
-                return None
-            user = node.get("user")
-            if not isinstance(user, dict):
-                logger.debug("Node %s has no user payload for fromId", num)
-                return None
-            node_id = user.get("id")
-            if not isinstance(node_id, str):
-                logger.debug("Node %s user payload has no valid id", num)
-                return None
-            return node_id
-
-    def _get_or_create_by_num(self, nodeNum: int) -> dict[str, Any]:
-        """Retrieve the node record for a numeric node ID, creating a minimal placeholder if none exists.
-
-        Parameters
-        ----------
-        nodeNum : int
-            Numeric node identifier.
-
-        Returns
-        -------
-        dict[str, Any]
-            The node info dictionary stored in self.nodes_by_num for the given nodeNum.
-
-        Raises
-        ------
-        MeshInterface.MeshInterfaceError
-            If nodeNum is the broadcast node number or if the node database has not been initialized.
-        """
-        if nodeNum == BROADCAST_NUM:
-            raise self._port.error_type(
-                "Can not create/find nodenum by the broadcast num"
-            )
-
-        with self._node_db_lock:
-            if self.nodes_by_num is None:
-                raise self._port.error_type("Node database not initialized")
-
-            if nodeNum in self.nodes_by_num:
-                return self.nodes_by_num[nodeNum]
-            presumptive_id = f"!{nodeNum:08x}"
-            n = {
-                "num": nodeNum,
-                "user": {
-                    "id": presumptive_id,
-                    "longName": f"Meshtastic {presumptive_id[-4:]}",
-                    "shortName": f"{presumptive_id[-4:]}",
-                    "hwModel": "UNSET",
-                },
-            }
-            self.nodes_by_num[nodeNum] = n
-            return n

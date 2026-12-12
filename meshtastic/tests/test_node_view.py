@@ -5,11 +5,12 @@
 import sys
 import threading
 from io import StringIO
+from typing import cast
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from meshtastic import BROADCAST_ADDR, BROADCAST_NUM, LOCAL_ADDR
+from meshtastic import BROADCAST_ADDR, LOCAL_ADDR
 from meshtastic.mesh_interface import MeshInterface
 from meshtastic.mesh_interface_runtime.node_view import (
     NodeView,
@@ -89,6 +90,38 @@ class TestNormalizeJsonSerializableNodeView:
         assert result == "base64:aGVsbG8="
 
     @pytest.mark.unit
+    def test_normalize_memoryview_node_view(self) -> None:
+        """Test that memoryview payloads are base64-encoded like bytes."""
+        result = _normalize_json_serializable(memoryview(b"hello"))
+        assert result == "base64:aGVsbG8="
+
+    @pytest.mark.unit
+    def test_normalize_message_node_view(self) -> None:
+        """Test that protobuf messages are converted through their JSON dict form."""
+        position = mesh_pb2.Position(latitude_i=374560000)
+
+        result = _normalize_json_serializable(position)
+
+        assert isinstance(result, dict)
+        assert result["latitudeI"] == 374560000
+
+    @pytest.mark.unit
+    def test_normalize_excludes_internal_node_fields(self) -> None:
+        """Test that internal node fields are dropped from nested dictionaries."""
+        data = {
+            "user": {"id": "!1234"},
+            "raw": mesh_pb2.MeshPacket(),
+            "adminSessionPassKey": b"secret",
+        }
+
+        result = _normalize_json_serializable(data)
+
+        assert isinstance(result, dict)
+        assert "raw" not in result
+        assert "adminSessionPassKey" not in result
+        assert result["user"] == {"id": "!1234"}
+
+    @pytest.mark.unit
     def test_normalize_dict_node_view(self) -> None:
         """Test that dict values are recursively normalized."""
         data = {"key": b"value", "num": 42}
@@ -101,6 +134,27 @@ class TestNormalizeJsonSerializableNodeView:
         data = [b"item1", "item2", 42]
         result = _normalize_json_serializable(data)
         assert result == ["base64:aXRlbTE=", "item2", 42]
+
+    @pytest.mark.unit
+    def test_normalize_sequences_node_view(self) -> None:
+        """Test that tuples and sets recurse into JSON lists."""
+        result = _normalize_json_serializable({"items": ("a", 1, {3, 4})})
+
+        assert isinstance(result, dict)
+        normalized_items = cast(list[object], result["items"])
+        assert normalized_items[0] == "a"
+        assert normalized_items[1] == 1
+        assert sorted(cast(list[int], normalized_items[2])) == [3, 4]
+
+    @pytest.mark.unit
+    def test_normalize_unknown_object_node_view(self) -> None:
+        """Test that unsupported objects fall back to their string form."""
+
+        class _Unknown:
+            def __str__(self) -> str:
+                return "unknown-value"
+
+        assert _normalize_json_serializable(_Unknown()) == "unknown-value"
 
     @pytest.mark.unit
     def test_normalize_primitives_node_view(self) -> None:
@@ -174,90 +228,6 @@ class TestNodeViewProperties:
         metadata = mesh_pb2.DeviceMetadata()
         mock_interface.metadata = metadata
         assert node_view.metadata is metadata
-
-
-class TestPrintLogLine:
-    """Tests for _print_log_line method."""
-
-    @pytest.mark.unit
-    def test_print_log_line_stdout(
-        self,
-        node_view: NodeView,
-        mock_interface: MagicMock,
-    ) -> None:
-        """Test printing log line to stdout."""
-        mock_interface.debugOut = sys.stdout
-
-        with patch(
-            "meshtastic.mesh_interface_runtime.node_view.print_color"
-        ) as mock_print_color:
-            node_view._print_log_line("Test message")
-            mock_print_color.print.assert_called_once_with("Test message")
-
-    @pytest.mark.unit
-    def test_print_log_line_callable(
-        self, node_view: NodeView, mock_interface: MagicMock
-    ) -> None:
-        """Test printing log line to callable."""
-        output_lines: list[str] = []
-        mock_interface.debugOut = output_lines.append
-
-        node_view._print_log_line("Test message")
-
-        assert output_lines == ["Test message"]
-
-    @pytest.mark.unit
-    def test_print_log_line_file_like(
-        self, node_view: NodeView, mock_interface: MagicMock
-    ) -> None:
-        """Test printing log line to file-like object."""
-        output = StringIO()
-        mock_interface.debugOut = output
-
-        node_view._print_log_line("Test message")
-
-        assert output.getvalue() == "Test message\n"
-
-
-class TestHandleLogLine:
-    """Tests for _handle_log_line method."""
-
-    @pytest.mark.unit
-    def test_handle_log_line_publishes(
-        self, node_view: NodeView, mock_interface: MagicMock
-    ) -> None:
-        """Test that _handle_log_line publishes to pubsub."""
-        with patch("meshtastic.mesh_interface_runtime.node_view.pub") as mock_pub:
-            node_view._handle_log_line("Test log message")
-
-        mock_pub.sendMessage.assert_called_once()
-        call_args = mock_pub.sendMessage.call_args
-        assert call_args[0][0] == "meshtastic.log.line"
-        assert call_args[1]["line"] == "Test log message"
-        assert call_args[1]["interface"] is mock_interface
-
-    @pytest.mark.unit
-    def test_handle_log_line_strips_trailing_newline(self, node_view: NodeView) -> None:
-        """Test that trailing newline is stripped."""
-        with patch("meshtastic.mesh_interface_runtime.node_view.pub") as mock_pub:
-            node_view._handle_log_line("Test message\n")
-
-        assert mock_pub.sendMessage.call_args[1]["line"] == "Test message"
-
-
-class TestHandleLogRecord:
-    """Tests for _handle_log_record method."""
-
-    @pytest.mark.unit
-    def test_handle_log_record(self, node_view: NodeView) -> None:
-        """Test handling log record."""
-        record = mesh_pb2.LogRecord()
-        record.message = "Log record message"
-
-        with patch.object(node_view, "_handle_log_line") as mock_handle:
-            node_view._handle_log_record(record)
-
-        mock_handle.assert_called_once_with("Log record message")
 
 
 class TestShowInfo:
@@ -619,130 +589,6 @@ class TestGetRingtone:
 
         assert result == "Ringtone melody"
         mock_interface.localNode.get_ringtone.assert_called_once()
-
-
-class TestFixupPosition:
-    """Tests for _fixup_position method."""
-
-    @pytest.mark.unit
-    def test_fixup_position_converts_integer_coords(self, node_view: NodeView) -> None:
-        """Test converting integer micro-degree coordinates to float degrees."""
-        position = {
-            "latitudeI": 374560000,
-            "longitudeI": -1222345000,
-        }
-
-        result = node_view._fixup_position(position)
-
-        assert result["latitude"] == pytest.approx(37.456)
-        assert result["longitude"] == pytest.approx(-122.2345)
-
-    @pytest.mark.unit
-    def test_fixup_position_no_coords(self, node_view: NodeView) -> None:
-        """Test that position without integer coords is unchanged."""
-        position = {"latitude": 37.456, "longitude": -122.2345}
-
-        result = node_view._fixup_position(position)
-
-        assert result == position
-
-
-class TestNodeNumToId:
-    """Tests for _node_num_to_id method."""
-
-    @pytest.mark.unit
-    def test_node_num_to_id_broadcast_dest(self, node_view: NodeView) -> None:
-        """Test mapping broadcast num to broadcast address (dest mode)."""
-        result = node_view._node_num_to_id(BROADCAST_NUM, isDest=True)
-
-        assert result == BROADCAST_ADDR
-
-    @pytest.mark.unit
-    def test_node_num_to_id_broadcast_source(self, node_view: NodeView) -> None:
-        """Test mapping broadcast num to 'Unknown' (source mode)."""
-        result = node_view._node_num_to_id(BROADCAST_NUM, isDest=False)
-
-        assert result == "Unknown"
-
-    @pytest.mark.unit
-    def test_node_num_to_id_valid(
-        self, node_view: NodeView, mock_interface: MagicMock
-    ) -> None:
-        """Test mapping valid node num to id."""
-        mock_interface.nodesByNum = {
-            12345: {"user": {"id": "!1234"}},
-        }
-
-        result = node_view._node_num_to_id(12345)
-
-        assert result == "!1234"
-
-    @pytest.mark.unit
-    def test_node_num_to_id_not_found(
-        self, node_view: NodeView, mock_interface: MagicMock
-    ) -> None:
-        """Test mapping non-existent node num."""
-        mock_interface.nodesByNum = {}
-
-        result = node_view._node_num_to_id(12345)
-
-        assert result is None
-
-    @pytest.mark.unit
-    def test_node_num_to_id_nodes_none(
-        self, node_view: NodeView, mock_interface: MagicMock
-    ) -> None:
-        """Test mapping when nodesByNum is None."""
-        mock_interface.nodesByNum = None
-
-        result = node_view._node_num_to_id(12345)
-
-        assert result is None
-
-
-class TestGetOrCreateByNum:
-    """Tests for _get_or_create_by_num method."""
-
-    @pytest.mark.unit
-    def test_get_existing_node(
-        self, node_view: NodeView, mock_interface: MagicMock
-    ) -> None:
-        """Test getting an existing node by number."""
-        existing_node = {"num": 12345, "user": {"id": "!1234"}}
-        mock_interface.nodesByNum = {12345: existing_node}
-
-        result = node_view._get_or_create_by_num(12345)
-
-        assert result is existing_node
-
-    @pytest.mark.unit
-    def test_create_new_node(
-        self, node_view: NodeView, mock_interface: MagicMock
-    ) -> None:
-        """Test creating a new node when not found."""
-        mock_interface.nodesByNum = {}
-
-        result = node_view._get_or_create_by_num(12345)
-
-        assert result["num"] == 12345
-        assert "user" in result
-        assert result["user"]["id"] == "!00003039"
-
-    @pytest.mark.unit
-    def test_get_or_create_broadcast_raises(self, node_view: NodeView) -> None:
-        """Test that creating a broadcast node raises an error."""
-        with pytest.raises(MeshInterface.MeshInterfaceError, match="broadcast"):
-            node_view._get_or_create_by_num(BROADCAST_NUM)
-
-    @pytest.mark.unit
-    def test_get_or_create_nodes_none_raises(
-        self, node_view: NodeView, mock_interface: MagicMock
-    ) -> None:
-        """Test that getting/creating node when nodesByNum is None raises error."""
-        mock_interface.nodesByNum = None
-
-        with pytest.raises(MeshInterface.MeshInterfaceError, match="not initialized"):
-            node_view._get_or_create_by_num(12345)
 
 
 @pytest.mark.unit

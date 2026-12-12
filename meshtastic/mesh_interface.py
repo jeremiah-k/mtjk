@@ -2,7 +2,6 @@
 
 # pylint: disable=C0302,R0801
 
-import base64
 import collections
 import logging
 import random
@@ -11,7 +10,7 @@ import threading
 import time
 import traceback
 from types import MappingProxyType, TracebackType
-from typing import IO, Any, Callable, ClassVar, Mapping, Sequence, TypeAlias, cast
+from typing import IO, Any, Callable, ClassVar, Mapping, Sequence, cast
 
 try:
     import print_color  # type: ignore[import-untyped]
@@ -124,26 +123,6 @@ UNKNOWN_SNR_QUARTER_DB = -128
 NO_RESPONSE_FIRMWARE_ERROR: str = (
     "No response from node. At least firmware 2.1.22 is required on the destination node."
 )
-
-JSONValue: TypeAlias = (
-    None | bool | int | float | str | list["JSONValue"] | dict[str, "JSONValue"]
-)
-
-
-def _normalize_json_serializable(value: object) -> JSONValue:
-    """Recursively normalize common non-JSON-native values into JSON-safe forms."""
-    if isinstance(value, (bytes, bytearray, memoryview)):
-        return "base64:" + base64.b64encode(bytes(value)).decode("ascii")
-    if isinstance(value, dict):
-        return {
-            str(key): _normalize_json_serializable(inner_value)
-            for key, inner_value in value.items()
-        }
-    if isinstance(value, (list, tuple, set)):
-        return [_normalize_json_serializable(item) for item in value]
-    if value is None or isinstance(value, (bool, int, float, str)):
-        return value
-    return str(value)
 
 
 def _logger_has_visible_info_handler(target_logger: logging.Logger) -> bool:
