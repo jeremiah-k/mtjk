@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import contextlib
 import glob
 import logging
 import os
 import platform
 import re
 import subprocess
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
+from typing import Any
 
 import serial.tools.list_ports  # type: ignore[import-untyped]
 
@@ -24,6 +27,32 @@ _LINUX_SERIAL_BY_ID_DIR = "/dev/serial/by-id"
 _POWERSHELL_TIMEOUT_SECONDS = 10
 _COM_PORT_RE = re.compile(r"\(COM(\d+)\)")
 _PNP_DEVICE_BLOCK_RE = re.compile(r"(?:\r?\n){2,}")
+
+_UNINFORMATIVE_PORT_DESCRIPTIONS = frozenset({"", "n/a"})
+"""OS-reported port descriptions that carry no identification value."""
+
+
+@dataclass(frozen=True)
+class _PortDescription:
+    """Identifier set for one detected serial port."""
+
+    name: str
+    """The path auto-detection selected; may be a stable alias."""
+
+    device: str
+    """The canonical tty device path."""
+
+    aliases: tuple[str, ...]
+    """Other paths that address the same physical port."""
+
+    description: str | None
+    """The OS-reported USB product or driver description, when informative."""
+
+    serial_number: str | None
+    """The USB serial number, when the device reports one."""
+
+    usb_ids: str | None
+    """The USB identity as ``VID:PID``, when both are known."""
 
 
 def _normalize_usb_hex_id(raw_value: object, *, field_name: str) -> str | None:
@@ -80,14 +109,14 @@ def _iter_pnp_device_blocks(output: str) -> Iterable[str]:
             yield block
 
 
-def _linux_by_id_aliases() -> dict[str, str]:
-    """Map Linux tty realpaths to stable /dev/serial/by-id aliases."""
+def _serial_aliases(directory: str) -> dict[str, str]:
+    """Map Linux tty realpaths to the stable aliases in one /dev/serial directory."""
     if platform.system() != "Linux":
         return {}
-    if not os.path.isdir(_LINUX_SERIAL_BY_ID_DIR):
+    if not os.path.isdir(directory):
         return {}
     aliases: dict[str, str] = {}
-    for alias in glob.glob(f"{_LINUX_SERIAL_BY_ID_DIR}/*"):
+    for alias in glob.glob(f"{directory}/*"):
         try:
             resolved = os.path.realpath(alias)
         except OSError:
@@ -95,6 +124,70 @@ def _linux_by_id_aliases() -> dict[str, str]:
         if resolved:
             aliases[resolved] = alias
     return aliases
+
+
+def _linux_by_id_aliases() -> dict[str, str]:
+    """Map Linux tty realpaths to stable /dev/serial/by-id aliases."""
+    return _serial_aliases(_LINUX_SERIAL_BY_ID_DIR)
+
+
+def _describe_ports(ports: Sequence[str]) -> list[_PortDescription]:
+    """Collect the identifiers available for each detected serial port.
+
+    The canonical device path, the stable ``/dev/serial/by-id`` alias, and the
+    USB description reported by the operating system are gathered per port so
+    an ambiguous-port error can present one identifier group per port.
+    """
+    info_by_device: dict[str, Any] = {}
+    for info in serial.tools.list_ports.comports():
+        device = getattr(info, "device", None)
+        if device:
+            with contextlib.suppress(OSError):
+                info_by_device[os.path.realpath(device)] = info
+
+    alias_by_realpath = _linux_by_id_aliases()
+    alias_to_device = {alias: resolved for resolved, alias in alias_by_realpath.items()}
+    descriptions: list[_PortDescription] = []
+    for port in ports:
+        try:
+            device = os.path.realpath(port)
+        except OSError:
+            device = port
+        if port in alias_to_device:
+            device = alias_to_device[port]
+        info = info_by_device.get(device)
+        description = getattr(info, "description", None)
+        if description is not None and (
+            description.strip().lower() in _UNINFORMATIVE_PORT_DESCRIPTIONS
+        ):
+            description = None
+        serial_number = getattr(info, "serial_number", None) or None
+        vid = getattr(info, "vid", None)
+        pid = getattr(info, "pid", None)
+        usb_ids = (
+            f"{vid:04X}:{pid:04X}"
+            if isinstance(vid, int) and isinstance(pid, int)
+            else None
+        )
+        aliases = {
+            alias for resolved, alias in alias_by_realpath.items() if resolved == device
+        }
+        info_device = getattr(info, "device", None)
+        if info_device:
+            aliases.add(info_device)
+        aliases.discard(port)
+        aliases.discard(device)
+        descriptions.append(
+            _PortDescription(
+                name=port,
+                device=device,
+                aliases=tuple(sorted(aliases)),
+                description=description,
+                serial_number=serial_number,
+                usb_ids=usb_ids,
+            )
+        )
+    return descriptions
 
 
 def _find_ports(
