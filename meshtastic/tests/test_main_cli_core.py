@@ -276,7 +276,10 @@ def test_main_rejects_repeated_configure_before_connecting(
         main()
 
     assert exc_info.value.code == 2
-    assert "--configure may be specified only once" in capsys.readouterr().err
+    assert (
+        "--configure/--import-config may be specified only once"
+        in capsys.readouterr().err
+    )
     serial_factory.assert_not_called()
 
 

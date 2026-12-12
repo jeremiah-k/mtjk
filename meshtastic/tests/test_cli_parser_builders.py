@@ -265,3 +265,36 @@ def test_remote_admin_builder_rejects_non_utf8_delete_path() -> None:
     parser = addRemoteAdminArgs(_parser())
     with pytest.raises(SystemExit):
         parser.parse_args(["--delete-file", "/bad\udcff"])
+
+
+@pytest.mark.unit
+def test_import_export_builder_populates_one_list_across_both_spellings() -> None:
+    """--configure and --import-config append into one list in invocation order."""
+    args = addImportExportArgs(_parser()).parse_args(
+        [
+            "--configure",
+            "a.yaml",
+            "--import-config",
+            "b.yaml",
+            "--configure",
+            "c.yaml",
+        ]
+    )
+    assert args.configure == ["a.yaml", "b.yaml", "c.yaml"]
+
+
+@pytest.mark.unit
+def test_import_export_builder_keeps_repeated_alias_path_twice() -> None:
+    """A path given twice through the alias stays a two-entry document list."""
+    args = addImportExportArgs(_parser()).parse_args(
+        ["--import-config", "same.yaml", "--import-config", "same.yaml"]
+    )
+    assert args.configure == ["same.yaml", "same.yaml"]
+
+
+@pytest.mark.unit
+def test_import_export_builder_lists_alias_in_help_output() -> None:
+    """The compatibility spelling appears in generated help next to --configure."""
+    help_text = addImportExportArgs(_parser()).format_help()
+    assert "--configure" in help_text
+    assert "--import-config" in help_text
