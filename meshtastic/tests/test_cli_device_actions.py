@@ -302,7 +302,7 @@ def test_ota_final_write_failure_is_not_replayed_by_cli(
     sock.recv.side_effect = [b"O", b"K", b"\n"]
     sock.sendall.side_effect = [None, BrokenPipeError("broken pipe")]
     dial = MagicMock(return_value=sock)
-    monkeypatch.setattr(ota.socket, "create_connection", dial)
+    monkeypatch.setattr("meshtastic.ota.socket.create_connection", dial)
     interface = _prepare_ota(monkeypatch, MagicMock(return_value=client))
     cli_exit = MagicMock(side_effect=SystemExit(1))
     cli_print = MagicMock()
