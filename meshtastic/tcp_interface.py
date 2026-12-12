@@ -276,6 +276,11 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
                         reconnect_in_progress = True
                     else:
                         self._raise_if_connect_blocked_locked()
+                        # Fence a custom myConnect() implementation before it
+                        # can bind a transport. Do this only while no socket is
+                        # installed, so a rejected or redundant public connect
+                        # cannot advance a live socket's delivery generation.
+                        self._bump_connection_generation()
                         should_connect = True
                 if should_connect:
                     self.myConnect()
@@ -503,9 +508,8 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
         ConnectionError
             If reconnect has been disabled after a fatal disconnect.
         """
-        # TCP establishes its socket before entering StreamInterface.connect.
-        # Invalidate any heartbeat fenced to the previous socket first.
-        self._bump_connection_generation()
+        # The socket helper fences new bindings; the shared connect path
+        # advances the generation only after accepting a reader startup.
         self._connect_socket_if_needed()
         super().connect()
 

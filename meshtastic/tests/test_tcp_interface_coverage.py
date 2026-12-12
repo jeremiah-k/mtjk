@@ -1687,7 +1687,7 @@ def test_TCPInterface_connect_invalidates_fence_before_socket_binding(
         def bind_socket() -> None:
             observed.append(iface._connection_generation)
 
-        monkeypatch.setattr(iface, "_connect_socket_if_needed", bind_socket)
+        monkeypatch.setattr(iface, "myConnect", bind_socket)
         monkeypatch.setattr(StreamInterface, "connect", lambda _self: None)
         iface.connect()
         assert observed == [original + 1]
@@ -1723,5 +1723,24 @@ def test_TCPInterface_auto_reconnect_invalidates_heartbeat_before_binding(
         finally:
             _connection_fence_end()
         socket_after_reconnect.send.assert_not_called()
+    finally:
+        iface.close()
+
+
+@pytest.mark.unit
+def test_tcp_rejected_connect_preserves_live_generation() -> None:
+    """An active reader rejection must not invalidate sends on its socket."""
+    from meshtastic.stream_interface import StreamInterface
+
+    iface = TCPInterface(hostname="localhost", noProto=True, connectNow=False)
+    try:
+        iface.socket = MagicMock()
+        generation = iface._connection_generation
+        with patch.object(iface._rxThread, "is_alive", return_value=True):
+            with pytest.raises(
+                StreamInterface.StreamInterfaceError, match="reader thread"
+            ):
+                iface.connect()
+        assert iface._connection_generation == generation
     finally:
         iface.close()
