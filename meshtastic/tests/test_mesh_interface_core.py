@@ -1079,16 +1079,23 @@ def test_disconnected_publishes_lost_once_per_connection(
 
 def _queue_publications_immediately(
     monkeypatch: pytest.MonkeyPatch,
+    interface: MeshInterface,
 ) -> list[str]:
     """Publish queued connection events inline and record their topics.
 
     Replaces the mesh_interface module's pub object and the publishing
     thread's queue with immediate recording stubs, so a test can assert the
-    exact sequence of connection topics without background threads.
+    exact sequence of connection topics without background threads. Only
+    topics published for *interface* are recorded: the publishing worker is
+    process-wide and can still be draining connection events queued by
+    earlier tests, and those closures publish with the interface that
+    enqueued them.
     """
     topics: list[str] = []
 
-    def _record_topic(topic: str, **_kwargs: Any) -> None:
+    def _record_topic(topic: str, **kwargs: Any) -> None:
+        if kwargs.get("interface") is not interface:
+            return
         topics.append(topic)
 
     monkeypatch.setattr(
@@ -1115,9 +1122,9 @@ def test_reboot_notification_does_not_multiply_heartbeat_chains(
     replaces the successor's timer, and the two repeated disconnects publish
     one lost event for the session.
     """
-    topics = _queue_publications_immediately(monkeypatch)
-
     with MeshInterface(noProto=True) as iface:
+        topics = _queue_publications_immediately(monkeypatch, iface)
+
         monkeypatch.setattr(iface, "_start_config", lambda *_args: None)
         sends: list[int] = []
         monkeypatch.setattr(iface, "sendHeartbeat", lambda: sends.append(1))
@@ -1180,9 +1187,9 @@ def test_disconnect_before_initial_scheduling_retires_the_session(
     timer is created, no heartbeat is sent, and no established event is
     published for the ended session.
     """
-    topics = _queue_publications_immediately(monkeypatch)
-
     with MeshInterface(noProto=True) as iface:
+        topics = _queue_publications_immediately(monkeypatch, iface)
+
         sends: list[int] = []
         monkeypatch.setattr(iface, "sendHeartbeat", lambda: sends.append(1))
         real_start_heartbeat = iface._start_heartbeat
@@ -1213,9 +1220,9 @@ def test_established_not_published_when_session_ends_during_initial_send(
     the send completes, the connecting thread must not queue the established
     event for the session that already ended.
     """
-    topics = _queue_publications_immediately(monkeypatch)
-
     with MeshInterface(noProto=True) as iface:
+        topics = _queue_publications_immediately(monkeypatch, iface)
+
         send_started = threading.Event()
         release_send = threading.Event()
 
@@ -1238,6 +1245,39 @@ def test_established_not_published_when_session_ends_during_initial_send(
         assert fake_timer_cls.created[0].cancelled is True
 
         assert topics == ["meshtastic.connection.lost"]
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_recorder_ignores_publications_from_other_interfaces(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_timer_cls: type["FakeTimer"],
+) -> None:
+    """A connection topic published for another interface never reaches the recording.
+
+    The publishing worker is process-wide and drains closures left queued by
+    earlier tests, and each closure publishes with the interface that
+    enqueued it. A stale established event delivered while this test's
+    recorder is installed must stay out of the recorded sequence, which
+    otherwise sees a connection that never happened on the interface under
+    test.
+    """
+    with MeshInterface(noProto=True) as iface:
+        topics = _queue_publications_immediately(monkeypatch, iface)
+
+        # A stale established event from an earlier test's interface, the
+        # way the publishing worker would deliver it.
+        mesh_interface_module.pub.sendMessage(
+            "meshtastic.connection.established", interface=object()
+        )
+        assert topics == []
+
+        iface._connected()
+        iface._disconnected()
+        assert topics == [
+            "meshtastic.connection.established",
+            "meshtastic.connection.lost",
+        ]
 
 
 @pytest.mark.unit
