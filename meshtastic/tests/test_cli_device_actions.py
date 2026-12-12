@@ -6,6 +6,7 @@ import argparse
 import getpass
 import time
 from collections.abc import Callable
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock
@@ -287,6 +288,44 @@ def test_ota_phase_timeout_error_is_terminal_without_retry(
         _run_ota(interface)
 
     assert ota_client.update.call_count == 1
+
+
+@pytest.mark.unit
+def test_ota_final_write_failure_is_not_replayed_by_cli(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The actual OTA client must classify an ambiguous final write as terminal."""
+    firmware = tmp_path / "firmware.bin"
+    firmware.write_bytes(b"firmware")
+    client = ota.ESP32WiFiOTA(str(firmware), "mesh.local")
+    sock = MagicMock()
+    sock.recv.side_effect = [b"O", b"K", b"\n"]
+    sock.sendall.side_effect = [None, BrokenPipeError("broken pipe")]
+    dial = MagicMock(return_value=sock)
+    monkeypatch.setattr(ota.socket, "create_connection", dial)
+    interface = _prepare_ota(monkeypatch, MagicMock(return_value=client))
+    cli_exit = MagicMock(side_effect=SystemExit(1))
+    cli_print = MagicMock()
+
+    with pytest.raises(SystemExit) as exc_info:
+        device_actions._handle_ota_update(
+            cast(MeshInterface, interface),
+            SimpleNamespace(ota_update=str(firmware), dest="^local"),
+            {},
+            cli_exit=cast(CliExit, cli_exit),
+            cli_print=cli_print,
+            is_local_destination=lambda *_args: True,
+        )
+
+    assert exc_info.value.code == 1
+    dial.assert_called_once()
+    assert sock.sendall.call_count == 2
+    sock.close.assert_called_once()
+    cli_exit.assert_called_once()
+    assert "Firmware may have been received" in cli_exit.call_args.args[0]
+    assert not any(
+        "completed successfully" in call.args[0] for call in cli_print.call_args_list
+    )
 
 
 @pytest.mark.unit
