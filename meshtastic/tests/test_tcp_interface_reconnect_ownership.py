@@ -75,16 +75,17 @@ def _reader_patches(
 ) -> Iterator[None]:
     """Patch reconnect collaborators so a scripted reader never dials the network.
 
-    The reconnect path adopts ``replacement_socket`` in place of ``myConnect()``
+    The reconnect path adopts ``replacement_socket`` in place of the shared dial helper
     and post-reconnect configuration is skipped; reader idle backoff and reader
     teardown publication are no-ops so the reader runs synchronously.
     """
 
-    def _adopt_replacement() -> None:
+    def _adopt_replacement() -> MagicMock:
         iface.socket = replacement_socket
+        return replacement_socket
 
     with (
-        patch.object(iface, "myConnect", side_effect=_adopt_replacement),
+        patch.object(iface, "_dial_and_adopt_socket", side_effect=_adopt_replacement),
         patch.object(iface, "_start_config"),
         patch.object(iface, "_disconnected"),
         patch("meshtastic.stream_interface.time.sleep", lambda _seconds: None),
@@ -195,8 +196,9 @@ def test_close_during_config_cannot_report_success() -> None:
     try:
         reconnect_socket = MagicMock()
 
-        def _fake_my_connect() -> None:
+        def _fake_dial() -> MagicMock:
             iface.socket = reconnect_socket
+            return reconnect_socket
 
         def _fake_start_config() -> None:
             # Simulate close() winning while _start_config() runs: shutdown
@@ -205,7 +207,7 @@ def test_close_during_config_cannot_report_success() -> None:
             iface.socket = None
 
         with (
-            patch.object(iface, "myConnect", side_effect=_fake_my_connect),
+            patch.object(iface, "_dial_and_adopt_socket", side_effect=_fake_dial),
             patch.object(iface, "_start_config", side_effect=_fake_start_config),
         ):
             assert iface._attempt_reconnect() is False
@@ -223,14 +225,15 @@ def test_socket_replacement_during_config_cannot_report_success() -> None:
         original_socket = MagicMock()
         replacement_socket = MagicMock()
 
-        def _fake_my_connect() -> None:
+        def _fake_dial() -> MagicMock:
             iface.socket = original_socket
+            return original_socket
 
         def _fake_start_config() -> None:
             iface.socket = replacement_socket
 
         with (
-            patch.object(iface, "myConnect", side_effect=_fake_my_connect),
+            patch.object(iface, "_dial_and_adopt_socket", side_effect=_fake_dial),
             patch.object(iface, "_start_config", side_effect=_fake_start_config),
         ):
             assert iface._attempt_reconnect() is False
@@ -246,14 +249,15 @@ def test_fatal_transition_during_config_is_not_cleared() -> None:
     try:
         reconnect_socket = MagicMock()
 
-        def _fake_my_connect() -> None:
+        def _fake_dial() -> MagicMock:
             iface.socket = reconnect_socket
+            return reconnect_socket
 
         def _fake_start_config() -> None:
             iface._fatal_disconnect = True
 
         with (
-            patch.object(iface, "myConnect", side_effect=_fake_my_connect),
+            patch.object(iface, "_dial_and_adopt_socket", side_effect=_fake_dial),
             patch.object(iface, "_start_config", side_effect=_fake_start_config),
         ):
             assert iface._attempt_reconnect() is False
@@ -269,11 +273,12 @@ def test_successful_reconnect_resets_retry_counter() -> None:
     try:
         reconnect_socket = MagicMock()
 
-        def _fake_my_connect() -> None:
+        def _fake_dial() -> MagicMock:
             iface.socket = reconnect_socket
+            return reconnect_socket
 
         with (
-            patch.object(iface, "myConnect", side_effect=_fake_my_connect),
+            patch.object(iface, "_dial_and_adopt_socket", side_effect=_fake_dial),
             patch.object(iface, "_start_config") as mock_start_config,
         ):
             assert iface._attempt_reconnect() is True
@@ -291,15 +296,16 @@ def test_failed_config_does_not_close_newer_socket_owner() -> None:
     successor = MagicMock()
     try:
 
-        def adopt() -> None:
+        def adopt() -> MagicMock:
             iface.socket = adopted
+            return adopted
 
         def fail_after_handoff() -> None:
             iface.socket = successor
             raise OSError("config failed")
 
         with (
-            patch.object(iface, "myConnect", side_effect=adopt),
+            patch.object(iface, "_dial_and_adopt_socket", side_effect=adopt),
             patch.object(iface, "_start_config", side_effect=fail_after_handoff),
         ):
             assert iface._attempt_reconnect() is False
@@ -320,8 +326,9 @@ def test_native_close_in_progress_cannot_report_success() -> None:
     outcome: list[bool] = []
     try:
 
-        def adopt() -> None:
+        def adopt() -> MagicMock:
             iface.socket = adopted
+            return adopted
 
         def config() -> None:
             config_entered.set()
@@ -334,7 +341,7 @@ def test_native_close_in_progress_cannot_report_success() -> None:
             adopted.close()
 
         with (
-            patch.object(iface, "myConnect", side_effect=adopt),
+            patch.object(iface, "_dial_and_adopt_socket", side_effect=adopt),
             patch.object(iface, "_start_config", side_effect=config),
             patch.object(iface, "_close_socket_handle", side_effect=slow_close),
         ):

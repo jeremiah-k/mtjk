@@ -8,7 +8,8 @@ from unittest.mock import MagicMock, call, patch
 
 import pytest
 
-from ..protobuf import config_pb2
+from ..delivery import DeliveryStatus
+from ..protobuf import config_pb2, mesh_pb2
 from ..tcp_interface import TCPInterface
 
 
@@ -371,7 +372,7 @@ def test_TCPInterface_read_empty_does_not_reconnect_when_closing() -> None:
             iface._wantExit = True
 
             with (
-                patch.object(iface, "myConnect") as mock_connect,
+                patch.object(iface, "_dial_and_adopt_socket") as mock_connect,
                 patch.object(iface, "_start_config") as mock_start_config,
                 patch("meshtastic.tcp_interface.time.sleep") as mock_sleep,
             ):
@@ -631,12 +632,13 @@ def test_TCPInterface_attempt_reconnect_reader_thread_clears_queue() -> None:
             mock_socket = MagicMock()
 
             with (
-                patch.object(iface, "myConnect") as mock_connect,
+                patch.object(iface, "_dial_and_adopt_socket") as mock_connect,
                 patch.object(iface, "_start_config") as mock_start_config,
             ):
 
-                def _connect_side_effect() -> None:
+                def _connect_side_effect() -> MagicMock:
                     iface.socket = mock_socket
+                    return mock_socket
 
                 def _start_config_side_effect() -> None:
                     assert len(iface.queue) == 0
@@ -653,6 +655,344 @@ def test_TCPInterface_attempt_reconnect_reader_thread_clears_queue() -> None:
             iface.close()
 
 
+# Packet IDs and destinations used by the reconnect queue-drop tests.
+_RECONNECT_DROPPED_PACKET_ID = 0xA11
+_RECONNECT_PEER_NODE_NUM = 0xB22
+_ACTIVE_SEND_PACKET_ID = 0xC33
+_RECONNECT_QUEUED_PACKET_ID = 0xD44
+_MANAGED_SEND_PACKET_ID = 0x51
+# Failure-detection budgets only: ordering is controlled by threading events.
+_GATE_TIMEOUT_SECONDS = 10.0
+
+
+def _reconnect_to_radio(packet_id: int) -> mesh_pb2.ToRadio:
+    """Build a remote-destination ToRadio for the reconnect queue-drop tests."""
+    to_radio = mesh_pb2.ToRadio()
+    to_radio.packet.id = packet_id
+    to_radio.packet.to = _RECONNECT_PEER_NODE_NUM
+    return to_radio
+
+
+def _fail_send_and_requeue(
+    iface: TCPInterface,
+    to_radio: mesh_pb2.ToRadio,
+) -> None:
+    """Drive a real failed transport send, leaving the packet requeued.
+
+    A failed ordinary send records the packet as retryable and queue
+    reconciliation requeues it, so the runtime holds both a visible queue
+    entry and its associated bookkeeping for the same packet.
+    """
+
+    def _failing_send(_packet: mesh_pb2.ToRadio) -> None:
+        raise OSError("transport lost")
+
+    with pytest.raises(OSError):
+        iface._queue_send_runtime._send_to_radio(
+            to_radio,
+            send_impl=_failing_send,
+            sleep_fn=lambda _seconds: None,
+        )
+
+
+def _reconnect_on_reader_thread(iface: TCPInterface) -> bool:
+    """Run one simulated successful reconnect from the reader thread."""
+    with (
+        patch("socket.create_connection") as connect_mock,
+        patch.object(iface, "_start_config"),
+        patch.object(iface, "_sleep_reconnect_delay", return_value=True),
+    ):
+        result = iface._attempt_reconnect()
+    connect_mock.assert_called_once()
+    return result
+
+
+class _GatedQueueDropWaiter:
+    """Waiter double that re-enters queue access during failure notification.
+
+    The notification callback snapshots the queue it observes, signals the
+    probe thread, and then parks until the probe has independently tried to
+    acquire the queue lock during the notification window.
+    """
+
+    def __init__(self, iface: TCPInterface) -> None:
+        self.errors: list[BaseException] = []
+        self.notified = threading.Event()
+        self.probe_finished = threading.Event()
+        self.queue_len_during_notify: int | None = None
+        self.probe_lock_acquired: bool | None = None
+        self.transport_lock_acquired: bool | None = None
+        self.probe_finished_during_notify: bool | None = None
+        self._iface = iface
+
+    def set_exception(self, exc: BaseException) -> None:
+        """Record the drop reason and re-enter queue access."""
+        self.errors.append(exc)
+        self.queue_len_during_notify = len(self._iface.queue)
+        self.notified.set()
+        self.probe_finished_during_notify = self.probe_finished.wait(
+            _GATE_TIMEOUT_SECONDS
+        )
+
+    def run_lock_probe(self) -> None:
+        """Try to acquire the queue lock while the waiter is being notified."""
+        assert self.notified.wait(_GATE_TIMEOUT_SECONDS)
+        acquired = self._iface._queue_lock.acquire(blocking=False)
+        self.probe_lock_acquired = acquired
+        if acquired:
+            self._iface._queue_lock.release()
+        self.transport_lock_acquired = self._iface._reconnect_lock.acquire(
+            blocking=False
+        )
+        if self.transport_lock_acquired:
+            self._iface._reconnect_lock.release()
+        self.probe_finished.set()
+
+
+@pytest.mark.unit
+def test_reader_reconnect_releases_failed_requeued_packet_bookkeeping() -> None:
+    """Reader reconnect retires a failed-and-requeued packet through the owner.
+
+    The queue entry, the retryable record, and the capacity classification
+    must all be released; a late queue status must not find orphan capacity
+    metadata for the dropped packet.
+    """
+    with patch("socket.socket"):
+        iface = TCPInterface(hostname="localhost", noProto=True, connectNow=False)
+    try:
+        to_radio = _reconnect_to_radio(_RECONNECT_DROPPED_PACKET_ID)
+        _fail_send_and_requeue(iface, to_radio)
+        runtime = iface._queue_send_runtime
+        assert iface.queue[_RECONNECT_DROPPED_PACKET_ID] is to_radio
+        assert (
+            runtime._retryable_failed_packets[_RECONNECT_DROPPED_PACKET_ID] is to_radio
+        )
+        assert runtime._packet_uses_capacity_by_id[_RECONNECT_DROPPED_PACKET_ID] is True
+
+        iface._rxThread = threading.current_thread()
+        assert _reconnect_on_reader_thread(iface)
+
+        assert len(iface.queue) == 0
+        assert len(runtime._retryable_failed_packets) == 0
+        assert len(runtime._packet_uses_capacity_by_id) == 0
+        assert len(runtime._claimed_queue_status_by_id) == 0
+        assert len(runtime._managed_sends) == 0
+    finally:
+        iface.close()
+
+
+@pytest.mark.unit
+def test_repeated_reader_reconnects_release_all_queue_bookkeeping() -> None:
+    """Repeated reconnect drops leave no retained queue entries or records.
+
+    Each simulated reconnect drops a freshly queued packet plus an ACK
+    sentinel, and the queue owner's associated maps must end empty after
+    both lifetimes are dropped.
+    """
+    with patch("socket.socket"):
+        iface = TCPInterface(hostname="localhost", noProto=True, connectNow=False)
+    try:
+        runtime = iface._queue_send_runtime
+        for _lifetime in range(2):
+            if iface.socket is not None:
+                assert iface._close_socket_if_current(iface.socket)
+            to_radio = _reconnect_to_radio(_RECONNECT_DROPPED_PACKET_ID)
+            _fail_send_and_requeue(iface, to_radio)
+            ack_id = _RECONNECT_DROPPED_PACKET_ID + 1
+            status = mesh_pb2.QueueStatus(free=3, maxlen=4, mesh_packet_id=ack_id)
+            iface._handle_queue_status_from_radio(status)
+            assert iface.queue[ack_id] is False
+            assert ack_id in runtime._unexpected_ack_tombstones
+            assert len(iface.queue) == 2
+
+            iface._rxThread = threading.current_thread()
+            assert _reconnect_on_reader_thread(iface)
+
+            assert len(iface.queue) == 0
+            assert len(runtime._retryable_failed_packets) == 0
+            assert len(runtime._packet_uses_capacity_by_id) == 0
+            assert len(runtime._claimed_queue_status_by_id) == 0
+            assert len(runtime._managed_sends) == 0
+            assert len(runtime._awaiting_queue_status_ids) == 0
+            assert len(runtime._unexpected_ack_tombstones) == 0
+    finally:
+        iface.close()
+
+
+@pytest.mark.unit
+def test_reader_reconnect_retires_managed_send_record_after_delivery_owner() -> None:
+    """A dropped managed send is resolved once, by the delivery owner first.
+
+    Ownership order: the read/write failure seam retires the lost lifetime's
+    managed delivery outcomes before the reconnect starts, so the queue
+    owner's drop only discards the transmit record and can never transmit
+    the envelope or resolve the waiter a second time.
+    """
+    with patch("socket.socket"):
+        iface = TCPInterface(hostname="localhost", noProto=True, connectNow=False)
+    try:
+        # The parked wait loop must not abort on the disconnected-source gate.
+        iface.isConnected.set()
+        status = mesh_pb2.QueueStatus()
+        status.free = 0
+        status.maxlen = 4
+        iface.queueStatus = status
+
+        envelope = _reconnect_to_radio(_MANAGED_SEND_PACKET_ID)
+        pending = iface._delivery_runtime._begin(1, generation=0)
+        assert iface._delivery_runtime._register(pending, envelope.packet)
+        transmit = iface._delivery_runtime._managed_send(
+            envelope,
+            lambda _message: None,
+            lambda: iface._connection_generation,
+        )
+        assert transmit is not None
+
+        sent: list[mesh_pb2.ToRadio] = []
+        parked_in_wait = threading.Event()
+        release_wait = threading.Event()
+        worker_errors: list[BaseException] = []
+
+        def _park(_seconds: float) -> None:
+            parked_in_wait.set()
+            assert release_wait.wait(_GATE_TIMEOUT_SECONDS)
+
+        def _run_worker() -> None:
+            try:
+                iface._queue_send_runtime._send_to_radio(
+                    envelope,
+                    send_impl=sent.append,
+                    sleep_fn=_park,
+                    managed_send=transmit,
+                )
+            except BaseException as exc:  # recorded for the main-thread asserts
+                worker_errors.append(exc)
+
+        worker = threading.Thread(target=_run_worker, daemon=True)
+        worker.start()
+        try:
+            assert parked_in_wait.wait(_GATE_TIMEOUT_SECONDS)
+            # The delivery owner resolves the lost lifetime before the reader
+            # reconnect reaches the queue drop.
+            iface._delivery_runtime._disconnect(0)
+            assert pending.status is DeliveryStatus.CONNECTION_LOST
+            assert pending.done.is_set()
+
+            iface._rxThread = threading.current_thread()
+            assert _reconnect_on_reader_thread(iface)
+            assert len(iface.queue) == 0
+            assert len(iface._queue_send_runtime._managed_sends) == 0
+        finally:
+            release_wait.set()
+            worker.join(_GATE_TIMEOUT_SECONDS)
+            assert not worker.is_alive()
+
+        assert len(worker_errors) == 0
+        assert len(sent) == 0
+        assert pending.status is DeliveryStatus.CONNECTION_LOST
+        assert pending.done.is_set()
+    finally:
+        iface.close()
+
+
+@pytest.mark.unit
+def test_reader_reconnect_releases_zero_id_packet_bookkeeping() -> None:
+    """A dropped zero-ID packet releases its capacity record, not ID state.
+
+    Zero-ID packets queue under private negative keys; the drop must release
+    those keys' records while leaving the firmware-assigned ID allocator
+    untouched.
+    """
+    with patch("socket.socket"):
+        iface = TCPInterface(hostname="localhost", noProto=True, connectNow=False)
+    try:
+        to_radio = mesh_pb2.ToRadio()
+        to_radio.packet.id = 0
+        to_radio.packet.to = _RECONNECT_PEER_NODE_NUM
+        _fail_send_and_requeue(iface, to_radio)
+        runtime = iface._queue_send_runtime
+        assert list(iface.queue.keys()) == [-1]
+        assert len(runtime._packet_uses_capacity_by_id) == 1
+
+        iface._rxThread = threading.current_thread()
+        assert _reconnect_on_reader_thread(iface)
+
+        assert len(iface.queue) == 0
+        assert len(runtime._packet_uses_capacity_by_id) == 0
+        assert len(runtime._retryable_failed_packets) == 0
+        assert runtime._next_zero_queue_key == -2
+    finally:
+        iface.close()
+
+
+@pytest.mark.unit
+def test_reader_reconnect_notifies_waiters_without_holding_queue_lock() -> None:
+    """Drop notifications run after the queue lock is released.
+
+    The waiter callback re-enters queue access while an independent probe
+    thread acquires the queue lock; both must succeed, and the callback must
+    observe the queue already emptied by the drop.
+    """
+    with patch("socket.socket"):
+        iface = TCPInterface(hostname="localhost", noProto=True, connectNow=False)
+    try:
+        waiter = _GatedQueueDropWaiter(iface)
+        # Compatibility waiters ride the same queue slot the drop notifies;
+        # the queue type only models the production ToRadio/bool entries.
+        iface.queue[_RECONNECT_DROPPED_PACKET_ID] = cast(
+            "mesh_pb2.ToRadio | bool", waiter
+        )
+        iface._rxThread = threading.current_thread()
+        probe = threading.Thread(target=waiter.run_lock_probe, daemon=True)
+        probe.start()
+        try:
+            assert _reconnect_on_reader_thread(iface)
+        finally:
+            waiter.probe_finished.set()
+            probe.join(_GATE_TIMEOUT_SECONDS)
+            assert not probe.is_alive()
+
+        assert waiter.probe_finished_during_notify is True
+        assert waiter.probe_lock_acquired is True
+        assert waiter.transport_lock_acquired is True
+        assert waiter.queue_len_during_notify == 0
+        assert len(waiter.errors) == 1
+        assert isinstance(waiter.errors[0], ConnectionError)
+        assert "Queued send dropped during reconnect" in str(waiter.errors[0])
+    finally:
+        iface.close()
+
+
+@pytest.mark.unit
+def test_late_queue_status_after_reconnect_drop_does_not_resurrect_packet() -> None:
+    """A late queue-status error cannot resurrect a dropped packet entry.
+
+    After the reconnect drop retires the packet's capacity record, a delayed
+    queue status for the same packet ID must not insert an ACK sentinel for
+    the dead lifetime.
+    """
+    with patch("socket.socket"):
+        iface = TCPInterface(hostname="localhost", noProto=True, connectNow=False)
+    try:
+        to_radio = _reconnect_to_radio(_RECONNECT_DROPPED_PACKET_ID)
+        _fail_send_and_requeue(iface, to_radio)
+
+        iface._rxThread = threading.current_thread()
+        assert _reconnect_on_reader_thread(iface)
+        assert len(iface.queue) == 0
+
+        late_status = mesh_pb2.QueueStatus()
+        late_status.res = 1
+        late_status.free = 3
+        late_status.maxlen = 4
+        late_status.mesh_packet_id = _RECONNECT_DROPPED_PACKET_ID
+        iface._handle_queue_status_from_radio(late_status)
+
+        assert len(iface.queue) == 0
+    finally:
+        iface.close()
+
+
 @pytest.mark.unit
 def test_TCPInterface_attempt_reconnect_does_not_wait_connected() -> None:
     """Reconnect should run startup without calling _wait_connected().
@@ -666,13 +1006,14 @@ def test_TCPInterface_attempt_reconnect_does_not_wait_connected() -> None:
         try:
             mock_socket = MagicMock()
             with (
-                patch.object(iface, "myConnect") as mock_connect,
+                patch.object(iface, "_dial_and_adopt_socket") as mock_connect,
                 patch.object(iface, "_start_config") as mock_start_config,
                 patch.object(iface, "_wait_connected") as mock_wait_connected,
             ):
 
-                def _connect_side_effect() -> None:
+                def _connect_side_effect() -> MagicMock:
                     iface.socket = mock_socket
+                    return mock_socket
 
                 mock_connect.side_effect = _connect_side_effect
 
@@ -988,3 +1329,228 @@ def test_TCPInterface_on_fatal_disconnect_idempotent() -> None:
             assert iface._wantExit is True
         finally:
             iface.close()
+
+
+@pytest.mark.unit
+def test_reader_reconnect_preserves_entries_admitted_after_socket_install() -> None:
+    """A successful dial cannot discard a successor's queue and transmit ownership."""
+    iface = TCPInterface(hostname="localhost", noProto=True, connectNow=False)
+    runtime = iface._queue_send_runtime
+    iface._rxThread = threading.current_thread()
+    old = _reconnect_to_radio(_RECONNECT_DROPPED_PACKET_ID)
+    replaced = _reconnect_to_radio(_RECONNECT_QUEUED_PACKET_ID)
+    fresh = _reconnect_to_radio(_MANAGED_SEND_PACKET_ID)
+    iface.queue[old.packet.id] = old
+    iface.queue[replaced.packet.id] = _reconnect_to_radio(replaced.packet.id)
+    sent: list[mesh_pb2.ToRadio] = []
+
+    def install_and_admit() -> MagicMock:
+        replacement_socket = MagicMock()
+        iface.socket = replacement_socket
+        pending = iface._delivery_runtime._begin(
+            1, generation=iface._connection_generation
+        )
+        assert iface._delivery_runtime._register(pending, fresh.packet)
+        transmit = iface._delivery_runtime._managed_send(
+            fresh, sent.append, lambda: iface._connection_generation
+        )
+        assert transmit is not None
+        with iface._queue_lock:
+            iface.queue[replaced.packet.id] = replaced
+            runtime._enqueue_packet_locked(fresh, uses_capacity=True)
+            runtime._managed_sends[id(fresh)] = transmit
+        return replacement_socket
+
+    try:
+        with (
+            patch.object(
+                iface, "_dial_and_adopt_socket", side_effect=install_and_admit
+            ),
+            patch.object(iface, "_start_config"),
+            patch.object(iface, "_sleep_reconnect_delay", return_value=True),
+        ):
+            assert iface._attempt_reconnect()
+        assert old.packet.id not in iface.queue
+        assert iface.queue[replaced.packet.id] is replaced
+        assert iface.queue[fresh.packet.id] is fresh
+        assert runtime._packet_uses_capacity_by_id[fresh.packet.id]
+        assert runtime._managed_sends[id(fresh)]()
+        assert sent == [fresh]
+    finally:
+        iface.close()
+
+
+@pytest.mark.unit
+def test_reader_reconnect_preserves_queue_when_direct_dial_already_won() -> None:
+    """A live socket can own sends before the reader finishes its backoff."""
+    iface = TCPInterface(hostname="localhost", noProto=True, connectNow=False)
+    iface._rxThread = threading.current_thread()
+    iface.socket = MagicMock()
+    fresh = _reconnect_to_radio(_MANAGED_SEND_PACKET_ID)
+    iface.queue[fresh.packet.id] = fresh
+    try:
+        with (
+            patch("socket.create_connection"),
+            patch.object(iface, "_start_config"),
+            patch.object(iface, "_sleep_reconnect_delay", return_value=True),
+        ):
+            assert iface._attempt_reconnect()
+        assert iface.queue[fresh.packet.id] is fresh
+    finally:
+        iface.close()
+
+
+@pytest.mark.unit
+def test_reader_reconnect_preserves_queue_when_direct_dial_wins_after_snapshot() -> (
+    None
+):
+    """A redundant reader dial cannot retire entries owned by a direct caller."""
+    iface = TCPInterface(hostname="localhost", noProto=True, connectNow=False)
+    reader_socket = MagicMock()
+    direct_socket = MagicMock()
+    reader_dialing = threading.Event()
+    release_reader = threading.Event()
+    outcomes: list[bool] = []
+    errors: list[BaseException] = []
+    packet = _reconnect_to_radio(_RECONNECT_DROPPED_PACKET_ID)
+    runtime = iface._queue_send_runtime
+
+    def dial(*_args: object, **_kwargs: object) -> MagicMock:
+        if threading.current_thread() is reader:
+            reader_dialing.set()
+            assert release_reader.wait(_GATE_TIMEOUT_SECONDS)
+            return reader_socket
+        return direct_socket
+
+    def reconnect() -> None:
+        try:
+            outcomes.append(iface._attempt_reconnect())
+        except BaseException as exc:
+            errors.append(exc)
+
+    reader = threading.Thread(target=reconnect, daemon=True)
+    iface._rxThread = reader
+    try:
+        _fail_send_and_requeue(iface, packet)
+        with (
+            patch("socket.create_connection", side_effect=dial),
+            patch.object(iface, "_start_config") as start_config,
+            patch.object(iface, "_sleep_reconnect_delay", return_value=True),
+        ):
+            reader.start()
+            try:
+                assert reader_dialing.wait(_GATE_TIMEOUT_SECONDS)
+                iface.myConnect()
+                assert iface.socket is direct_socket
+            finally:
+                release_reader.set()
+                reader.join(_GATE_TIMEOUT_SECONDS)
+            assert not reader.is_alive()
+            start_config.assert_called_once()
+        assert not errors
+        assert outcomes == [True]
+        reader_socket.close.assert_called_once()
+        assert iface.socket is direct_socket
+        assert iface.queue[packet.packet.id] is packet
+        assert runtime._retryable_failed_packets[packet.packet.id] is packet
+        assert runtime._packet_uses_capacity_by_id[packet.packet.id] is True
+    finally:
+        release_reader.set()
+        iface.close()
+
+
+@pytest.mark.unit
+def test_reconnect_drop_preserves_active_and_replaced_ack_tombstones() -> None:
+    """False entries share identity, but their ACK records have distinct owners."""
+    iface = TCPInterface(hostname="localhost", noProto=True, connectNow=False)
+    runtime = iface._queue_send_runtime
+    active_id, replaced_id = 101, 102
+    try:
+        for packet_id in (active_id, replaced_id):
+            iface._handle_queue_status_from_radio(
+                mesh_pb2.QueueStatus(free=3, maxlen=4, mesh_packet_id=packet_id)
+            )
+        with iface._queue_lock:
+            runtime._claim_active_send_id_locked(active_id)
+        snapshot = runtime._snapshot_reconnect_queue()
+        old_timestamp = runtime._unexpected_ack_tombstones[replaced_id]
+        # Consume the old sentinel, then receive a new unmatched ACK for the ID.
+        for _ in range(2):
+            iface._handle_queue_status_from_radio(
+                mesh_pb2.QueueStatus(free=3, maxlen=4, mesh_packet_id=replaced_id)
+            )
+        assert runtime._unexpected_ack_tombstones[replaced_id] is not old_timestamp
+        assert runtime._drop_queued_entries_for_reconnect(snapshot) == []
+        assert iface.queue[active_id] is False
+        assert iface.queue[replaced_id] is False
+        assert active_id in runtime._unexpected_ack_tombstones
+        assert replaced_id in runtime._unexpected_ack_tombstones
+    finally:
+        with iface._queue_lock:
+            runtime._release_active_send_id_locked(active_id)
+        iface.close()
+
+
+@pytest.mark.unit
+def test_reconnect_uses_custom_dial_without_assuming_queue_ownership() -> None:
+    """A tunnel override can reconnect without opening a direct socket."""
+    tunnel = MagicMock()
+
+    class TunnelInterface(TCPInterface):
+        def myConnect(self) -> None:
+            """Install a socket acquired by the tunnel."""
+            self.socket = tunnel
+
+    iface = TunnelInterface("localhost", noProto=True, connectNow=False)
+    iface._rxThread = threading.current_thread()
+    packet = _reconnect_to_radio(_RECONNECT_QUEUED_PACKET_ID)
+    try:
+        iface.queue[packet.packet.id] = packet
+        with (
+            patch("socket.create_connection") as direct,
+            patch.object(iface, "_start_config") as configure,
+            patch.object(iface, "_sleep_reconnect_delay", return_value=True),
+        ):
+            assert iface._attempt_reconnect()
+        direct.assert_not_called()
+        configure.assert_called_once()
+        assert iface.socket is tunnel
+        assert iface.queue[packet.packet.id] is packet
+    finally:
+        iface.close()
+
+
+@pytest.mark.unit
+def test_reader_reconnect_keeps_socket_owner_until_queue_retirement() -> None:
+    """A competing dial must not install its socket between check and drop."""
+    iface = TCPInterface("localhost", noProto=True, connectNow=False)
+    iface._rxThread = threading.current_thread()
+    runtime = iface._queue_send_runtime
+    drop = runtime._drop_queued_entries_for_reconnect
+    acquired: list[bool] = []
+
+    def probe() -> None:
+        acquired.append(iface._reconnect_lock.acquire(blocking=False))
+        if acquired[-1]:
+            iface._reconnect_lock.release()
+
+    def check_ownership(
+        entries: dict[int, tuple[mesh_pb2.ToRadio | bool, float | None]],
+    ) -> list[mesh_pb2.ToRadio | bool]:
+        worker = threading.Thread(target=probe, daemon=True)
+        worker.start()
+        worker.join(_GATE_TIMEOUT_SECONDS)
+        assert not worker.is_alive()
+        return drop(entries)
+
+    try:
+        packet = _reconnect_to_radio(_RECONNECT_QUEUED_PACKET_ID)
+        iface.queue[packet.packet.id] = packet
+        with patch.object(
+            runtime, "_drop_queued_entries_for_reconnect", side_effect=check_ownership
+        ):
+            assert _reconnect_on_reader_thread(iface)
+        assert acquired == [False]
+        assert not iface.queue
+    finally:
+        iface.close()

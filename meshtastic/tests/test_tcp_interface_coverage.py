@@ -18,6 +18,10 @@ from meshtastic.protobuf import mesh_pb2
 from meshtastic.stream_interface import START1, START2
 from meshtastic.tcp_interface import TCPInterface, _is_transport_fd_state_value_error
 
+# Failure-detection budget only: the blocked send is released through a
+# threading event, never through a timed wait.
+_ACTIVE_SEND_GATE_TIMEOUT_SECONDS = 10.0
+
 # ============================================================================
 # Connection Timeout and Refused Handling Tests
 # ============================================================================
@@ -825,12 +829,14 @@ def test_is_transport_fd_state_value_error_case_insensitive() -> None:
 
 @pytest.mark.unit
 def test_TCPInterface_attempt_reconnect_os_error_on_connect() -> None:
-    """Test _attempt_reconnect handles OSError from myConnect."""
+    """Test _attempt_reconnect handles OSError from the dial helper."""
     with patch("socket.socket"):
         iface = TCPInterface(hostname="localhost", noProto=True, connectNow=False)
         try:
             with patch.object(
-                iface, "myConnect", side_effect=OSError("Network unreachable")
+                iface,
+                "_dial_and_adopt_socket",
+                side_effect=OSError("Network unreachable"),
             ) as mock_connect:
                 result = iface._attempt_reconnect()
 
@@ -844,13 +850,13 @@ def test_TCPInterface_attempt_reconnect_os_error_on_connect() -> None:
 
 @pytest.mark.unit
 def test_TCPInterface_attempt_reconnect_connection_error_on_connect() -> None:
-    """Test _attempt_reconnect handles ConnectionError from myConnect."""
+    """Test _attempt_reconnect handles ConnectionError from the dial helper."""
     with patch("socket.socket"):
         iface = TCPInterface(hostname="localhost", noProto=True, connectNow=False)
         try:
             with patch.object(
                 iface,
-                "myConnect",
+                "_dial_and_adopt_socket",
                 side_effect=ConnectionError("interface is shutting down"),
             ) as mock_connect:
                 result = iface._attempt_reconnect()
@@ -863,15 +869,15 @@ def test_TCPInterface_attempt_reconnect_connection_error_on_connect() -> None:
 
 @pytest.mark.unit
 def test_TCPInterface_attempt_reconnect_no_socket_after_connect() -> None:
-    """Test _attempt_reconnect when socket not set after myConnect."""
+    """Test _attempt_reconnect when socket not set after the dial."""
     with patch("socket.socket"):
         iface = TCPInterface(hostname="localhost", noProto=True, connectNow=False)
         try:
             with (
-                patch.object(iface, "myConnect") as mock_connect,
+                patch.object(iface, "_dial_and_adopt_socket") as mock_connect,
                 patch("meshtastic.tcp_interface.logger.warning") as mock_log,
             ):
-                # myConnect succeeds but doesn't set socket
+                # The dial returns without adopting a socket
                 mock_connect.return_value = None
                 iface.socket = None
 
@@ -892,13 +898,16 @@ def test_TCPInterface_attempt_reconnect_wantexit_during_reconnect() -> None:
         try:
             mock_socket = MagicMock()
 
-            def connect_side_effect() -> None:
+            def connect_side_effect() -> MagicMock:
                 iface.socket = mock_socket
                 # Simulate close() being called during reconnect
                 iface._wantExit = True
+                return mock_socket
 
             with (
-                patch.object(iface, "myConnect", side_effect=connect_side_effect),
+                patch.object(
+                    iface, "_dial_and_adopt_socket", side_effect=connect_side_effect
+                ),
                 patch.object(iface, "_close_socket_if_current") as mock_close,
             ):
                 result = iface._attempt_reconnect()
@@ -919,15 +928,16 @@ def test_TCPInterface_attempt_reconnect_config_exception() -> None:
             mock_socket = MagicMock()
 
             with (
-                patch.object(iface, "myConnect") as mock_connect,
+                patch.object(iface, "_dial_and_adopt_socket") as mock_connect,
                 patch.object(
                     iface, "_start_config", side_effect=RuntimeError("Config failed")
                 ) as mock_config,
                 patch.object(iface, "_close_socket_if_current") as mock_close,
             ):
 
-                def connect_side_effect() -> None:
+                def connect_side_effect() -> MagicMock:
                     iface.socket = mock_socket
+                    return mock_socket
 
                 mock_connect.side_effect = connect_side_effect
 
@@ -959,12 +969,13 @@ def test_TCPInterface_attempt_reconnect_non_reader_thread_no_queue_clear() -> No
             iface._rxThread = None  # type: ignore[assignment]
 
             with (
-                patch.object(iface, "myConnect") as mock_connect,
+                patch.object(iface, "_dial_and_adopt_socket") as mock_connect,
                 patch.object(iface, "_start_config"),
             ):
 
-                def connect_side_effect() -> None:
+                def connect_side_effect() -> MagicMock:
                     iface.socket = mock_socket
+                    return mock_socket
 
                 mock_connect.side_effect = connect_side_effect
 
@@ -993,12 +1004,13 @@ def test_TCPInterface_attempt_reconnect_queue_clear_notifies_pending() -> None:
             iface.queue[2] = mock_pending2
 
             with (
-                patch.object(iface, "myConnect") as mock_connect,
+                patch.object(iface, "_dial_and_adopt_socket") as mock_connect,
                 patch.object(iface, "_start_config"),
             ):
 
-                def connect_side_effect() -> None:
+                def connect_side_effect() -> MagicMock:
                     iface.socket = mock_socket
+                    return mock_socket
 
                 mock_connect.side_effect = connect_side_effect
 
@@ -1029,12 +1041,13 @@ def test_TCPInterface_attempt_reconnect_queue_clear_handles_notification_failure
             iface.queue[1] = mock_pending
 
             with (
-                patch.object(iface, "myConnect") as mock_connect,
+                patch.object(iface, "_dial_and_adopt_socket") as mock_connect,
                 patch.object(iface, "_start_config"),
             ):
 
-                def connect_side_effect() -> None:
+                def connect_side_effect() -> MagicMock:
                     iface.socket = mock_socket
+                    return mock_socket
 
                 mock_connect.side_effect = connect_side_effect
 
@@ -1045,6 +1058,171 @@ def test_TCPInterface_attempt_reconnect_queue_clear_handles_notification_failure
                 mock_pending.set_exception.assert_called_once()
         finally:
             iface.close()
+
+
+@pytest.mark.unit
+def test_TCPInterface_attempt_reconnect_non_reader_keeps_queue_bookkeeping() -> None:
+    """A non-reader reconnect keeps the queue and the owner's records intact.
+
+    The queue drop during reconnect is reader-only: a reconnect from any
+    other thread retains the existing queue policy, including a
+    failed-and-requeued packet's retryable and capacity records.
+    """
+    with patch("socket.socket"):
+        iface = TCPInterface(hostname="localhost", noProto=True, connectNow=False)
+    try:
+        runtime = iface._queue_send_runtime
+        to_radio = mesh_pb2.ToRadio()
+        to_radio.packet.id = 0x2211
+        to_radio.packet.to = 0x3322
+
+        def _failing_send(_packet: mesh_pb2.ToRadio) -> None:
+            raise OSError("transport lost")
+
+        with pytest.raises(OSError):
+            runtime._send_to_radio(
+                to_radio, send_impl=_failing_send, sleep_fn=lambda _seconds: None
+            )
+        queue_len_before = len(iface.queue)
+        assert queue_len_before == 1
+
+        # Ensure the reconnect does not run on the reader thread.
+        iface._rxThread = None  # type: ignore[assignment]
+        with (
+            patch("socket.create_connection"),
+            patch.object(iface, "_start_config"),
+        ):
+            assert iface._attempt_reconnect() is True
+
+        assert len(iface.queue) == queue_len_before
+        assert iface.queue[0x2211] is to_radio
+        assert runtime._retryable_failed_packets[0x2211] is to_radio
+        assert runtime._packet_uses_capacity_by_id[0x2211] is True
+    finally:
+        iface.close()
+
+
+@pytest.mark.unit
+def test_TCPInterface_attempt_reconnect_packet_id_reuse_starts_clean() -> None:
+    """A packet reusing a dropped ID does not inherit stale bookkeeping.
+
+    After the reader reconnect drops a queued packet and its records, a new
+    packet with the same ID must be admitted and sent without inheriting the
+    dropped packet's retryable or capacity records.
+    """
+    with patch("socket.socket"):
+        iface = TCPInterface(hostname="localhost", noProto=True, connectNow=False)
+    try:
+        runtime = iface._queue_send_runtime
+        dropped = mesh_pb2.ToRadio()
+        dropped.packet.id = 0x4411
+        dropped.packet.to = 0x5522
+
+        def _failing_send(_packet: mesh_pb2.ToRadio) -> None:
+            raise OSError("transport lost")
+
+        with pytest.raises(OSError):
+            runtime._send_to_radio(
+                dropped, send_impl=_failing_send, sleep_fn=lambda _seconds: None
+            )
+
+        iface._rxThread = threading.current_thread()
+        with (
+            patch("socket.create_connection"),
+            patch.object(iface, "_start_config"),
+        ):
+            assert iface._attempt_reconnect() is True
+
+        assert len(iface.queue) == 0
+        assert len(runtime._retryable_failed_packets) == 0
+        assert len(runtime._packet_uses_capacity_by_id) == 0
+
+        replacement = mesh_pb2.ToRadio()
+        replacement.packet.id = 0x4411
+        replacement.packet.to = 0x5522
+        collected: list[mesh_pb2.ToRadio] = []
+        runtime.send_to_radio(
+            replacement, send_impl=collected.append, sleep_fn=lambda _seconds: None
+        )
+
+        assert collected == [replacement]
+        assert collected[0] is replacement
+        assert len(runtime._retryable_failed_packets) == 0
+        assert len(runtime._packet_uses_capacity_by_id) == 0
+    finally:
+        iface.close()
+
+
+@pytest.mark.unit
+def test_TCPInterface_attempt_reconnect_preserves_active_send_claims() -> None:
+    """The reconnect drop releases queued records, not active send claims.
+
+    While a send loop holds a packet ID claim in a blocked transport write,
+    the reader reconnect drops a separately queued packet and its records;
+    the active claim and its own capacity record must survive so the send
+    loop can finish its reconciliation.
+    """
+    with patch("socket.socket"):
+        iface = TCPInterface(hostname="localhost", noProto=True, connectNow=False)
+    try:
+        runtime = iface._queue_send_runtime
+        in_flight = mesh_pb2.ToRadio()
+        in_flight.packet.id = 0x6611
+        in_flight.packet.to = 0x7722
+        queued_second = mesh_pb2.ToRadio()
+        queued_second.packet.id = 0x8811
+        queued_second.packet.to = 0x7722
+
+        send_parked = threading.Event()
+        release_send = threading.Event()
+        sent: list[mesh_pb2.ToRadio] = []
+        worker_errors: list[BaseException] = []
+
+        def _parked_send(envelope: mesh_pb2.ToRadio) -> None:
+            send_parked.set()
+            assert release_send.wait(_ACTIVE_SEND_GATE_TIMEOUT_SECONDS)
+            sent.append(envelope)
+
+        def _run_worker() -> None:
+            try:
+                runtime._send_to_radio(
+                    in_flight, send_impl=_parked_send, sleep_fn=lambda _seconds: None
+                )
+            except BaseException as exc:  # recorded for the main-thread asserts
+                worker_errors.append(exc)
+
+        worker = threading.Thread(target=_run_worker, daemon=True)
+        worker.start()
+        try:
+            assert send_parked.wait(_ACTIVE_SEND_GATE_TIMEOUT_SECONDS)
+            with iface._queue_lock:
+                runtime._enqueue_packet_locked(queued_second, uses_capacity=True)
+            assert 0x6611 in runtime._active_send_ids
+
+            iface._rxThread = threading.current_thread()
+            with (
+                patch("socket.create_connection"),
+                patch.object(iface, "_start_config"),
+            ):
+                assert iface._attempt_reconnect() is True
+
+            assert len(iface.queue) == 0
+            assert 0x8811 not in runtime._packet_uses_capacity_by_id
+            assert 0x6611 in runtime._active_send_ids
+            assert runtime._packet_uses_capacity_by_id[0x6611] is True
+
+            release_send.set()
+            worker.join(_ACTIVE_SEND_GATE_TIMEOUT_SECONDS)
+            assert not worker.is_alive()
+        finally:
+            release_send.set()
+
+        assert len(worker_errors) == 0
+        assert sent == [in_flight]
+        assert len(runtime._active_send_ids) == 0
+        assert len(runtime._packet_uses_capacity_by_id) == 0
+    finally:
+        iface.close()
 
 
 # ============================================================================
@@ -1396,12 +1574,13 @@ def test_TCPInterface_full_reconnect_flow() -> None:
             new_socket = MagicMock()
 
             with (
-                patch.object(iface, "myConnect") as mock_myconnect,
+                patch.object(iface, "_dial_and_adopt_socket") as mock_myconnect,
                 patch.object(iface, "_start_config") as mock_config,
             ):
 
-                def myconnect_side_effect() -> None:
+                def myconnect_side_effect() -> MagicMock:
                     iface.socket = new_socket
+                    return new_socket
 
                 mock_myconnect.side_effect = myconnect_side_effect
 
@@ -1476,7 +1655,7 @@ def test_TCPInterface_multiple_concurrent_close_attempts() -> None:
 def test_TCPInterface_myConnect_invalidates_fence_before_socket_binding() -> None:
     """A direct myConnect() call fences a parked heartbeat before adoption.
 
-    myConnect() is public and is the only path that adopts a replacement
+    myConnect() is public and uses the shared helper that adopts a replacement
     socket. Calling it directly must advance the connection generation before
     the new socket can be observed, so an old lifetime's parked heartbeat
     cannot write into it.

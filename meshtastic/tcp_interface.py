@@ -168,6 +168,7 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
         self._reconnect_max_delay = self.DEFAULT_RECONNECT_MAX_DELAY
         self._reconnect_lock = threading.RLock()
         self._reconnect_attempt_lock = threading.Lock()
+        self._reconnect_dial = threading.local()
         self._reconnect_attempt_in_progress = False
         self._fatal_disconnect = False
 
@@ -320,14 +321,31 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
     def myConnect(self) -> None:
         """Establish a TCP connection to the instance hostname and port.
 
-        Stores the resulting connected socket on self.socket. This is the only
-        path that adopts a replacement socket, including direct callers of this
-        public method, so it invalidates the previous connection lifetime before
-        the new socket can be observed. A heartbeat send parked from the old
-        lifetime then fails the fence instead of writing into the replacement.
+        Stores the resulting connected socket on self.socket. The shared dial
+        helper also serves reconnect attempts and invalidates the previous
+        connection lifetime before the new socket can be observed. A parked
+        heartbeat then fails the fence instead of writing into the replacement.
         The constructor's first socket has no heartbeat to invalidate, so the
         bump is a no-op before the base constructor creates the heartbeat state.
         """
+        adopted = self._dial_and_adopt_socket()
+        if hasattr(self._reconnect_dial, "adopted"):
+            self._reconnect_dial.adopted = adopted
+
+    def _dial_for_reconnect(self) -> socket.socket | None:
+        """Honor myConnect overrides without claiming another thread's socket."""
+        # Only a call through the base adoption path proves ownership. A
+        # custom dial may install its own socket but cannot authorize a drop.
+        self._reconnect_dial.adopted = None
+        try:
+            self.myConnect()
+            adopted: socket.socket | None = self._reconnect_dial.adopted
+            return adopted
+        finally:
+            del self._reconnect_dial.adopted
+
+    def _dial_and_adopt_socket(self) -> socket.socket | None:
+        """Dial and return the socket only if this call adopts it."""
         logger.debug("Connecting to %s", self.hostname)
         server_address = (self.hostname, self.portNumber)
         if self._network_interface is not None:
@@ -378,6 +396,8 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
                 "Dropping redundant TCP socket for %s because a socket is already active.",
                 self.hostname,
             )
+            return None
+        return connected_socket
 
     @staticmethod
     def _notify_pending_sender_failure(pending_entry: Any, reason: str) -> bool:
@@ -692,10 +712,19 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
                 return False
             reconnect_ok = False
             connect_failed = False
-            # Only myConnect can tell whether this dial won adoption. A
-            # concurrent caller may already have installed a live socket.
+            previous_queue = None
+            if threading.current_thread() is getattr(self, "_rxThread", None):
+                snapshot = self._queue_send_runtime._snapshot_reconnect_queue()
+                # A direct dial can win during backoff or the snapshot. In
+                # that case the queue may already include its live sends.
+                with self._reconnect_lock:
+                    if self.socket is None:
+                        previous_queue = snapshot
+            # Only this dial's adoption result can authorize queue cleanup.
+            # A direct myConnect() call may win after the snapshot.
+            adopted_socket = None
             try:
-                self.myConnect()
+                adopted_socket = self._dial_for_reconnect()
             except ConnectionError as connect_ex:
                 logger.debug("Reconnect for %s aborted: %s", self.hostname, connect_ex)
                 connect_failed = True
@@ -704,47 +733,46 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
                 connect_failed = True
 
             if not connect_failed:
-                if self.socket is None:
+                # Keep the ownership decision and queue mutation atomic.
+                # No socket I/O or waiter callback runs under either lock.
+                with self._reconnect_lock:
+                    reconnect_socket = self.socket
+                    dropped_entries = (
+                        self._queue_send_runtime._drop_queued_entries_for_reconnect(
+                            previous_queue
+                        )
+                        if previous_queue is not None
+                        and reconnect_socket is not None
+                        and adopted_socket is reconnect_socket
+                        and not self._wantExit
+                        else []
+                    )
+                if dropped_entries:
+                    drop_reason = (
+                        f"Queued send dropped during reconnect for {self.hostname}"
+                    )
+                    notified = 0
+                    for pending_entry in dropped_entries:
+                        with contextlib.suppress(Exception):
+                            if self._notify_pending_sender_failure(
+                                pending_entry, drop_reason
+                            ):
+                                notified += 1
                     logger.warning(
-                        "myConnect() returned without setting socket for %s",
+                        "Dropped %d queued packet(s) before reconnect config on %s (notified=%d)",
+                        len(dropped_entries),
+                        self.hostname,
+                        notified,
+                    )
+                if reconnect_socket is None:
+                    logger.warning(
+                        "TCP dial returned without setting socket for %s",
                         self.hostname,
                     )
                 elif self._wantExit:
                     # close() may race while we reconnect; tear down the new socket.
-                    reconnect_sock = self.socket
-                    self._close_socket_if_current(reconnect_sock)
+                    self._close_socket_if_current(reconnect_socket)
                 else:
-                    reconnect_socket = self.socket
-                    # _start_config() can call _send_to_radio(), which drains self.queue and may
-                    # block on queue space. During reader-thread reconnect this can deadlock
-                    # because queue updates are also processed by the reader thread.
-                    if threading.current_thread() is getattr(self, "_rxThread", None):
-                        dropped = 0
-                        notified = 0
-                        drop_reason = (
-                            f"Queued send dropped during reconnect for {self.hostname}"
-                        )
-                        pending_entries: list[Any] = []
-                        with self._queue_lock:
-                            pending_queue = getattr(self, "queue", None)
-                            if isinstance(pending_queue, dict) and pending_queue:
-                                dropped = len(pending_queue)
-                                pending_entries = list(pending_queue.values())
-                                pending_queue.clear()
-                        for pending_entry in pending_entries:
-                            with contextlib.suppress(Exception):
-                                if self._notify_pending_sender_failure(
-                                    pending_entry, drop_reason
-                                ):
-                                    notified += 1
-                        if dropped > 0:
-                            logger.warning(
-                                "Dropped %d queued packet(s) before reconnect config on %s (notified=%d)",
-                                dropped,
-                                self.hostname,
-                                notified,
-                            )
-
                     try:
                         self._start_config()
                     # Keep reader thread alive on unexpected post-reconnect errors.

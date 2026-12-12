@@ -235,6 +235,59 @@ class _QueueSendRuntime:
         """Pop the next sendable queue entry while honoring queue free-space state."""
         return self._pop_for_send()
 
+    def _snapshot_reconnect_queue(
+        self,
+    ) -> dict[int, tuple[mesh_pb2.ToRadio | bool, float | None]]:
+        """Capture queue ownership before dialing, without holding a lock across I/O."""
+        with self._lock:
+            try:
+                queue = self._get_queue()
+            except AttributeError:
+                return {}
+            if not isinstance(queue, dict):
+                return {}
+            return {
+                key: (entry, self._unexpected_ack_tombstones.get(key))
+                for key, entry in queue.items()
+            }
+
+    def _drop_queued_entries_for_reconnect(
+        self, previous: dict[int, tuple[mesh_pb2.ToRadio | bool, float | None]]
+    ) -> list[mesh_pb2.ToRadio | bool]:
+        """Retire only entries still owned by the pre-dial queue.
+
+        Entries admitted after socket installation can reuse a packet ID.
+        Match by identity before touching their capacity or retry records.
+        Active claims and ACK tracking belong to the send loops. Return
+        dropped entries so the caller can notify waiters outside the lock.
+        """
+        dropped: list[mesh_pb2.ToRadio | bool] = []
+        with self._lock:
+            try:
+                queue = self._get_queue()
+            except AttributeError:
+                return dropped
+            if not isinstance(queue, dict):
+                return dropped
+            for key, (entry, tombstone) in previous.items():
+                if queue.get(key) is not entry:
+                    continue
+                if entry is False:
+                    # False is a shared singleton, not an ownership token.
+                    # Preserve a newer ACK or one needed by an active send.
+                    if (
+                        key in self._active_send_ids
+                        or self._unexpected_ack_tombstones.get(key) is not tombstone
+                    ):
+                        continue
+                del queue[key]
+                self._unexpected_ack_tombstones.pop(key, None)
+                self._forget_capacity_state_locked(key)
+                if isinstance(entry, mesh_pb2.ToRadio):
+                    self._managed_sends.pop(id(entry), None)
+                dropped.append(entry)
+        return dropped
+
     def _send_capacity_exempt_packets(
         self,
         *,
