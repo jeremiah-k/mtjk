@@ -103,6 +103,12 @@ CONFIGURE_DIRECT_SETTINGS_HEADER = (
 CONFIGURE_PREVIEW_HEADER = (
     "Dry run: previewing --configure document without writing changes."
 )
+_MIXED_REGION_URL_REFUSAL_MESSAGE = (
+    "ERROR: channel_url changes the LoRa region and cannot be combined "
+    "with config/module_config writes. Apply the other settings in a "
+    "separate --configure invocation before the region-changing URL; "
+    "no configuration writes were sent."
+)
 ALLOWED_CONFIGURE_KEYS = frozenset(
     {
         "owner",
@@ -1516,7 +1522,10 @@ def _channel_url_region_changes_device(
 
 
 def _channel_url_region_write_strands_transaction(
-    target_node: Any, channel_url: str | None
+    target_node: Any,
+    channel_url: str | None,
+    *,
+    effective_local_config: Any | None = None,
 ) -> bool:
     """Return whether a region-writing URL could strand a settings transaction.
 
@@ -1528,17 +1537,51 @@ def _channel_url_region_write_strands_transaction(
     combination is treated as unsafe (fail closed). A URL whose region
     equals the cached device region does not reconfigure the radio and may
     safely precede the transaction.
+
+    The comparison reads the device cache. A caller holding a snapshot with
+    earlier staged assignments from the same invocation passes them through
+    *effective_local_config* so the comparison sees the region the device
+    would carry once those assignments are applied.
     """
     if not channel_url:
         return False
     channel_set = _parse_channel_set(channel_url)
     if channel_set is None or not channel_set.HasField("lora_config"):
         return False
-    local_config = getattr(target_node, "localConfig", None)
+    local_config = (
+        effective_local_config
+        if effective_local_config is not None
+        else getattr(target_node, "localConfig", None)
+    )
     has_field = getattr(local_config, "HasField", None)
     if local_config is None or not callable(has_field) or not has_field("lora"):
         return True
     return bool(channel_set.lora_config.region != local_config.lora.region)
+
+
+def _refuse_mixed_region_url_writes(
+    hooks: ConfigureHooks,
+    target_node: Any,
+    channel_url: str | None,
+    *,
+    effective_local_config: Any | None = None,
+) -> None:
+    """Refuse a region-writing channel URL combined with settings writes.
+
+    setURL may reconfigure the active radio and interrupt the transport
+    before a settings transaction is sent, leaving the URL written and the
+    other requested values unsent; moving the transaction earlier is not
+    safe either, because setURL can overwrite fields the transaction just
+    committed. Both the apply and the dry-run paths call this before any
+    section loading or output so a mixed document is refused before it can
+    be partially applied or reported as applicable. The same predicate and
+    message serve both paths, and the refusal statement is true for a dry
+    run: no configuration writes were sent.
+    """
+    if _channel_url_region_write_strands_transaction(
+        target_node, channel_url, effective_local_config=effective_local_config
+    ):
+        _terminate_cli(hooks.cli_exit, _MIXED_REGION_URL_REFUSAL_MESSAGE)
 
 
 def _report_configure_result(
@@ -1775,23 +1818,12 @@ def _execute_configure_plan(
         Named lifecycle flags describing requests sent by the execution.
     """
     prepared = plan.prepared
-    if plan.has_config_writes and _channel_url_region_write_strands_transaction(
-        target_node, prepared.direct_values.channel_url
-    ):
-        # setURL may reconfigure the active radio and interrupt the transport
-        # before the remaining settings transaction is sent, leaving the URL
-        # written and the other requested values unsent; moving the
-        # transaction earlier is not safe either, because setURL can
-        # overwrite fields the transaction just committed. Refuse the mixed
-        # document before any write instead of partially applying it.
-        _terminate_cli(
-            hooks.cli_exit,
-            "ERROR: channel_url changes the LoRa region and cannot be combined "
-            "with config/module_config writes. Apply the other settings in a "
-            "separate --configure invocation before the region-changing URL; "
-            "no configuration writes were sent.",
-        )
     if plan.has_config_writes:
+        # Refuse the mixed document before any write or section read instead
+        # of partially applying it.
+        _refuse_mixed_region_url_writes(
+            hooks, target_node, prepared.direct_values.channel_url
+        )
         ensure_config_sections_loaded(
             target_node,
             _requested_configure_section_fields(target_node, prepared),
@@ -2029,6 +2061,11 @@ def _preview_direct_configuration(
         lat, lon, alt = values.location
         if values.altitude_specified:
             hooks.cli_print(f"Would fix altitude at {alt} meters")
+        else:
+            # The apply path sends this same zero altitude for a
+            # two-coordinate document, so the preview shows it labeled as
+            # the implicit default instead of hiding it.
+            hooks.cli_print(f"Would fix altitude at {alt} meters (implicit default)")
         hooks.cli_print(f"Would fix latitude at {lat} degrees")
         hooks.cli_print(f"Would fix longitude at {lon} degrees")
         hooks.cli_print("Would set device position")
@@ -2165,6 +2202,20 @@ def _preview_configure_command(
     prepared = plan.prepared
 
     if plan.has_config_writes:
+        # The dry run reports the plan the device would receive, so a mixed
+        # region document is refused here exactly as the apply path refuses
+        # it: before section loading and before any output. A snapshot from
+        # an earlier --set preview carries that operation's staged
+        # assignments, and the region comparison reads them the way the
+        # apply path would see the device after the real --set writes.
+        _refuse_mixed_region_url_writes(
+            hooks,
+            target_node,
+            prepared.direct_values.channel_url,
+            effective_local_config=(
+                None if snapshot is None else snapshot.local_config
+            ),
+        )
         ensure_config_sections_loaded(
             target_node,
             _requested_configure_section_fields(target_node, prepared),
