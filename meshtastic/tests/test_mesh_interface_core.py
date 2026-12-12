@@ -1267,7 +1267,7 @@ def test_recorder_ignores_publications_from_other_interfaces(
 
         # A stale established event from an earlier test's interface, the
         # way the publishing worker would deliver it.
-        mesh_interface_module.pub.sendMessage(
+        mesh_interface_module.pub.sendMessage(  # type: ignore[attr-defined]
             "meshtastic.connection.established", interface=object()
         )
         assert topics == []
