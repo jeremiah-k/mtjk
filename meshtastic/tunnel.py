@@ -1,18 +1,15 @@
 """Code for IP tunnel over a mesh.
 
-# The tunnel uses the in-tree LinuxTunDevice adapter (meshtastic/tunnel_device.py),
-# which replaced the abandoned PyTap2 dependency.
-# run the tunnel with root/sudo, or via a launcher granting CAP_NET_ADMIN only
-# to the tunnel process -- do not setcap the shared Python interpreter
-# sudo ip link delete mesh0
-# sudo bin/run.sh --port /dev/ttyUSB0 --setch-shortfast
-# sudo bin/run.sh --port /dev/ttyUSB0 --tunnel --debug
-# ssh -Y root@192.168.10.151 (or dietpi), default password p
-# ncat -e /bin/cat -k -u -l 1235
-# ncat -u 10.115.64.152 1235
-# ping -c 1 -W 20 10.115.64.152
-# ping -i 30 -W 30 10.115.64.152
+This module implements an IP-over-mesh tunnel: a Linux TUN device that
+forwards IP packets between the host network stack and the mesh. One
+tunnel is active per process.
 
+Creating the TUN device requires elevated privileges: run the tunnel
+with root/sudo, or via a launcher granting CAP_NET_ADMIN only to the
+tunnel process -- do not setcap the shared Python interpreter.
+
+See docs/guides/mesh-tunnel.md for entry points, host requirements,
+addressing, and shutdown behavior.
 """
 
 import logging

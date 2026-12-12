@@ -15,6 +15,7 @@ These guides describe the interfaces and maintenance practices of `mtjk`, a main
 - [Firmware region presets](guides/region-presets.md) — advertised region/preset capabilities and conservative validation.
 - [Interface proxy (experimental)](guides/interface-proxy.md) — raw-link exposure over TCP, a POSIX PTY, or experimental BLE GATT.
 - [Local transport selection](guides/transport-selection.md) — choose a Bluetooth controller, a local network interface, or a WebSocket PhoneAPI endpoint.
+- [IP tunnel over the mesh](guides/mesh-tunnel.md) — Linux TUN bridge between the mesh and the host network stack, with entry points and privileges.
 - [Observe packet delivery](guides/send-outcomes.md) — `sendTextWithOutcome()` and `sendDataWithOutcome()` results, relay and recipient observations.
 - [Add a remote contact](guides/remote-contacts.md) — `addContactAndFavorite()` on a remote admin node and its two-step result.
 - [Capture the local display](guides/display-snapshots.md) — `requestDisplaySnapshot()` and the snapshot pixel and palette encodings.
