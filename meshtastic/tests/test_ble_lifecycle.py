@@ -10,11 +10,13 @@ import threading
 import time
 from collections.abc import Callable, Generator
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from meshtastic.interfaces.ble.coordination import ThreadLike
+from meshtastic.interfaces.ble.lifecycle_decisions import _ReceiveThreadProbe
 from meshtastic.interfaces.ble.lifecycle_primitives import (
     CLIENT_MISSING_CONNECTED_MSG,
     STATE_MANAGER_MISSING_CONNECTED_MSG,
@@ -44,6 +46,12 @@ from ._ble_runtime_fakes import (
 
 # pylint: disable=too-many-lines
 
+_RECEIVE_GATE_TIMEOUT_SECONDS: float = 5.0
+_RECEIVE_MODIFIER_JOIN_TIMEOUT_SECONDS: float = 5.0
+_STALE_RECEIVE_THREAD_IDENT: int = 2_144_000_101
+_REPLACEMENT_RECEIVE_THREAD_IDENT: int = 2_144_000_102
+_STAGED_RECEIVE_THREAD_IDENT: int = 2_144_000_103
+
 
 class _ImmediateThread:
     """Run thread targets inline for deterministic unit tests."""
@@ -53,6 +61,34 @@ class _ImmediateThread:
 
     def start(self) -> None:
         self._target()
+
+
+class _ReceiveThreadDouble:
+    """Receive-thread double with a fixed ident and controlled liveness.
+
+    Standalone thread-like double for liveness probes: instances never start
+    a real thread and are handed to coordinator seams via `ThreadLike` casts.
+    """
+
+    def __init__(self, *, ident: int, name: str, alive: bool) -> None:
+        """Create the double with its fixed identity and initial liveness.
+
+        Parameters
+        ----------
+        ident : int
+            Fixed thread identifier reported to liveness probes.
+        name : str
+            Human-readable thread name.
+        alive : bool
+            Liveness reported by `is_alive`.
+        """
+        self.name = name
+        self.ident = ident
+        self._alive = alive
+
+    def is_alive(self) -> bool:
+        """Report the controlled liveness flag."""
+        return self._alive
 
 
 @pytest.mark.unit
@@ -1993,35 +2029,96 @@ class TestBLEReceiveLifecycleCoordinatorConcurrent:
             time.sleep(0.01)
 
     def test_concurrent_thread_changes_during_check(
-        self, coordinator: BLEReceiveLifecycleCoordinator, mock_iface: MagicMock
+        self,
+        coordinator: BLEReceiveLifecycleCoordinator,
+        mock_iface: MagicMock,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """Test _check_receive_start_conditions handles concurrent thread changes."""
-        original_thread = MagicMock()
-        mock_iface._receiveThread = original_thread
+        """Pin the receive owner replacement observed during a paused probe.
 
-        # Simulate concurrent modification during check
-        def modify_thread() -> None:
-            time.sleep(0.01)
-            with mock_iface._state_lock:
-                mock_iface._receiveThread = MagicMock()
-
-        modifier = threading.Thread(target=modify_thread)
-        modifier.start()
-
-        def create_thread(**_kwargs: Any) -> MagicMock:
-            _ = create_thread
-            time.sleep(0.02)  # Allow modifier to run
-            return MagicMock()
-
-        _thread, _recovery = coordinator._check_receive_start_conditions(
-            name="test",
-            reset_recovery=True,
-            create_runtime_thread=create_thread,
+        The liveness probe pauses right after the first snapshot while a
+        worker replaces the receive-thread owner under the session lock, then
+        releases the probe. The stale snapshot must be discarded: no thread is
+        staged or published and the replacement owner survives as the
+        session's receive thread.
+        """
+        stale_thread = _ReceiveThreadDouble(
+            ident=_STALE_RECEIVE_THREAD_IDENT,
+            name="receive-stale",
+            alive=False,
         )
+        replacement_thread = _ReceiveThreadDouble(
+            ident=_REPLACEMENT_RECEIVE_THREAD_IDENT,
+            name="receive-replacement",
+            alive=True,
+        )
+        mock_iface._receiveThread = stale_thread
 
-        modifier.join(timeout=0.5)
-        # Should handle the race condition gracefully
-        assert True
+        probe_gate_reached = threading.Event()
+        probe_release = threading.Event()
+        replacement_installed = threading.Event()
+        created_threads: list[_ReceiveThreadDouble] = []
+        modifier_errors: list[Exception] = []
+
+        real_probe = coordinator._probe_receive_thread
+
+        def _gated_probe(existing: ThreadLike | None) -> _ReceiveThreadProbe:
+            """Pause the probe after its snapshot until the gate is released."""
+            probe_gate_reached.set()
+            if not probe_release.wait(timeout=_RECEIVE_GATE_TIMEOUT_SECONDS):
+                raise AssertionError("probe gate was never released")
+            return real_probe(existing)
+
+        def _create_thread(**_kwargs: Any) -> ThreadLike:
+            """Record every staged thread so stale staging can be detected."""
+            staged = _ReceiveThreadDouble(
+                ident=_STAGED_RECEIVE_THREAD_IDENT,
+                name="receive-staged",
+                alive=False,
+            )
+            created_threads.append(staged)
+            return cast(ThreadLike, staged)
+
+        monkeypatch.setattr(coordinator, "_probe_receive_thread", _gated_probe)
+
+        def _replace_owner() -> None:
+            """Replace the receive owner under the lock, then release the probe."""
+            try:
+                if not probe_gate_reached.wait(timeout=_RECEIVE_GATE_TIMEOUT_SECONDS):
+                    modifier_errors.append(
+                        AssertionError("probe gate was never reached")
+                    )
+                    return
+                with mock_iface._state_lock:
+                    mock_iface._receiveThread = replacement_thread
+                replacement_installed.set()
+                probe_release.set()
+            except Exception as error:  # noqa: BLE001 - surfaced on the test thread
+                modifier_errors.append(error)
+
+        modifier = threading.Thread(target=_replace_owner, name="receive-owner-swap")
+        modifier.start()
+        try:
+            result = coordinator._check_receive_start_conditions(
+                name="test",
+                reset_recovery=True,
+                create_runtime_thread=_create_thread,
+            )
+
+            modifier.join(timeout=_RECEIVE_MODIFIER_JOIN_TIMEOUT_SECONDS)
+            # Every synchronization point must be reached, not merely waited on.
+            assert not modifier.is_alive(), "owner-replacement worker did not exit"
+            assert not modifier_errors, f"modifier raised: {modifier_errors!r}"
+            assert probe_gate_reached.is_set()
+            assert replacement_installed.is_set()
+
+            assert result == (None, None)
+            assert created_threads == []
+            with mock_iface._state_lock:
+                assert mock_iface._receiveThread is replacement_thread
+        finally:
+            probe_release.set()
+            modifier.join(timeout=_RECEIVE_MODIFIER_JOIN_TIMEOUT_SECONDS)
 
     def test_concurrent_existing_becomes_active(
         self, coordinator: BLEReceiveLifecycleCoordinator, mock_iface: MagicMock

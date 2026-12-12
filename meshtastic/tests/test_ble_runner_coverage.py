@@ -18,11 +18,21 @@ import pytest
 from bleak.exc import BleakDBusError
 
 from meshtastic.interfaces.ble import runner as _runner_module
-from meshtastic.interfaces.ble.constants import BLECLIENT_ERROR_LOOP_NOT_AVAILABLE
+from meshtastic.interfaces.ble.constants import (
+    BLECLIENT_ERROR_LOOP_NOT_AVAILABLE,
+    BLEConfig,
+)
 from meshtastic.interfaces.ble.runner import (
     BLECoroutineRunner,
     get_zombie_runner_count,
 )
+
+_WORKER_START_TIMEOUT_SECONDS: float = 5.0
+_WORKER_RELEASE_TIMEOUT_SECONDS: float = 5.0
+_WORKER_JOIN_TIMEOUT_SECONDS: float = 10.0
+_RUNNER_PROBE_TIMEOUT_SECONDS: float = 5.0
+_WARMUP_RESULT: str = "warm"
+_RESTART_PROBE_RESULT: str = "restarted"
 
 
 @pytest.fixture(autouse=True)
@@ -1087,37 +1097,107 @@ class TestBLECoroutineRunnerConcurrency:
     def test_concurrent_stop_and_start(
         self, fresh_runner: BLECoroutineRunner
     ) -> None:  # noqa: F811
-        """Test concurrent stop and start operations."""
+        """Check concurrent stop and restart workers report explicit outcomes.
 
-        async def simple_coro() -> str:
-            return "done"
+        Both workers must reach the release gate and exit, the stop worker
+        must complete a clean shutdown within the runner shutdown timeout,
+        the restart worker must return a documented result without raising,
+        and a restarted runner must accept new work. A hung worker, a
+        suppressed worker exception, or a leftover runner thread fails the
+        test instead of passing silently.
+        """
 
-        # Start the runner
-        future = fresh_runner._run_coroutine_threadsafe(simple_coro())
-        future.result(timeout=2.0)
+        async def _warmup() -> str:
+            """Confirm the runner loop is ready before the race."""
+            return _WARMUP_RESULT
 
-        def stop_runner() -> None:
-            fresh_runner._stop(timeout=1.0)
+        future = fresh_runner._run_coroutine_threadsafe(_warmup())
+        assert future.result(timeout=_RUNNER_PROBE_TIMEOUT_SECONDS) == _WARMUP_RESULT
 
-        def start_runner() -> None:
+        stop_entered = threading.Event()
+        restart_entered = threading.Event()
+        release_gate = threading.Event()
+        stop_outcomes: list[bool] = []
+        restart_outcomes: list[bool] = []
+        worker_errors: list[Exception] = []
+
+        def _note_gate_timeout(worker_name: str) -> None:
+            """Record a worker that never observed the release gate."""
+            worker_errors.append(
+                AssertionError(f"{worker_name} worker was never released")
+            )
+
+        def _stop_worker() -> None:
+            """Stop the runner once the release gate opens."""
+            stop_entered.set()
             try:
-                fresh_runner._restart()
-            except Exception:
-                pass
+                if not release_gate.wait(timeout=_WORKER_RELEASE_TIMEOUT_SECONDS):
+                    _note_gate_timeout("stop")
+                    return
+                stop_outcomes.append(
+                    fresh_runner._stop(
+                        timeout=BLEConfig.RUNNER_SHUTDOWN_TIMEOUT_SECONDS
+                    )
+                )
+            except Exception as error:  # noqa: BLE001 - surfaced on the test thread
+                worker_errors.append(error)
 
-        # Run stop and start concurrently
-        threads = [
-            threading.Thread(target=stop_runner),
-            threading.Thread(target=start_runner),
-        ]
+        def _restart_worker() -> None:
+            """Restart the runner once the release gate opens."""
+            restart_entered.set()
+            try:
+                if not release_gate.wait(timeout=_WORKER_RELEASE_TIMEOUT_SECONDS):
+                    _note_gate_timeout("restart")
+                    return
+                restart_outcomes.append(fresh_runner._restart())
+            except Exception as error:  # noqa: BLE001 - surfaced on the test thread
+                worker_errors.append(error)
 
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join(timeout=5.0)
+        async def _probe() -> str:
+            """Return the readiness probe result for a restarted runner."""
+            return _RESTART_PROBE_RESULT
 
-        # Should not raise or deadlock
-        assert True
+        stop_thread = threading.Thread(target=_stop_worker, name="ble-runner-stop")
+        restart_thread = threading.Thread(
+            target=_restart_worker, name="ble-runner-restart"
+        )
+        try:
+            stop_thread.start()
+            restart_thread.start()
+            # Every synchronization point must be reached, not merely waited on.
+            assert stop_entered.wait(timeout=_WORKER_START_TIMEOUT_SECONDS)
+            assert restart_entered.wait(timeout=_WORKER_START_TIMEOUT_SECONDS)
+            release_gate.set()
+
+            stop_thread.join(timeout=_WORKER_JOIN_TIMEOUT_SECONDS)
+            restart_thread.join(timeout=_WORKER_JOIN_TIMEOUT_SECONDS)
+            assert not stop_thread.is_alive(), "stop worker did not exit"
+            assert not restart_thread.is_alive(), "restart worker did not exit"
+            assert not worker_errors, f"workers raised: {worker_errors!r}"
+
+            # A healthy runner always shuts down within the documented timeout.
+            assert stop_outcomes == [True]
+            # The restart worker may find the runner still running (False) or
+            # bring it back (True); both are documented return states.
+            assert restart_outcomes in ([True], [False])
+
+            if restart_outcomes == [True]:
+                probe_future = fresh_runner._run_coroutine_threadsafe(_probe())
+                assert (
+                    probe_future.result(timeout=_RUNNER_PROBE_TIMEOUT_SECONDS)
+                    == _RESTART_PROBE_RESULT
+                )
+
+            # Teardown: neither worker nor runner thread may outlive the test.
+            assert fresh_runner._stop(timeout=BLEConfig.RUNNER_SHUTDOWN_TIMEOUT_SECONDS)
+            assert fresh_runner._thread is None
+            assert fresh_runner._loop is None
+        finally:
+            release_gate.set()
+            stop_thread.join(timeout=_WORKER_JOIN_TIMEOUT_SECONDS)
+            restart_thread.join(timeout=_WORKER_JOIN_TIMEOUT_SECONDS)
+            # Fallback cleanup for failure paths so the fixture stays healthy.
+            fresh_runner._stop(timeout=BLEConfig.RUNNER_SHUTDOWN_TIMEOUT_SECONDS)
 
     def test_coroutine_submission_during_stop(
         self,
