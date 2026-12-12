@@ -650,11 +650,11 @@ def test_core_light_assertion_checks_every_analysis_distribution(
         analysis_extra_deps=(
             "dash",
             "dash-bootstrap-components",
+            "numpy",
             "parse",
             "platformdirs",
             "plotly",
             "pandas",
-            "pandas-stubs",
             "pyarrow",
         ),
     )
