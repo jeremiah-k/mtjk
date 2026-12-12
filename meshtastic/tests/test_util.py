@@ -21,6 +21,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 import meshtastic.util as util_module
+from meshtastic._port_discovery import _describe_ports
 from meshtastic.protobuf import config_pb2, mesh_pb2
 from meshtastic.supported_device import (
     SupportedDevice,
@@ -346,6 +347,102 @@ def test_findPorts_when_none_found(patch_comports: MagicMock) -> None:
     """Test findPorts()."""
     assert not findPorts()
     patch_comports.assert_called()
+
+
+@pytest.mark.unit
+@patch("meshtastic._port_discovery._linux_by_id_aliases")
+@patch("serial.tools.list_ports.comports")
+def test_describe_ports_groups_identifiers_per_device(
+    patch_comports: MagicMock, patch_aliases: MagicMock
+) -> None:
+    """Each detected port collects its canonical device, aliases, and USB identity."""
+    patch_aliases.return_value = {
+        "/dev/ttyUSB0": "/dev/serial/by-id/usb-RAK",
+        "/dev/ttyUSB1": "/dev/serial/by-id/usb-T1000",
+    }
+    patch_comports.return_value = [
+        SimpleNamespace(
+            device="/dev/ttyUSB0",
+            description="RAKwireless WisCore RAK4631 Board",
+            serial_number="DE878BED061287C3",
+            vid=0x1A86,
+            pid=0x0023,
+        ),
+        SimpleNamespace(
+            device="/dev/ttyUSB1",
+            description="Seeed Studio T1000-E-BOOT",
+            serial_number="CB3D886FC9EA2162",
+            vid=0x2886,
+            pid=0x0054,
+        ),
+    ]
+    details = _describe_ports(
+        ["/dev/serial/by-id/usb-RAK", "/dev/serial/by-id/usb-T1000"]
+    )
+
+    assert [detail.name for detail in details] == [
+        "/dev/serial/by-id/usb-RAK",
+        "/dev/serial/by-id/usb-T1000",
+    ]
+    assert [detail.device for detail in details] == ["/dev/ttyUSB0", "/dev/ttyUSB1"]
+    assert [detail.description for detail in details] == [
+        "RAKwireless WisCore RAK4631 Board",
+        "Seeed Studio T1000-E-BOOT",
+    ]
+    assert [detail.serial_number for detail in details] == [
+        "DE878BED061287C3",
+        "CB3D886FC9EA2162",
+    ]
+    assert [detail.usb_ids for detail in details] == ["1A86:0023", "2886:0054"]
+    assert details[0].aliases == ()
+    assert details[1].aliases == ()
+
+
+@pytest.mark.unit
+@patch("meshtastic._port_discovery._linux_by_id_aliases")
+@patch("serial.tools.list_ports.comports")
+def test_describe_ports_collects_siblings_and_drops_uninformative_fields(
+    patch_comports: MagicMock, patch_aliases: MagicMock
+) -> None:
+    """Sparse comports entries and placeholder descriptions degrade to None."""
+    patch_aliases.return_value = {
+        "/dev/ttyUSB4": "/dev/serial/by-id/usb-RAK",
+    }
+    patch_comports.return_value = [
+        SimpleNamespace(
+            device="/dev/ttyUSB4",
+            description="n/a",
+            serial_number=None,
+            vid=0x1A86,
+            pid=0x0023,
+        )
+    ]
+
+    (detail,) = _describe_ports(["/dev/ttyUSB4"])
+
+    assert detail.name == "/dev/ttyUSB4"
+    assert detail.device == "/dev/ttyUSB4"
+    assert detail.description is None
+    assert detail.serial_number is None
+    assert detail.usb_ids == "1A86:0023"
+    assert detail.aliases == ("/dev/serial/by-id/usb-RAK",)
+
+
+@pytest.mark.unit
+@patch("meshtastic._port_discovery._linux_by_id_aliases", return_value={})
+@patch("serial.tools.list_ports.comports", return_value=[])
+def test_describe_ports_reports_the_bare_path_when_nothing_is_known(
+    patch_comports: MagicMock, patch_aliases: MagicMock
+) -> None:
+    """Ports the OS knows nothing about still render with their path."""
+    (detail,) = _describe_ports(["/dev/ttyUSBfake1"])
+
+    assert detail.name == "/dev/ttyUSBfake1"
+    assert detail.device == "/dev/ttyUSBfake1"
+    assert detail.aliases == ()
+    assert detail.description is None
+    assert detail.serial_number is None
+    assert detail.usb_ids is None
 
 
 @pytest.mark.unitslow
