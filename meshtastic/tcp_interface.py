@@ -733,8 +733,37 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
                 connect_failed = True
 
             if not connect_failed:
+                # Keep the ownership decision and queue mutation atomic.
+                # No socket I/O or waiter callback runs under either lock.
                 with self._reconnect_lock:
                     reconnect_socket = self.socket
+                    dropped_entries = (
+                        self._queue_send_runtime._drop_queued_entries_for_reconnect(
+                            previous_queue
+                        )
+                        if previous_queue is not None
+                        and reconnect_socket is not None
+                        and adopted_socket is reconnect_socket
+                        and not self._wantExit
+                        else []
+                    )
+                if dropped_entries:
+                    drop_reason = (
+                        f"Queued send dropped during reconnect for {self.hostname}"
+                    )
+                    notified = 0
+                    for pending_entry in dropped_entries:
+                        with contextlib.suppress(Exception):
+                            if self._notify_pending_sender_failure(
+                                pending_entry, drop_reason
+                            ):
+                                notified += 1
+                    logger.warning(
+                        "Dropped %d queued packet(s) before reconnect config on %s (notified=%d)",
+                        len(dropped_entries),
+                        self.hostname,
+                        notified,
+                    )
                 if reconnect_socket is None:
                     logger.warning(
                         "TCP dial returned without setting socket for %s",
@@ -744,35 +773,6 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
                     # close() may race while we reconnect; tear down the new socket.
                     self._close_socket_if_current(reconnect_socket)
                 else:
-                    # A reader that lost adoption must not retire the winning
-                    # socket's queue. Identity also fences a subsequent handoff.
-                    if (
-                        previous_queue is not None
-                        and adopted_socket is reconnect_socket
-                    ):
-                        drop_reason = (
-                            f"Queued send dropped during reconnect for {self.hostname}"
-                        )
-                        dropped_entries = (
-                            self._queue_send_runtime._drop_queued_entries_for_reconnect(
-                                previous_queue
-                            )
-                        )
-                        notified = 0
-                        for pending_entry in dropped_entries:
-                            with contextlib.suppress(Exception):
-                                if self._notify_pending_sender_failure(
-                                    pending_entry, drop_reason
-                                ):
-                                    notified += 1
-                        if dropped_entries:
-                            logger.warning(
-                                "Dropped %d queued packet(s) before reconnect config on %s (notified=%d)",
-                                len(dropped_entries),
-                                self.hostname,
-                                notified,
-                            )
-
                     try:
                         self._start_config()
                     # Keep reader thread alive on unexpected post-reconnect errors.

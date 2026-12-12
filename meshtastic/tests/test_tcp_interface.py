@@ -721,6 +721,7 @@ class _GatedQueueDropWaiter:
         self.probe_finished = threading.Event()
         self.queue_len_during_notify: int | None = None
         self.probe_lock_acquired: bool | None = None
+        self.transport_lock_acquired: bool | None = None
         self.probe_finished_during_notify: bool | None = None
         self._iface = iface
 
@@ -740,6 +741,11 @@ class _GatedQueueDropWaiter:
         self.probe_lock_acquired = acquired
         if acquired:
             self._iface._queue_lock.release()
+        self.transport_lock_acquired = self._iface._reconnect_lock.acquire(
+            blocking=False
+        )
+        if self.transport_lock_acquired:
+            self._iface._reconnect_lock.release()
         self.probe_finished.set()
 
 
@@ -948,6 +954,7 @@ def test_reader_reconnect_notifies_waiters_without_holding_queue_lock() -> None:
 
         assert waiter.probe_finished_during_notify is True
         assert waiter.probe_lock_acquired is True
+        assert waiter.transport_lock_acquired is True
         assert waiter.queue_len_during_notify == 0
         assert len(waiter.errors) == 1
         assert isinstance(waiter.errors[0], ConnectionError)
@@ -1509,5 +1516,41 @@ def test_reconnect_uses_custom_dial_without_assuming_queue_ownership() -> None:
         configure.assert_called_once()
         assert iface.socket is tunnel
         assert iface.queue[packet.packet.id] is packet
+    finally:
+        iface.close()
+
+
+@pytest.mark.unit
+def test_reader_reconnect_keeps_socket_owner_until_queue_retirement() -> None:
+    """A competing dial must not install its socket between check and drop."""
+    iface = TCPInterface("localhost", noProto=True, connectNow=False)
+    iface._rxThread = threading.current_thread()
+    runtime = iface._queue_send_runtime
+    drop = runtime._drop_queued_entries_for_reconnect
+    acquired: list[bool] = []
+
+    def probe() -> None:
+        acquired.append(iface._reconnect_lock.acquire(blocking=False))
+        if acquired[-1]:
+            iface._reconnect_lock.release()
+
+    def check_ownership(
+        entries: dict[int, tuple[mesh_pb2.ToRadio | bool, float | None]],
+    ) -> list[mesh_pb2.ToRadio | bool]:
+        worker = threading.Thread(target=probe, daemon=True)
+        worker.start()
+        worker.join(_GATE_TIMEOUT_SECONDS)
+        assert not worker.is_alive()
+        return drop(entries)
+
+    try:
+        packet = _reconnect_to_radio(_RECONNECT_QUEUED_PACKET_ID)
+        iface.queue[packet.packet.id] = packet
+        with patch.object(
+            runtime, "_drop_queued_entries_for_reconnect", side_effect=check_ownership
+        ):
+            assert _reconnect_on_reader_thread(iface)
+        assert acquired == [False]
+        assert not iface.queue
     finally:
         iface.close()
