@@ -647,6 +647,9 @@ class MeshInterface:  # pylint: disable=R0902
                 # transport bound by a later reconnect.
                 retired_generation = self._connection_generation
                 self._connection_generation += 1
+                # A cancelled timer may already be runnable. Retire its
+                # schedule even if a later connect clears the closing flag.
+                self._heartbeat_session += 1
                 timer = self.heartbeatTimer
                 self.heartbeatTimer = None
             if hasattr(self, "_delivery_runtime"):

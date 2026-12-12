@@ -472,6 +472,28 @@ def test_heartbeat_callback_does_not_reschedule_after_close(
 
 @pytest.mark.unit
 @pytest.mark.usefixtures("reset_mt_config")
+def test_heartbeat_callback_stays_retired_after_reopen(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_timer_cls: type["FakeTimer"],
+) -> None:
+    """Clearing the closing flag must not resurrect a cancelled schedule."""
+    with MeshInterface(noProto=True) as iface:
+        sends: list[int] = []
+        monkeypatch.setattr(iface, "sendHeartbeat", lambda: sends.append(1))
+        iface._start_heartbeat()
+        old_timer = fake_timer_cls.created[0]
+
+        iface.close()
+        iface._prepare_for_connect()
+        old_timer.function()
+
+        assert sends == [1]
+        assert len(fake_timer_cls.created) == 1
+        assert iface.heartbeatTimer is None
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
 def test_close_waits_for_inflight_heartbeat_send(
     monkeypatch: pytest.MonkeyPatch,
     fake_timer_cls: type["FakeTimer"],
