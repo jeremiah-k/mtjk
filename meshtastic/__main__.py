@@ -15,7 +15,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from types import FrameType, ModuleType
-from typing import IO, Any, NoReturn
+from typing import IO, Any, NoReturn, TypeGuard
 
 from google.protobuf.json_format import MessageToDict
 from pubsub import pub
@@ -50,6 +50,7 @@ from meshtastic._branding import (
 # pylint: disable=unused-import
 from meshtastic._core_constants import BROADCAST_ADDR  # noqa: F401
 from meshtastic._core_constants import LOCAL_ADDR  # noqa: F401
+from meshtastic._core_constants import BROADCAST_NUM
 from meshtastic.cli.context import ActionOutcome, CliContext
 
 # COMPAT_STABLE_SHIM: Preserve legacy imports from meshtastic.cli.parser.
@@ -600,6 +601,45 @@ def onReceive(packet: dict[str, Any], interface: MeshInterface) -> None:
     _on_receive_with_sink(packet, interface)
 
 
+# Prefix shared by every generated reply so this handler and any peer's
+# --reply echo guard recognize and drop auto-reply echoes.
+_REPLY_ECHO_PREFIX = "got msg '"
+# Fixed, content-free acknowledgment sent for messages addressed to this node.
+# It starts with _REPLY_ECHO_PREFIX, so neither this handler nor a peer's echo
+# guard answers an acknowledgment with another reply.
+_DIRECT_MESSAGE_ACK_TEXT = "got msg 'ack'"
+
+
+def _is_node_number(value: object) -> TypeGuard[int]:
+    """Report whether a packet routing field is a plain integer node number.
+
+    Booleans are ``int`` subclasses in Python but never valid node numbers,
+    so they are rejected explicitly.
+    """
+    return (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and 0 <= value <= BROADCAST_NUM
+    )
+
+
+# Node numbers reserved for future protocol use never identify a peer. The
+# protobuf schema reserves 0 through 3 alongside the broadcast number.
+_RESERVED_NODE_NUM_MAX = 3
+
+
+def _is_replyable_sender(value: object) -> TypeGuard[int]:
+    """Report whether a packet source can receive a directed reply.
+
+    Booleans are ``int`` subclasses but never valid node numbers. The
+    broadcast number, the reserved low node numbers, and negative values
+    never identify a single reachable peer.
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
+        return False
+    return _RESERVED_NODE_NUM_MAX < value < BROADCAST_NUM
+
+
 def _on_receive_with_sink(
     packet: dict[str, Any],
     interface: MeshInterface,
@@ -633,19 +673,50 @@ def _on_receive_with_sink(
         if d is not None and args and args.reply:
             msg = d.get("text")
             if msg:
-                # Prevent infinite loop: ignore own messages and auto-reply echoes
-                if (
-                    interface.myInfo
-                    and packet.get("from") == interface.myInfo.my_node_num
-                ):
+                myInfo = interface.myInfo
+                if myInfo is None:
+                    logger.debug(
+                        "Suppressing --reply: local node identity is unavailable"
+                    )
                     return
-                if msg.startswith("got msg '"):
+                # Prevent infinite loop: ignore own messages and auto-reply echoes
+                if packet.get("from") == myInfo.my_node_num:
+                    return
+                if msg.startswith(_REPLY_ECHO_PREFIX):
                     return
                 rxChannel = packet.get("channel", 0)
                 targetChannel = (
                     int(args.ch_index) if args.ch_index is not None else None
                 )
-                if targetChannel is None or rxChannel == targetChannel:
+                if targetChannel is not None and rxChannel != targetChannel:
+                    cli_print(
+                        f"Ignored message on channel {rxChannel} (waiting for channel {targetChannel})"
+                    )
+                    return
+                toNum = packet.get("to")
+                fromNum = packet.get("from")
+                if not _is_node_number(toNum):
+                    logger.debug(
+                        "Suppressing --reply: packet destination is not a node number"
+                    )
+                    return
+                if not _is_replyable_sender(fromNum):
+                    logger.debug(
+                        "Suppressing --reply: packet source is not a replyable node number"
+                    )
+                    return
+                if toNum == myInfo.my_node_num:
+                    cli_print(f"message: {msg}")
+                    cli_print(
+                        f"Received direct message on channel {rxChannel}. "
+                        f"Sending acknowledgment to {fromNum}"
+                    )
+                    interface.sendText(
+                        _DIRECT_MESSAGE_ACK_TEXT,
+                        destinationId=fromNum,
+                        channelIndex=rxChannel,
+                    )
+                elif toNum == BROADCAST_NUM:
                     rxSnr = packet.get("rxSnr", "unknown")
                     hopLimit = packet.get("hopLimit", "unknown")
                     cli_print(f"message: {msg}")
@@ -655,8 +726,8 @@ def _on_receive_with_sink(
                     cli_print(f"Received channel {rxChannel}. Sending reply: {reply}")
                     interface.sendText(reply, channelIndex=rxChannel)
                 else:
-                    cli_print(
-                        f"Ignored message on channel {rxChannel} (waiting for channel {targetChannel})"
+                    logger.debug(
+                        "Suppressing --reply: packet is addressed to another node"
                     )
 
     except Exception as ex:
