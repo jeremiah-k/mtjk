@@ -26,6 +26,7 @@ from typing import Any, NoReturn
 from google.protobuf.descriptor import FieldDescriptor
 from google.protobuf.message import Message
 
+from meshtastic._descriptor import is_repeated_field as _is_repeated_field
 from meshtastic._interface_errors import MeshInterfaceError
 from meshtastic.protobuf import nanopb_pb2
 from meshtastic.schema_metadata import _get_field_limits
@@ -122,11 +123,13 @@ def _check_integer_width(
         # from nanopb int_size here.
         return
 
-    elements = value if field.is_repeated else [value]
+    elements = value if _is_repeated_field(field) else [value]
     for index, element in enumerate(elements):
         if minimum <= element <= maximum:
             continue
-        element_path = f"{field_path}[{index}]" if field.is_repeated else field_path
+        element_path = (
+            f"{field_path}[{index}]" if _is_repeated_field(field) else field_path
+        )
         _reject(
             context,
             f"field '{element_path}' has value {element}, exceeding the firmware "
@@ -171,9 +174,11 @@ def _check_field_limits(
 
     if field.type == _STRING:
         usable_size = max_size - 1
-        elements = value if field.is_repeated else [value]
+        elements = value if _is_repeated_field(field) else [value]
         for index, element in enumerate(elements):
-            element_path = f"{field_path}[{index}]" if field.is_repeated else field_path
+            element_path = (
+                f"{field_path}[{index}]" if _is_repeated_field(field) else field_path
+            )
             _check_string_element(
                 element,
                 usable_size=usable_size,
@@ -182,10 +187,12 @@ def _check_field_limits(
                 context=context,
             )
     elif field.type == _BYTES:
-        byte_values = value if field.is_repeated else [value]
+        byte_values = value if _is_repeated_field(field) else [value]
         fixed_length = _is_fixed_length_bytes(field)
         for index, byte_value in enumerate(byte_values):
-            element_path = f"{field_path}[{index}]" if field.is_repeated else field_path
+            element_path = (
+                f"{field_path}[{index}]" if _is_repeated_field(field) else field_path
+            )
             if fixed_length and len(byte_value) != max_size:
                 _reject(
                     context,
@@ -254,7 +261,7 @@ def _validate_message_fields(
                 # Python map containers iterate keys rather than the synthetic
                 # protobuf entry messages exposed by the field descriptor.
                 _validate_map_entries(field, value, context=context, path=path)
-            elif field.is_repeated:
+            elif _is_repeated_field(field):
                 field_path = ".".join((*path, field.name))
                 # Repeated message fields still enforce nanopb max_count
                 # even though their elements need recursive traversal.

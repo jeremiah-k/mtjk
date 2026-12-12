@@ -10,6 +10,7 @@ from typing import Any
 
 from google.protobuf.descriptor import Descriptor, FieldDescriptor
 
+from meshtastic._descriptor import is_repeated_field
 from meshtastic.cli.config_io import _field_json_document
 from meshtastic.cli.preference_runtime import protobuf_field_type_label
 from meshtastic.protobuf import localonly_pb2
@@ -28,7 +29,7 @@ def _iter_fields(
     for field in descriptor.fields:
         canonical = f"{prefix}{field.name}"
         if field.message_type is not None:
-            if field.is_repeated:
+            if is_repeated_field(field):
                 yield canonical, field
             yield from _iter_fields(field.message_type, prefix=f"{canonical}.")
             continue

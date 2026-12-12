@@ -8,6 +8,7 @@ from typing import TypeAlias, cast
 from google.protobuf.descriptor import Descriptor, FieldDescriptor
 from google.protobuf.message import Message
 
+from meshtastic._descriptor import is_repeated_field as _is_repeated_field
 from meshtastic.admin_response import (
     _CONFIG_RESPONSE_SUBTYPE_BY_REQUEST,
     _MODULE_CONFIG_RESPONSE_SUBTYPE_BY_REQUEST,
@@ -75,7 +76,7 @@ def _preference_path(path: str) -> tuple[bool, list[FieldDescriptor]]:
         field = _resolve_field(descriptor, part)
         fields.append(field)
         if index < len(parts) - 1:
-            if field.message_type is None or field.is_repeated:
+            if field.message_type is None or _is_repeated_field(field):
                 raise ValueError(f"Cannot traverse preference field: {part}")
             descriptor = field.message_type
     _config_request(fields[0].name, module=module)
@@ -84,7 +85,7 @@ def _preference_path(path: str) -> tuple[bool, list[FieldDescriptor]]:
 
 def _copy_value(value: object, field: FieldDescriptor) -> PreferenceValue:
     """Detach protobuf messages, repeated values, and maps from their parent."""
-    if field.is_repeated:
+    if _is_repeated_field(field):
         if field.message_type and field.message_type.GetOptions().map_entry:
             value_field = field.message_type.fields_by_name["value"]
             items = cast(Mapping[str | int | bool, object], value)

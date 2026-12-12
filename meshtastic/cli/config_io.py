@@ -15,6 +15,10 @@ from google.protobuf.json_format import MessageToDict
 from google.protobuf.message import DecodeError, Message
 
 import meshtastic.util
+
+# Historical helper name re-exported for the CLI facade.
+# pylint: disable=useless-import-alias
+from meshtastic._descriptor import is_repeated_field as is_repeated_field
 from meshtastic.cli.context import CliExit, _terminate_cli
 from meshtastic.mesh_interface import MeshInterface
 from meshtastic.protobuf import clientonly_pb2, localonly_pb2
@@ -353,7 +357,7 @@ def _iter_config_field_documents(
     for field in config_descriptor.fields:
         canonical = f"{prefix}{field.name}"
         if field.message_type is not None:
-            if field.is_repeated:
+            if is_repeated_field(field):
                 yield _field_json_document(
                     field,
                     canonical,
@@ -445,17 +449,6 @@ def _describe_config_field(
     if enum_descriptor is not None:
         _describe_enum_values(enum_descriptor)
     return True
-
-
-def is_repeated_field(field_desc: Any) -> bool:
-    """Return whether a protobuf descriptor represents a repeated field."""
-    is_repeated = getattr(field_desc, "is_repeated", None)
-    if isinstance(is_repeated, bool):
-        return is_repeated
-
-    label = getattr(field_desc, "label", None)
-    label_repeated = getattr(field_desc, "LABEL_REPEATED", None)
-    return label is not None and label == label_repeated
 
 
 def set_missing_flags_false(

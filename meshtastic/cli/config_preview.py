@@ -22,6 +22,7 @@ from typing import Any
 
 from google.protobuf.descriptor import FieldDescriptor
 
+from meshtastic._descriptor import is_repeated_field
 from meshtastic.cli.preference_runtime import REDACTED_PREF_VALUE, is_secret_pref
 
 PREVIEW_CURRENT_NOT_SET = "not set"
@@ -98,17 +99,12 @@ def _is_singular_message(field: FieldDescriptor) -> bool:
     """Return whether a descriptor field is one absorbable message section.
 
     Repeated fields cannot take ``HasField`` presence, so they are never
-    treated as sections. Detection follows the descriptor-attribute probe
-    used across the configure runtime because ``label`` is unavailable on
-    upb-backed descriptors.
+    treated as sections. Cardinality follows the shared descriptor helper
+    because ``label`` is unavailable on upb-backed descriptors.
     """
     if field.message_type is None:
         return False
-    is_repeated = getattr(field, "is_repeated", None)
-    if isinstance(is_repeated, bool):
-        return not is_repeated
-    label = getattr(field, "label", None)
-    return label is not None and label != FieldDescriptor.LABEL_REPEATED
+    return not is_repeated_field(field)
 
 
 def preview_requested(args: Any) -> bool:

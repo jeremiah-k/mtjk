@@ -13,6 +13,7 @@ from collections.abc import Callable
 from typing import Any, Literal, cast
 
 import meshtastic.util
+from meshtastic import _descriptor
 from meshtastic._core_constants import DECODE_ERROR_KEY
 from meshtastic._deadline import _current_deadline, _remaining_timeout
 from meshtastic.mesh_interface import MeshInterface
@@ -152,13 +153,8 @@ class LocalApplyVerification:
     missing_sections: tuple[str, ...] = ()
 
 
-def _is_repeated_field(field_desc: Any) -> bool:
-    is_repeated = getattr(field_desc, "is_repeated", None)
-    if isinstance(is_repeated, bool):
-        return is_repeated
-    label = getattr(field_desc, "label", None)
-    label_repeated = getattr(field_desc, "LABEL_REPEATED", None)
-    return label is not None and label == label_repeated
+# Historical private helper name re-exported for the CLI facade.
+_is_repeated_field = _descriptor.is_repeated_field
 
 
 def _coerce_element(field_desc: Any, element: Any) -> Any:

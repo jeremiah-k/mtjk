@@ -642,6 +642,20 @@ def test_is_repeated_field_label_fallback_non_repeated() -> None:
 
 
 @pytest.mark.unit
+def test_is_repeated_field_answers_boolean_without_reading_label() -> None:
+    """A present ``is_repeated`` boolean answers even when ``label`` would raise."""
+
+    class RaisingLabelDescriptor:
+        is_repeated = False
+
+        @property
+        def label(self) -> int:
+            raise AssertionError("label must not be read while is_repeated exists")
+
+    assert _is_repeated_field(RaisingLabelDescriptor()) is False
+
+
+@pytest.mark.unit
 def test_repeated_enum_list_coercion() -> None:
     enum_val_mock = MagicMock()
     enum_val_mock.number = 1

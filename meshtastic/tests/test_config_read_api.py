@@ -19,7 +19,7 @@ from meshtastic.admin_response import (
     _CONFIG_RESPONSE_SUBTYPE_BY_REQUEST,
     _MODULE_CONFIG_RESPONSE_SUBTYPE_BY_REQUEST,
 )
-from meshtastic.configuration import _copy_value
+from meshtastic.configuration import _copy_value, _preference_path
 from meshtastic.errors import (
     RequestError,
     RequestRejectedError,
@@ -28,7 +28,13 @@ from meshtastic.errors import (
 )
 from meshtastic.mesh_interface import MeshInterface
 from meshtastic.node import Node
-from meshtastic.protobuf import admin_pb2, config_pb2, mesh_pb2, module_config_pb2
+from meshtastic.protobuf import (
+    admin_pb2,
+    config_pb2,
+    localonly_pb2,
+    mesh_pb2,
+    module_config_pb2,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -565,3 +571,47 @@ def test_copy_value_rejects_unsupported_type() -> None:
     assert scalar is not None
     with pytest.raises(TypeError, match="Unsupported preference value: object"):
         _copy_value(object(), scalar.fields_by_name["hop_limit"])
+
+
+@pytest.mark.unit
+def test_repeated_field_traversal_is_refused_before_transmission() -> None:
+    """A dotted path through a repeated field is refused naming that field."""
+    with pytest.raises(
+        ValueError, match="Cannot traverse preference field: available_pins"
+    ):
+        _preference_path("remote_hardware.available_pins.0")
+
+
+@pytest.mark.unit
+def test_copy_value_detaches_repeated_scalar_elements() -> None:
+    """Repeated scalars copy into a plain list independent of the parent."""
+    prefs = localonly_pb2.LocalConfig()
+    prefs.lora.ignore_incoming.extend([123, 456])
+    lora_prefs = prefs.DESCRIPTOR.fields_by_name["lora"].message_type
+    assert lora_prefs is not None
+    field = lora_prefs.fields_by_name["ignore_incoming"]
+
+    copied = _copy_value(prefs.lora.ignore_incoming, field)
+
+    assert copied == [123, 456]
+    assert isinstance(copied, list)
+    prefs.lora.ignore_incoming.append(789)
+    assert copied == [123, 456]
+
+
+@pytest.mark.unit
+def test_copy_value_detaches_repeated_message_elements() -> None:
+    """Repeated message elements copy deep, detached from their parent."""
+    config = module_config_pb2.ModuleConfig()
+    pin = config.remote_hardware.available_pins.add()
+    pin.gpio_pin = 2
+    remote_hardware = config.DESCRIPTOR.fields_by_name["remote_hardware"].message_type
+    assert remote_hardware is not None
+    field = remote_hardware.fields_by_name["available_pins"]
+
+    copied = _copy_value(config.remote_hardware.available_pins, field)
+
+    elements = cast("list[module_config_pb2.RemoteHardwarePin]", copied)
+    assert [element.gpio_pin for element in elements] == [2]
+    pin.gpio_pin = 5
+    assert elements[0].gpio_pin == 2
