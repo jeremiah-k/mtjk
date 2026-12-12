@@ -504,7 +504,11 @@ For `Node.startOTA`, use canonical call style in first-party code and docs:
 `startOTA(mode=..., ota_file_hash=...)`. The legacy `hash` keyword is resolved
 in `meshtastic.node_runtime.settings_runtime.admin.start_ota` (`legacy_hash`).
 Legacy aliases (`ota_mode`, `ota_hash`,
-and legacy `hash`) remain accepted silently for compatibility. On the local
+and legacy `hash`) remain accepted silently for compatibility. Positional
+calls keep the historical binding: the first argument is the transport mode
+and the second is the firmware hash. When one logical argument arrives
+through two spellings with the same value, it resolves silently; genuinely
+different values raise `ValueError` before any packet is sent. On the local
 node, required arguments and unknown keyword arguments are validated inside
 the call before any packet is sent (raising `TypeError` for missing or
 unknown arguments), rather than at function-binding time; a non-local

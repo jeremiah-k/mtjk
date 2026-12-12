@@ -596,6 +596,144 @@ def test_start_ota_remote_node_raises_error() -> None:
 
 
 @pytest.mark.unit
+def test_start_ota_local_node_old_positional_binding() -> None:
+    """Test startOTA with the historical positional binding mode, ota_file_hash."""
+    iface = create_autospec(MeshInterface, instance=True)
+    anode = Node(iface, 1234567890, noProto=True)
+    iface.localNode = anode
+
+    sent_messages: list[admin_pb2.AdminMessage] = []
+    anode._send_admin = _make_fake_send_admin(  # type: ignore[method-assign,assignment]
+        sent_messages=sent_messages
+    )
+
+    test_hash = b"\x01\x02\x03" * 8  # 24-byte hash
+    anode.startOTA(admin_pb2.OTAMode.OTA_WIFI, test_hash)
+
+    assert len(sent_messages) == 1
+    assert sent_messages[0].ota_request.reboot_ota_mode == admin_pb2.OTAMode.OTA_WIFI
+    assert sent_messages[0].ota_request.ota_hash == test_hash
+
+
+@pytest.mark.unit
+def test_start_ota_local_node_legacy_hash_keyword() -> None:
+    """Test startOTA accepts the legacy hash keyword silently via **kwargs."""
+    iface = create_autospec(MeshInterface, instance=True)
+    anode = Node(iface, 1234567890, noProto=True)
+    iface.localNode = anode
+
+    sent_messages: list[admin_pb2.AdminMessage] = []
+    anode._send_admin = _make_fake_send_admin(  # type: ignore[method-assign,assignment]
+        sent_messages=sent_messages
+    )
+
+    test_hash = b"\x21\x22\x33" * 8
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        anode.startOTA(mode=admin_pb2.OTAMode.OTA_WIFI, hash=test_hash)
+
+    assert len(sent_messages) == 1
+    assert sent_messages[0].ota_request.reboot_ota_mode == admin_pb2.OTAMode.OTA_WIFI
+    assert sent_messages[0].ota_request.ota_hash == test_hash
+
+
+@pytest.mark.unit
+def test_start_ota_conflicting_mode_values_raise_and_send_nothing() -> None:
+    """Test startOTA rejects different mode values supplied through two spellings."""
+    iface = create_autospec(MeshInterface, instance=True)
+    anode = Node(iface, 1234567890, noProto=True)
+    iface.localNode = anode
+
+    sent_messages: list[admin_pb2.AdminMessage] = []
+    anode._send_admin = _make_fake_send_admin(  # type: ignore[method-assign,assignment]
+        sent_messages=sent_messages
+    )
+
+    test_hash = b"\x01\x02\x03" * 8
+    with pytest.raises(ValueError, match="Conflicting OTA mode arguments provided"):
+        anode.startOTA(
+            mode=admin_pb2.OTAMode.OTA_WIFI,
+            ota_mode=admin_pb2.OTAMode.OTA_BLE,
+            ota_file_hash=test_hash,
+        )
+
+    assert sent_messages == []
+
+
+@pytest.mark.unit
+def test_start_ota_matching_mode_values_resolve_silently() -> None:
+    """Test startOTA accepts the same mode value through two spellings."""
+    iface = create_autospec(MeshInterface, instance=True)
+    anode = Node(iface, 1234567890, noProto=True)
+    iface.localNode = anode
+
+    sent_messages: list[admin_pb2.AdminMessage] = []
+    anode._send_admin = _make_fake_send_admin(  # type: ignore[method-assign,assignment]
+        sent_messages=sent_messages
+    )
+
+    test_hash = b"\x01\x02\x03" * 8
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        anode.startOTA(
+            mode=admin_pb2.OTAMode.OTA_WIFI,
+            ota_mode=admin_pb2.OTAMode.OTA_WIFI,
+            ota_file_hash=test_hash,
+        )
+
+    assert len(sent_messages) == 1
+    assert sent_messages[0].ota_request.reboot_ota_mode == admin_pb2.OTAMode.OTA_WIFI
+
+
+@pytest.mark.unit
+def test_start_ota_conflicting_hash_values_raise_and_send_nothing() -> None:
+    """Test startOTA rejects different hash values supplied through two spellings."""
+    iface = create_autospec(MeshInterface, instance=True)
+    anode = Node(iface, 1234567890, noProto=True)
+    iface.localNode = anode
+
+    sent_messages: list[admin_pb2.AdminMessage] = []
+    anode._send_admin = _make_fake_send_admin(  # type: ignore[method-assign,assignment]
+        sent_messages=sent_messages
+    )
+
+    test_mode = admin_pb2.OTAMode.OTA_WIFI
+    hash_a = b"\xaa" * 24
+    hash_b = b"\xbb" * 24
+    with pytest.raises(ValueError, match="Conflicting OTA hash arguments provided"):
+        anode.startOTA(mode=test_mode, ota_file_hash=hash_a, ota_hash=hash_b)
+    with pytest.raises(ValueError, match="Conflicting OTA hash arguments provided"):
+        anode.startOTA(mode=test_mode, ota_file_hash=hash_a, hash=hash_b)
+
+    assert sent_messages == []
+
+
+@pytest.mark.unit
+def test_start_ota_matching_hash_values_resolve_silently() -> None:
+    """Test startOTA accepts the same hash value through two spellings."""
+    iface = create_autospec(MeshInterface, instance=True)
+    anode = Node(iface, 1234567890, noProto=True)
+    iface.localNode = anode
+
+    sent_messages: list[admin_pb2.AdminMessage] = []
+    anode._send_admin = _make_fake_send_admin(  # type: ignore[method-assign,assignment]
+        sent_messages=sent_messages
+    )
+
+    test_hash = b"\x33\x44\x55" * 8
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        anode.startOTA(
+            mode=admin_pb2.OTAMode.OTA_WIFI,
+            ota_file_hash=test_hash,
+            ota_hash=test_hash,
+        )
+
+    assert len(sent_messages) == 1
+    assert sent_messages[0].ota_request.ota_hash == test_hash
+
+
+@pytest.mark.unit
 def test_requestConfig_with_module_config_descriptor(
     mock_serial_interface: MagicMock,
 ) -> None:
