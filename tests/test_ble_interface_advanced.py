@@ -446,7 +446,7 @@ def test_auto_reconnect_behavior(monkeypatch: pytest.MonkeyPatch) -> None:
 
         # Simulate config completion to publish connected=True and verify it was emitted
         iface.isConnected.clear()
-        monkeypatch.setattr(iface, "_start_heartbeat", lambda: None)
+        monkeypatch.setattr(iface, "_start_heartbeat", lambda *_args: None)
         iface._connected()
         reconnect_events: list[tuple[Any, dict[str, Any]]] = []
         reconnect_deadline = time.monotonic() + 1.0

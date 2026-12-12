@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, create_autospec, patch
 
@@ -467,6 +468,28 @@ def test_heartbeat_callback_does_not_reschedule_after_close(
         old_timer.function()
 
         assert len(fake_timer_cls.created) == 1
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_heartbeat_callback_stays_retired_after_reopen(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_timer_cls: type["FakeTimer"],
+) -> None:
+    """Clearing the closing flag must not resurrect a cancelled schedule."""
+    with MeshInterface(noProto=True) as iface:
+        sends: list[int] = []
+        monkeypatch.setattr(iface, "sendHeartbeat", lambda: sends.append(1))
+        iface._start_heartbeat()
+        old_timer = fake_timer_cls.created[0]
+
+        iface.close()
+        iface._prepare_for_connect()
+        old_timer.function()
+
+        assert sends == [1]
+        assert len(fake_timer_cls.created) == 1
+        assert iface.heartbeatTimer is None
 
 
 @pytest.mark.unit
@@ -1012,7 +1035,7 @@ def test_connected_publishes_established_once_per_connected_session(
     )
 
     with MeshInterface(noProto=True) as iface:
-        monkeypatch.setattr(iface, "_start_heartbeat", lambda: None)
+        monkeypatch.setattr(iface, "_start_heartbeat", lambda *_args: None)
 
         iface._connected()
         iface._connected()
@@ -1052,6 +1075,169 @@ def test_disconnected_publishes_lost_once_per_connection(
         iface.isConnected.set()
         iface._disconnected()
         assert len(queued_callbacks) == 2
+
+
+def _queue_publications_immediately(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[str]:
+    """Publish queued connection events inline and record their topics.
+
+    Replaces the mesh_interface module's pub object and the publishing
+    thread's queue with immediate recording stubs, so a test can assert the
+    exact sequence of connection topics without background threads.
+    """
+    topics: list[str] = []
+
+    def _record_topic(topic: str, **_kwargs: Any) -> None:
+        topics.append(topic)
+
+    monkeypatch.setattr(
+        mesh_interface_module, "pub", SimpleNamespace(sendMessage=_record_topic)
+    )
+    monkeypatch.setattr(
+        "meshtastic.mesh_interface.publishingThread.queueWork", lambda cb: cb()
+    )
+    return topics
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_reboot_notification_does_not_multiply_heartbeat_chains(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_timer_cls: type["FakeTimer"],
+) -> None:
+    """A reboot notification must retire the heartbeat chain with its session.
+
+    Drives connected -> reboot notification -> config complete -> stale
+    callback of the retired chain -> two repeated disconnects, firing each
+    fake timer manually and counting created timers and heartbeat sends.
+    Exactly one live chain exists, the stale callback neither sends nor
+    replaces the successor's timer, and the two repeated disconnects publish
+    one lost event for the session.
+    """
+    topics = _queue_publications_immediately(monkeypatch)
+
+    with MeshInterface(noProto=True) as iface:
+        monkeypatch.setattr(iface, "_start_config", lambda *_args: None)
+        sends: list[int] = []
+        monkeypatch.setattr(iface, "sendHeartbeat", lambda: sends.append(1))
+
+        iface._connected()
+        assert len(fake_timer_cls.created) == 1
+        assert sends == [1]
+
+        # One normal chain tick before the reboot: the timer schedules its
+        # successor and sends one heartbeat.
+        fake_timer_cls.created[0].function()
+        assert len(fake_timer_cls.created) == 2
+        pending_timer: Any = fake_timer_cls.created[1]
+        assert iface.heartbeatTimer is pending_timer
+        assert sends == [1, 1]
+
+        # Reboot notification: the radio restarts its protocol lifetime on a
+        # stream that stays open, exactly like the receive pipeline does.
+        iface._receive_pipeline._port.restart_config_after_reboot()
+        assert iface.heartbeatTimer is None
+        assert fake_timer_cls.created[1].cancelled is True
+
+        # Configuration completes: exactly one new chain starts.
+        iface._connected()
+        assert len(fake_timer_cls.created) == 3
+        successor_timer = fake_timer_cls.created[2]
+        assert iface.heartbeatTimer is successor_timer
+        assert sends == [1, 1, 1]
+
+        # The retired chain's already-due callback fires: it must neither
+        # send, create a timer, nor replace the successor's timer.
+        fake_timer_cls.created[1].function()
+        assert len(fake_timer_cls.created) == 3
+        assert iface.heartbeatTimer is successor_timer
+        assert sends == [1, 1, 1]
+
+        # Two repeated disconnects retire the successor session once.
+        iface._disconnected()
+        iface._disconnected()
+        assert successor_timer.cancelled is True
+        assert iface.heartbeatTimer is None
+        assert topics == [
+            "meshtastic.connection.established",
+            "meshtastic.connection.lost",
+            "meshtastic.connection.established",
+            "meshtastic.connection.lost",
+        ]
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_disconnect_before_initial_scheduling_retires_the_session(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_timer_cls: type["FakeTimer"],
+) -> None:
+    """A disconnect between marking connected and the initial scheduling retires the session.
+
+    The session token is claimed while marking connected, so a disconnect
+    landing before the first scheduling leaves the initial callback stale: no
+    timer is created, no heartbeat is sent, and no established event is
+    published for the ended session.
+    """
+    topics = _queue_publications_immediately(monkeypatch)
+
+    with MeshInterface(noProto=True) as iface:
+        sends: list[int] = []
+        monkeypatch.setattr(iface, "sendHeartbeat", lambda: sends.append(1))
+        real_start_heartbeat = iface._start_heartbeat
+
+        def start_after_disconnect(*args: Any) -> None:
+            iface._disconnected()
+            real_start_heartbeat(*args)
+
+        monkeypatch.setattr(iface, "_start_heartbeat", start_after_disconnect)
+
+        iface._connected()
+
+        assert fake_timer_cls.created == []
+        assert iface.heartbeatTimer is None
+        assert sends == []
+        assert topics == ["meshtastic.connection.lost"]
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_established_not_published_when_session_ends_during_initial_send(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_timer_cls: type["FakeTimer"],
+) -> None:
+    """A session that ends during the initial heartbeat send publishes no established event.
+
+    The first send is blocked while a disconnect retires the session; after
+    the send completes, the connecting thread must not queue the established
+    event for the session that already ended.
+    """
+    topics = _queue_publications_immediately(monkeypatch)
+
+    with MeshInterface(noProto=True) as iface:
+        send_started = threading.Event()
+        release_send = threading.Event()
+
+        def blocking_send() -> None:
+            send_started.set()
+            release_send.wait(timeout=5.0)
+
+        monkeypatch.setattr(iface, "sendHeartbeat", blocking_send)
+
+        connect_thread = threading.Thread(target=iface._connected, daemon=True)
+        connect_thread.start()
+        try:
+            assert send_started.wait(timeout=5.0)
+            # The session ends while the initial send is still in flight.
+            iface._disconnected()
+        finally:
+            release_send.set()
+            connect_thread.join(timeout=5.0)
+        assert not connect_thread.is_alive()
+        assert fake_timer_cls.created[0].cancelled is True
+
+        assert topics == ["meshtastic.connection.lost"]
 
 
 @pytest.mark.unit
