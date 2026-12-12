@@ -1406,7 +1406,6 @@ def test_reader_reconnect_preserves_queue_when_direct_dial_wins_after_snapshot()
     outcomes: list[bool] = []
     errors: list[BaseException] = []
     packet = _reconnect_to_radio(_RECONNECT_DROPPED_PACKET_ID)
-    _fail_send_and_requeue(iface, packet)
     runtime = iface._queue_send_runtime
 
     def dial(*_args: object, **_kwargs: object) -> MagicMock:
@@ -1425,6 +1424,7 @@ def test_reader_reconnect_preserves_queue_when_direct_dial_wins_after_snapshot()
     reader = threading.Thread(target=reconnect, daemon=True)
     iface._rxThread = reader
     try:
+        _fail_send_and_requeue(iface, packet)
         with (
             patch("socket.create_connection", side_effect=dial),
             patch.object(iface, "_start_config") as start_config,
