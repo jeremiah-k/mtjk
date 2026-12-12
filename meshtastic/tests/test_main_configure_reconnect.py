@@ -21,6 +21,7 @@ from meshtastic.tests._main_legacy_support import (
     _patch_fast_monotonic,
     _run_main_configure_file,
 )
+from meshtastic.tests._node_legacy_support import _encode_channel_set_to_url
 
 # from ..radioconfig_pb2 import UserPreferences
 # import meshtastic.config_pb2
@@ -31,6 +32,15 @@ from ..protobuf import apponly_pb2, config_pb2, localonly_pb2
 
 # from ..remote_hardware import onGPIOreceive
 # from ..config_pb2 import Config
+
+
+def _synthetic_channel_url() -> str:
+    """Build a valid shareable URL from a synthetic single-channel set."""
+    channel_set = apponly_pb2.ChannelSet()
+    settings = channel_set.settings.add()
+    settings.psk = b"\x01" * 16
+    settings.name = "configure-preflight"
+    return _encode_channel_set_to_url(channel_set)
 
 
 @pytest.fixture(autouse=True)
@@ -95,7 +105,7 @@ def test_main_configure_preserves_direct_write_order(
                 "location": {"lat": 1.0, "lon": 2.0, "alt": 3.0},
                 "canned_messages": "A|B|C",
                 "ringtone": "24:d=16,o=5,b=100:c",
-                "channel_url": "https://meshtastic.org/e/#CgYSAQABAA",
+                "channel_url": _synthetic_channel_url(),
             }
         ),
         encoding="utf-8",
@@ -136,7 +146,7 @@ def test_main_configure_channel_url_is_last_direct_write(
             {
                 "owner": "TerminalTest",
                 "location": {"lat": 10.0, "lon": 20.0, "alt": 30.0},
-                "channel_url": "https://meshtastic.org/e/#CgYSAQABAA",
+                "channel_url": _synthetic_channel_url(),
             }
         ),
         encoding="utf-8",
@@ -170,7 +180,7 @@ def test_main_configure_seturl_unstable_aborts_before_transaction(
     config_path.write_text(
         yaml.safe_dump(
             {
-                "channel_url": "https://meshtastic.org/e/#CgYSAQABAA",
+                "channel_url": _synthetic_channel_url(),
                 "config": {"power": {"ls_secs": 222}},
             }
         ),
@@ -206,7 +216,7 @@ def test_main_configure_seturl_stable_proceeds_to_transaction(
     config_path.write_text(
         yaml.safe_dump(
             {
-                "channel_url": "https://meshtastic.org/e/#CgYSAQABAA",
+                "channel_url": _synthetic_channel_url(),
                 "config": {"power": {"ls_secs": 222}},
             }
         ),
@@ -415,7 +425,7 @@ def test_configure_redacts_channel_url_progress_output(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Channel URLs contain channel keys and must not be echoed while applying YAML."""
-    secret_url = "https://meshtastic.org/e/#distinctive-channel-key"
+    secret_url = _synthetic_channel_url()
     config_path = tmp_path / "channel.yaml"
     config_path.write_text(
         yaml.safe_dump({"channel_url": secret_url}), encoding="utf-8"
@@ -434,7 +444,7 @@ def test_configure_redacts_channel_url_progress_output(
     target_node.setURL.assert_called_once_with(secret_url)
     assert "Setting channel url to <redacted>" in out
     assert secret_url not in out
-    assert "distinctive-channel-key" not in out
+    assert secret_url.split("#")[-1] not in out
     assert err == ""
 
 

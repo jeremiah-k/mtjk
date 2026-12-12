@@ -32,7 +32,7 @@ from ..node import Node
 
 # from ..radioconfig_pb2 import UserPreferences
 # import meshtastic.config_pb2
-from ..protobuf import config_pb2, localonly_pb2
+from ..protobuf import apponly_pb2, config_pb2, localonly_pb2
 from ..protobuf.channel_pb2 import Channel  # pylint: disable=E0611
 from ..serial_interface import SerialInterface
 from ._main_legacy_support import (
@@ -41,12 +41,22 @@ from ._main_legacy_support import (
     _patch_fast_monotonic,
     _run_main_configure_file,
 )
+from ._node_legacy_support import _encode_channel_set_to_url
 
 # from ..remote_hardware import onGPIOreceive
 # from ..config_pb2 import Config
 
 SDS_DISABLED_SENTINEL: int = 4_294_967_295
 MAIN_LOCAL_ADDR: str = cast(str, main_module.__dict__["LOCAL_ADDR"])
+
+
+def _synthetic_channel_url() -> str:
+    """Build a valid shareable URL from a synthetic single-channel set."""
+    channel_set = apponly_pb2.ChannelSet()
+    settings = channel_set.settings.add()
+    settings.psk = b"\x01" * 16
+    settings.name = "configure-preflight"
+    return _encode_channel_set_to_url(channel_set)
 
 
 @pytest.fixture(autouse=True)
@@ -1940,7 +1950,7 @@ def test_main_export_config_and_configure_round_trip_nonstandard(
     export_iface.__exit__ = MagicMock(return_value=None)
     export_iface.getCannedMessage.return_value = "Alpha|Bravo|Charlie"
     export_iface.getRingtone.return_value = "24:d=16,o=5,b=100:c"
-    export_iface.localNode.getURL.return_value = "https://meshtastic.org/e/#CgYSAQABAA"
+    export_iface.localNode.getURL.return_value = _synthetic_channel_url()
     export_iface.getMyNodeInfo.return_value = {
         "position": {"latitude": 12.345, "longitude": -98.765, "altitude": 432}
     }
@@ -1956,7 +1966,7 @@ def test_main_export_config_and_configure_round_trip_nonstandard(
     exported = yaml.safe_load(export_path.read_text(encoding="utf-8"))
     assert exported["owner"] == "Roundtrip Node"
     assert exported["owner_short"] == "RT"
-    assert exported["channel_url"] == "https://meshtastic.org/e/#CgYSAQABAA"
+    assert exported["channel_url"] == _synthetic_channel_url()
     assert exported["canned_messages"] == "Alpha|Bravo|Charlie"
     assert exported["ringtone"] == "24:d=16,o=5,b=100:c"
     assert exported["location"] == {"lat": 12.345, "lon": -98.765, "alt": 432}
@@ -2047,7 +2057,7 @@ def test_main_export_config_and_configure_round_trip_nonstandard(
                 )
 
     target_node.requestConfig = MagicMock(side_effect=_request_config_side_effect)
-    target_node.getURL = MagicMock(return_value="https://meshtastic.org/e/#CgYSAQABAA")
+    target_node.getURL = MagicMock(return_value=_synthetic_channel_url())
     target_node.setFixedPosition = MagicMock()
 
     configure_iface = MagicMock(autospec=SerialInterface)
@@ -2078,7 +2088,7 @@ def test_main_export_config_and_configure_round_trip_nonstandard(
     target_node.beginSettingsTransaction.assert_called_once()
     target_node.commitSettingsTransaction.assert_called_once()
     assert target_node.setOwner.call_count == 2
-    target_node.setURL.assert_called_once_with("https://meshtastic.org/e/#CgYSAQABAA")
+    target_node.setURL.assert_called_once_with(_synthetic_channel_url())
     target_node.set_canned_message.assert_called_once_with("Alpha|Bravo|Charlie")
     target_node.set_ringtone.assert_called_once_with("24:d=16,o=5,b=100:c")
     target_node.setFixedPosition.assert_called_once_with(12.345, -98.765, 432)
@@ -2363,7 +2373,7 @@ def test_remote_channel_url_with_config_rejected_before_direct_write(
     config_path.write_text(
         yaml.safe_dump(
             {
-                "channel_url": "https://meshtastic.org/e/#remote-key",
+                "channel_url": _synthetic_channel_url(),
                 "config": {"bluetooth": {"enabled": True}},
             }
         ),
@@ -2454,7 +2464,7 @@ def test_configure_reconnect_verifies_normalized_channel_url(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Post-reconnect verification should compare the stripped URL that was written."""
-    channel_url = "https://meshtastic.org/e/#normalized"
+    channel_url = _synthetic_channel_url()
     config_path = tmp_path / "normalized-url.yaml"
     config_path.write_text(
         yaml.safe_dump(

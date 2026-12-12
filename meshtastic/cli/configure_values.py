@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, NoReturn, Protocol
 
 from meshtastic.cli.context import CliExit, _terminate_cli
+from meshtastic.node_runtime.seturl_runtime import _SetUrlParser
 
 POSITION_ALTITUDE_MIN = -(1 << 31)
 POSITION_ALTITUDE_MAX = (1 << 31) - 1
@@ -191,11 +193,35 @@ def _optional_bool(
     return value
 
 
+def _undecodable_channel_url_exit(
+    hooks: _ConfigureValueHooks,
+    config_key: str,
+) -> Callable[[str], NoReturn]:
+    """Build the strict-parser failure seam for configure document validation.
+
+    The message names the document key and the parser's own reason. The URL
+    and its decoded key material are never echoed back.
+    """
+
+    def _raise(message: str) -> NoReturn:
+        _terminate_cli(
+            hooks.cli_exit,
+            f"ERROR: {config_key} could not be decoded as a channel URL: {message}",
+        )
+
+    return _raise
+
+
 def _normalize_channel_url(
     hooks: _ConfigureValueHooks,
     configuration: dict[str, Any],
 ) -> tuple[str | None, str | None]:
-    """Return a normalized channel URL and the alias used by the document."""
+    """Return a normalized channel URL and the alias used by the document.
+
+    The URL payload is decoded with the writer's strict parser so an
+    undecodable or empty channel set fails document validation before any
+    device write or successful preview, under either supported alias.
+    """
     channel_url_key: str | None = None
     if "channel_url" in configuration:
         channel_url_key = "channel_url"
@@ -216,6 +242,10 @@ def _normalize_channel_url(
             hooks.cli_exit,
             f"ERROR: {channel_url_key} must not be blank.",
         )
+    _SetUrlParser._parse(
+        channel_url,
+        raise_interface_error=_undecodable_channel_url_exit(hooks, channel_url_key),
+    )
     return channel_url, channel_url_key
 
 
