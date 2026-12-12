@@ -15,9 +15,6 @@ OTA_PROGRESS_LOG_PERCENT_STEP: float = 5.0
 MISSING_FIRMWARE_ERROR: str = "Firmware file {filename} does not exist"
 EMPTY_FIRMWARE_ERROR: str = "Firmware file {filename} is empty"
 READ_FIRMWARE_ERROR: str = "Unable to read firmware file {filename}: {error}"
-FIRMWARE_CHANGED_ERROR: str = (
-    "Firmware file {filename} changed after OTA session initialization."
-)
 OTA_DESTINATION_ENV_LABEL: str = "OTA destination"
 INVALID_OTA_DESTINATION_ERROR: str = "Invalid OTA destination {destination!r}: {error}"
 OTA_TRANSPORT_ERROR: str = "OTA transport to {endpoint} failed during {stage}: {error}"
@@ -43,19 +40,6 @@ class _SHA256Digest(Protocol):
     def hexdigest(self) -> str:
         """Return digest as hexadecimal string."""
         ...  # pylint: disable=unnecessary-ellipsis
-
-
-def _file_sha256(filename: str) -> _SHA256Digest:
-    """Calculate SHA256 hash of a file."""
-    sha256_hash = hashlib.sha256()
-
-    with open(filename, "rb") as firmware:
-        for byte_block in iter(
-            lambda: firmware.read(FILE_HASH_READ_CHUNK_SIZE_BYTES), b""
-        ):
-            sha256_hash.update(byte_block)
-
-    return sha256_hash
 
 
 class OTAError(Exception):
