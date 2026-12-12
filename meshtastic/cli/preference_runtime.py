@@ -241,6 +241,55 @@ def reject_pref_value(
     return _reject_pref_validation_message(message, cli_print=cli_print)
 
 
+def _quoted_yaml_hint(value: Any) -> str | None:
+    """Return *value* rendered as one double-quoted YAML scalar.
+
+    JSON scalar text is valid YAML scalar text, so ``json.dumps`` provides the
+    bare form (``true``, ``null``, ``123456789``) that a YAML document needs,
+    and double-quoting it keeps the value a string. Containers and bytes
+    cannot be quoted into a single string scalar, so they get no hint.
+    """
+    if isinstance(value, (bytes, bytearray, list, tuple, dict, set)):
+        return None
+    try:
+        return f'"{json.dumps(value)}"'
+    except (TypeError, ValueError):
+        return None
+
+
+def _reject_non_string_pref_value(
+    pref: FieldDescriptor,
+    *,
+    field_path: str,
+    raw_value: Any,
+    cli_print: Callable[..., None],
+) -> bool:
+    """Reject a non-string value aimed at a string-typed preference field.
+
+    YAML loaders turn an unquoted ``123456789`` into an int and ``true`` into
+    a bool before the value reaches this runtime, so the original text cannot
+    be recovered; accepting the converted value would silently mutate the
+    stored string. Secret-bearing paths never echo the value or the hint.
+    """
+    if is_secret_pref(field_path):
+        return reject_pref_value(
+            pref,
+            field_path=field_path,
+            raw_value=raw_value,
+            cli_print=cli_print,
+        )
+    display_value = redact_pref_value(field_path, repr(raw_value))
+    hint = _quoted_yaml_hint(raw_value)
+    if hint is None:
+        message = f"Invalid value {display_value} for {field_path}; expected string."
+    else:
+        message = (
+            f"Invalid value {display_value} for {field_path}; expected string; "
+            f"quote the value in YAML as {hint}."
+        )
+    return _reject_pref_validation_message(message, cli_print=cli_print)
+
+
 def assign_scalar_pref_value(
     target: Any,
     field: FieldDescriptor,
@@ -255,18 +304,12 @@ def assign_scalar_pref_value(
         setattr(target, field.name, value)
         return True
     except (TypeError, ValueError, OverflowError):
-        if field.type == FieldDescriptor.TYPE_STRING and not isinstance(value, str):
-            try:
-                setattr(target, field.name, str(value))
-                return True
-            except (TypeError, ValueError, OverflowError):
-                pass
-    return reject_pref_value(
-        field,
-        field_path=field_path,
-        raw_value=raw_value,
-        cli_print=cli_print,
-    )
+        return reject_pref_value(
+            field,
+            field_path=field_path,
+            raw_value=raw_value,
+            cli_print=cli_print,
+        )
 
 
 def _resolved_field(
@@ -287,6 +330,31 @@ def _resolved_field(
     return name, snake_name, config_part, config_type, pref
 
 
+def _converted_string_pref_value(
+    pref: FieldDescriptor,
+    *,
+    raw_value: Any,
+    field_path: str,
+    cli_print: Callable[..., None],
+) -> tuple[bool, Any]:
+    """Convert one raw value aimed at a string-typed preference field."""
+    if isinstance(raw_value, str):
+        # A raw string on a string-typed field is stored exactly as given.
+        # The generic converter would decode hex/base64 forms, reinterpret
+        # boolean-looking words, and drop leading zeros from numeric input.
+        return True, raw_value
+    if config_io.is_repeated_field(pref) and isinstance(raw_value, list):
+        # String elements are converted per item by the repeated applier.
+        return True, raw_value
+    _reject_non_string_pref_value(
+        pref,
+        field_path=field_path,
+        raw_value=raw_value,
+        cli_print=cli_print,
+    )
+    return False, None
+
+
 def _converted_pref_value(
     *,
     config_type: Any,
@@ -305,6 +373,10 @@ def _converted_pref_value(
         except ValueError as exc:
             report_pref_validation(f"ERROR: {exc}", cli_print=cli_print)
             return False, None
+    if pref.type == FieldDescriptor.TYPE_STRING:
+        return _converted_string_pref_value(
+            pref, raw_value=raw_value, field_path=field_path, cli_print=cli_print
+        )
     if not isinstance(raw_value, str):
         return True, raw_value
     try:
@@ -445,26 +517,21 @@ def _validate_field_size_limit(
     if limits is None or limits.max_size is None:
         return True
     if pref.type == FieldDescriptor.TYPE_STRING:
-        # ``assign_scalar_pref_value`` preserves historical coercion by falling
-        # back to ``str(value)`` when protobuf rejects a non-string input. Apply
-        # the firmware limit to that final stored representation, not merely the
-        # pre-coercion Python type.
-        stored_value = value if isinstance(value, str) else str(value)
         # nanopb reserves one byte of max_size for the NUL terminator. Measure
         # with strict UTF-8: replacement characters would undercount, letting a
         # value pass here and fail later at protobuf serialization time.
         usable = limits.max_size - 1
         try:
-            encoded = len(stored_value.encode("utf-8"))
+            encoded = len(value.encode("utf-8"))
         except UnicodeEncodeError:
-            display_value = redact_pref_value(field_path, repr(stored_value))
+            display_value = redact_pref_value(field_path, repr(value))
             return _reject_pref_validation_message(
                 f"Invalid value {display_value} for {field_path}; not encodable"
                 " as UTF-8.",
                 cli_print=cli_print,
             )
         if encoded > usable:
-            display_value = redact_pref_value(field_path, repr(stored_value))
+            display_value = redact_pref_value(field_path, repr(value))
             return _reject_pref_validation_message(
                 f"Invalid value {display_value} for {field_path}; encoded length "
                 f"{encoded} bytes exceeds the firmware limit of {usable} bytes.",
@@ -862,11 +929,24 @@ def _assign_repeated_pref_value(
     candidate_values = getattr(candidate, pref.name)
     try:
         if isinstance(value, list):
-            new_values = [
-                meshtastic.util.fromStr(item) if isinstance(item, str) else item
-                for item in value
-            ]
-            candidate_values[:] = new_values
+            if pref.type == FieldDescriptor.TYPE_STRING:
+                for item in value:
+                    if not isinstance(item, str):
+                        _reject_non_string_pref_value(
+                            pref,
+                            field_path=field_path,
+                            raw_value=item,
+                            cli_print=cli_print,
+                        )
+                        return False, True
+                # List elements on a string-typed field are stored verbatim.
+                candidate_values[:] = value
+            else:
+                new_values = [
+                    meshtastic.util.fromStr(item) if isinstance(item, str) else item
+                    for item in value
+                ]
+                candidate_values[:] = new_values
         elif value == 0:
             del candidate_values[:]
         elif isinstance(value, str) and "," in value:
@@ -881,8 +961,14 @@ def _assign_repeated_pref_value(
                     ),
                     True,
                 )
-            new_values = [meshtastic.util.fromStr(part) for part in parts]
-            candidate_values[:] = new_values
+            if pref.type == FieldDescriptor.TYPE_STRING:
+                # Split tokens on a string-typed field stay raw strings; the
+                # generic converter would decode hex/base64 tokens and
+                # reinterpret boolean-looking ones.
+                candidate_values[:] = parts
+            else:
+                new_values = [meshtastic.util.fromStr(part) for part in parts]
+                candidate_values[:] = new_values
         else:
             current_values = [x for x in candidate_values if x not in [0, "", b""]]
             if value not in current_values:
@@ -915,9 +1001,8 @@ def _assign_repeated_pref_value(
             )
 
     target.CopyFrom(candidate)
-    if isinstance(value, list):
-        return True, True
-    if isinstance(value, str) and "," in value:
+    # A list or comma-separated value replaces the whole element list.
+    if isinstance(value, list) or (isinstance(value, str) and "," in value):
         return True, True
     if not CONFIGURE_PREFLIGHT_MODE.get():
         if value == 0:

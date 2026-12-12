@@ -154,6 +154,25 @@ targets keep their historical informational output, public library setter
 timing and signatures are unchanged, `requestConfig` compatibility paths are
 unchanged, and remote-node behavior is unchanged.
 
+### String-typed preferences store raw strings and reject non-string values
+
+A raw string written to a string-typed preference through `setPref`, `--set`,
+or `--configure` is stored byte for byte. The generic literal converter
+(`meshtastic.util.fromStr`) does not run on string fields, so numeric-looking
+strings keep their leading zeros, boolean-looking words keep their spelling,
+and hex (`0x…`) and base64 (`base64:…`) forms are stored as written instead of
+being decoded to bytes. This applies to scalar string fields, to elements of
+repeated string fields (in list and comma-separated form), and to the value
+that dry-run previews show and post-apply verification compares.
+
+A non-string value aimed at a string-typed field is rejected instead of being
+stringified into the field. YAML documents must quote scalars for string
+fields (for example `ntp_server: "0.pool.ntp.org"`): an unquoted scalar the
+YAML loader converts to an int, float, bool, or null cannot be recovered as
+text, so it is rejected. The diagnostic names the field, expects a string,
+and shows the quoted YAML form for non-secret fields; secret-bearing fields
+never echo the value.
+
 ## CLI Compatibility
 
 CLI branding is intentionally separate from the Python import namespace:
