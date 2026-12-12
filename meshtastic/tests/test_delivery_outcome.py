@@ -701,7 +701,7 @@ def test_failed_dial_still_retires_pending_deliveries(
         )
         assert transmit is not None and transmit()
         iface.socket = _scripted_socket([])
-        with patch.object(iface, "myConnect", side_effect=OSError("dial refused")):
+        with patch("socket.create_connection", side_effect=OSError("dial refused")):
             assert iface._read_bytes(1) == b""
         assert pending.status is DeliveryStatus.CONNECTION_LOST
         assert pending.done.is_set()

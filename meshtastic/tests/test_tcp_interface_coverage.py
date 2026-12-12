@@ -829,12 +829,14 @@ def test_is_transport_fd_state_value_error_case_insensitive() -> None:
 
 @pytest.mark.unit
 def test_TCPInterface_attempt_reconnect_os_error_on_connect() -> None:
-    """Test _attempt_reconnect handles OSError from myConnect."""
+    """Test _attempt_reconnect handles OSError from the dial helper."""
     with patch("socket.socket"):
         iface = TCPInterface(hostname="localhost", noProto=True, connectNow=False)
         try:
             with patch.object(
-                iface, "myConnect", side_effect=OSError("Network unreachable")
+                iface,
+                "_dial_and_adopt_socket",
+                side_effect=OSError("Network unreachable"),
             ) as mock_connect:
                 result = iface._attempt_reconnect()
 
@@ -848,13 +850,13 @@ def test_TCPInterface_attempt_reconnect_os_error_on_connect() -> None:
 
 @pytest.mark.unit
 def test_TCPInterface_attempt_reconnect_connection_error_on_connect() -> None:
-    """Test _attempt_reconnect handles ConnectionError from myConnect."""
+    """Test _attempt_reconnect handles ConnectionError from the dial helper."""
     with patch("socket.socket"):
         iface = TCPInterface(hostname="localhost", noProto=True, connectNow=False)
         try:
             with patch.object(
                 iface,
-                "myConnect",
+                "_dial_and_adopt_socket",
                 side_effect=ConnectionError("interface is shutting down"),
             ) as mock_connect:
                 result = iface._attempt_reconnect()
@@ -867,15 +869,15 @@ def test_TCPInterface_attempt_reconnect_connection_error_on_connect() -> None:
 
 @pytest.mark.unit
 def test_TCPInterface_attempt_reconnect_no_socket_after_connect() -> None:
-    """Test _attempt_reconnect when socket not set after myConnect."""
+    """Test _attempt_reconnect when socket not set after the dial."""
     with patch("socket.socket"):
         iface = TCPInterface(hostname="localhost", noProto=True, connectNow=False)
         try:
             with (
-                patch.object(iface, "myConnect") as mock_connect,
+                patch.object(iface, "_dial_and_adopt_socket") as mock_connect,
                 patch("meshtastic.tcp_interface.logger.warning") as mock_log,
             ):
-                # myConnect succeeds but doesn't set socket
+                # The dial returns without adopting a socket
                 mock_connect.return_value = None
                 iface.socket = None
 
@@ -896,13 +898,16 @@ def test_TCPInterface_attempt_reconnect_wantexit_during_reconnect() -> None:
         try:
             mock_socket = MagicMock()
 
-            def connect_side_effect() -> None:
+            def connect_side_effect() -> MagicMock:
                 iface.socket = mock_socket
                 # Simulate close() being called during reconnect
                 iface._wantExit = True
+                return mock_socket
 
             with (
-                patch.object(iface, "myConnect", side_effect=connect_side_effect),
+                patch.object(
+                    iface, "_dial_and_adopt_socket", side_effect=connect_side_effect
+                ),
                 patch.object(iface, "_close_socket_if_current") as mock_close,
             ):
                 result = iface._attempt_reconnect()
@@ -923,15 +928,16 @@ def test_TCPInterface_attempt_reconnect_config_exception() -> None:
             mock_socket = MagicMock()
 
             with (
-                patch.object(iface, "myConnect") as mock_connect,
+                patch.object(iface, "_dial_and_adopt_socket") as mock_connect,
                 patch.object(
                     iface, "_start_config", side_effect=RuntimeError("Config failed")
                 ) as mock_config,
                 patch.object(iface, "_close_socket_if_current") as mock_close,
             ):
 
-                def connect_side_effect() -> None:
+                def connect_side_effect() -> MagicMock:
                     iface.socket = mock_socket
+                    return mock_socket
 
                 mock_connect.side_effect = connect_side_effect
 
@@ -963,12 +969,13 @@ def test_TCPInterface_attempt_reconnect_non_reader_thread_no_queue_clear() -> No
             iface._rxThread = None  # type: ignore[assignment]
 
             with (
-                patch.object(iface, "myConnect") as mock_connect,
+                patch.object(iface, "_dial_and_adopt_socket") as mock_connect,
                 patch.object(iface, "_start_config"),
             ):
 
-                def connect_side_effect() -> None:
+                def connect_side_effect() -> MagicMock:
                     iface.socket = mock_socket
+                    return mock_socket
 
                 mock_connect.side_effect = connect_side_effect
 
@@ -997,12 +1004,13 @@ def test_TCPInterface_attempt_reconnect_queue_clear_notifies_pending() -> None:
             iface.queue[2] = mock_pending2
 
             with (
-                patch.object(iface, "myConnect") as mock_connect,
+                patch.object(iface, "_dial_and_adopt_socket") as mock_connect,
                 patch.object(iface, "_start_config"),
             ):
 
-                def connect_side_effect() -> None:
+                def connect_side_effect() -> MagicMock:
                     iface.socket = mock_socket
+                    return mock_socket
 
                 mock_connect.side_effect = connect_side_effect
 
@@ -1033,12 +1041,13 @@ def test_TCPInterface_attempt_reconnect_queue_clear_handles_notification_failure
             iface.queue[1] = mock_pending
 
             with (
-                patch.object(iface, "myConnect") as mock_connect,
+                patch.object(iface, "_dial_and_adopt_socket") as mock_connect,
                 patch.object(iface, "_start_config"),
             ):
 
-                def connect_side_effect() -> None:
+                def connect_side_effect() -> MagicMock:
                     iface.socket = mock_socket
+                    return mock_socket
 
                 mock_connect.side_effect = connect_side_effect
 
@@ -1080,10 +1089,9 @@ def test_TCPInterface_attempt_reconnect_non_reader_keeps_queue_bookkeeping() -> 
         # Ensure the reconnect does not run on the reader thread.
         iface._rxThread = None  # type: ignore[assignment]
         with (
-            patch.object(iface, "myConnect") as mock_connect,
+            patch("socket.create_connection"),
             patch.object(iface, "_start_config"),
         ):
-            mock_connect.side_effect = lambda: setattr(iface, "socket", MagicMock())
             assert iface._attempt_reconnect() is True
 
         assert len(iface.queue) == queue_len_before
@@ -1120,10 +1128,9 @@ def test_TCPInterface_attempt_reconnect_packet_id_reuse_starts_clean() -> None:
 
         iface._rxThread = threading.current_thread()
         with (
-            patch.object(iface, "myConnect") as mock_connect,
+            patch("socket.create_connection"),
             patch.object(iface, "_start_config"),
         ):
-            mock_connect.side_effect = lambda: setattr(iface, "socket", MagicMock())
             assert iface._attempt_reconnect() is True
 
         assert len(iface.queue) == 0
@@ -1194,10 +1201,9 @@ def test_TCPInterface_attempt_reconnect_preserves_active_send_claims() -> None:
 
             iface._rxThread = threading.current_thread()
             with (
-                patch.object(iface, "myConnect") as mock_connect,
+                patch("socket.create_connection"),
                 patch.object(iface, "_start_config"),
             ):
-                mock_connect.side_effect = lambda: setattr(iface, "socket", MagicMock())
                 assert iface._attempt_reconnect() is True
 
             assert len(iface.queue) == 0
@@ -1568,12 +1574,13 @@ def test_TCPInterface_full_reconnect_flow() -> None:
             new_socket = MagicMock()
 
             with (
-                patch.object(iface, "myConnect") as mock_myconnect,
+                patch.object(iface, "_dial_and_adopt_socket") as mock_myconnect,
                 patch.object(iface, "_start_config") as mock_config,
             ):
 
-                def myconnect_side_effect() -> None:
+                def myconnect_side_effect() -> MagicMock:
                     iface.socket = new_socket
+                    return new_socket
 
                 mock_myconnect.side_effect = myconnect_side_effect
 
@@ -1648,7 +1655,7 @@ def test_TCPInterface_multiple_concurrent_close_attempts() -> None:
 def test_TCPInterface_myConnect_invalidates_fence_before_socket_binding() -> None:
     """A direct myConnect() call fences a parked heartbeat before adoption.
 
-    myConnect() is public and is the only path that adopts a replacement
+    myConnect() is public and uses the shared helper that adopts a replacement
     socket. Calling it directly must advance the connection generation before
     the new socket can be observed, so an old lifetime's parked heartbeat
     cannot write into it.

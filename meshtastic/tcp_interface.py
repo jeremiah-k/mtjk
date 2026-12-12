@@ -320,14 +320,18 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
     def myConnect(self) -> None:
         """Establish a TCP connection to the instance hostname and port.
 
-        Stores the resulting connected socket on self.socket. This is the only
-        path that adopts a replacement socket, including direct callers of this
-        public method, so it invalidates the previous connection lifetime before
+        Stores the resulting connected socket on self.socket. The shared dial
+        helper also serves reconnect attempts and invalidates the previous
+        connection lifetime before
         the new socket can be observed. A heartbeat send parked from the old
         lifetime then fails the fence instead of writing into the replacement.
         The constructor's first socket has no heartbeat to invalidate, so the
         bump is a no-op before the base constructor creates the heartbeat state.
         """
+        self._dial_and_adopt_socket()
+
+    def _dial_and_adopt_socket(self) -> socket.socket | None:
+        """Dial and return the socket only if this call adopts it."""
         logger.debug("Connecting to %s", self.hostname)
         server_address = (self.hostname, self.portNumber)
         if self._network_interface is not None:
@@ -378,6 +382,8 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
                 "Dropping redundant TCP socket for %s because a socket is already active.",
                 self.hostname,
             )
+            return None
+        return connected_socket
 
     @staticmethod
     def _notify_pending_sender_failure(pending_entry: Any, reason: str) -> bool:
@@ -700,10 +706,11 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
                 with self._reconnect_lock:
                     if self.socket is None:
                         previous_queue = snapshot
-            # Only myConnect can tell whether this dial won adoption. A
-            # concurrent caller may already have installed a live socket.
+            # Only this dial's adoption result can authorize queue cleanup.
+            # A direct myConnect() call may win after the snapshot.
+            adopted_socket = None
             try:
-                self.myConnect()
+                adopted_socket = self._dial_and_adopt_socket()
             except ConnectionError as connect_ex:
                 logger.debug("Reconnect for %s aborted: %s", self.hostname, connect_ex)
                 connect_failed = True
@@ -714,7 +721,7 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
             if not connect_failed:
                 if self.socket is None:
                     logger.warning(
-                        "myConnect() returned without setting socket for %s",
+                        "TCP dial returned without setting socket for %s",
                         self.hostname,
                     )
                 elif self._wantExit:
@@ -723,9 +730,12 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
                     self._close_socket_if_current(reconnect_sock)
                 else:
                     reconnect_socket = self.socket
-                    # Only the reader owns this cleanup. A replacement
-                    # can accept sends before myConnect returns.
-                    if previous_queue is not None:
+                    # A reader that lost adoption must not retire the winning
+                    # socket's queue. Identity also fences a subsequent handoff.
+                    if (
+                        previous_queue is not None
+                        and adopted_socket is reconnect_socket
+                    ):
                         drop_reason = (
                             f"Queued send dropped during reconnect for {self.hostname}"
                         )

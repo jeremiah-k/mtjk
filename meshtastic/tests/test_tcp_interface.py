@@ -632,12 +632,13 @@ def test_TCPInterface_attempt_reconnect_reader_thread_clears_queue() -> None:
             mock_socket = MagicMock()
 
             with (
-                patch.object(iface, "myConnect") as mock_connect,
+                patch.object(iface, "_dial_and_adopt_socket") as mock_connect,
                 patch.object(iface, "_start_config") as mock_start_config,
             ):
 
-                def _connect_side_effect() -> None:
+                def _connect_side_effect() -> MagicMock:
                     iface.socket = mock_socket
+                    return mock_socket
 
                 def _start_config_side_effect() -> None:
                     assert len(iface.queue) == 0
@@ -696,14 +697,10 @@ def _fail_send_and_requeue(
 
 def _reconnect_on_reader_thread(iface: TCPInterface) -> bool:
     """Run one simulated successful reconnect from the reader thread."""
-    replacement_socket = MagicMock()
     with (
-        patch.object(
-            iface,
-            "myConnect",
-            side_effect=lambda: setattr(iface, "socket", replacement_socket),
-        ) as connect_mock,
+        patch("socket.create_connection") as connect_mock,
         patch.object(iface, "_start_config"),
+        patch.object(iface, "_sleep_reconnect_delay", return_value=True),
     ):
         result = iface._attempt_reconnect()
     connect_mock.assert_called_once()
@@ -993,13 +990,14 @@ def test_TCPInterface_attempt_reconnect_does_not_wait_connected() -> None:
         try:
             mock_socket = MagicMock()
             with (
-                patch.object(iface, "myConnect") as mock_connect,
+                patch.object(iface, "_dial_and_adopt_socket") as mock_connect,
                 patch.object(iface, "_start_config") as mock_start_config,
                 patch.object(iface, "_wait_connected") as mock_wait_connected,
             ):
 
-                def _connect_side_effect() -> None:
+                def _connect_side_effect() -> MagicMock:
                     iface.socket = mock_socket
+                    return mock_socket
 
                 mock_connect.side_effect = _connect_side_effect
 
@@ -1330,8 +1328,9 @@ def test_reader_reconnect_preserves_entries_admitted_after_socket_install() -> N
     iface.queue[replaced.packet.id] = _reconnect_to_radio(replaced.packet.id)
     sent: list[mesh_pb2.ToRadio] = []
 
-    def install_and_admit() -> None:
-        iface.socket = MagicMock()
+    def install_and_admit() -> MagicMock:
+        replacement_socket = MagicMock()
+        iface.socket = replacement_socket
         pending = iface._delivery_runtime._begin(
             1, generation=iface._connection_generation
         )
@@ -1344,10 +1343,13 @@ def test_reader_reconnect_preserves_entries_admitted_after_socket_install() -> N
             iface.queue[replaced.packet.id] = replaced
             runtime._enqueue_packet_locked(fresh, uses_capacity=True)
             runtime._managed_sends[id(fresh)] = transmit
+        return replacement_socket
 
     try:
         with (
-            patch.object(iface, "myConnect", side_effect=install_and_admit),
+            patch.object(
+                iface, "_dial_and_adopt_socket", side_effect=install_and_admit
+            ),
             patch.object(iface, "_start_config"),
             patch.object(iface, "_sleep_reconnect_delay", return_value=True),
         ):
@@ -1379,4 +1381,63 @@ def test_reader_reconnect_preserves_queue_when_direct_dial_already_won() -> None
             assert iface._attempt_reconnect()
         assert iface.queue[fresh.packet.id] is fresh
     finally:
+        iface.close()
+
+
+@pytest.mark.unit
+def test_reader_reconnect_preserves_queue_when_direct_dial_wins_after_snapshot() -> (
+    None
+):
+    """A redundant reader dial cannot retire entries owned by a direct caller."""
+    iface = TCPInterface(hostname="localhost", noProto=True, connectNow=False)
+    reader_socket = MagicMock()
+    direct_socket = MagicMock()
+    reader_dialing = threading.Event()
+    release_reader = threading.Event()
+    outcomes: list[bool] = []
+    errors: list[BaseException] = []
+    packet = _reconnect_to_radio(_RECONNECT_DROPPED_PACKET_ID)
+    _fail_send_and_requeue(iface, packet)
+    runtime = iface._queue_send_runtime
+
+    def dial(*_args: object, **_kwargs: object) -> MagicMock:
+        if threading.current_thread() is reader:
+            reader_dialing.set()
+            assert release_reader.wait(_GATE_TIMEOUT_SECONDS)
+            return reader_socket
+        return direct_socket
+
+    def reconnect() -> None:
+        try:
+            outcomes.append(iface._attempt_reconnect())
+        except BaseException as exc:
+            errors.append(exc)
+
+    reader = threading.Thread(target=reconnect, daemon=True)
+    iface._rxThread = reader
+    try:
+        with (
+            patch("socket.create_connection", side_effect=dial),
+            patch.object(iface, "_start_config") as start_config,
+            patch.object(iface, "_sleep_reconnect_delay", return_value=True),
+        ):
+            reader.start()
+            try:
+                assert reader_dialing.wait(_GATE_TIMEOUT_SECONDS)
+                assert iface.myConnect() is None
+                assert iface.socket is direct_socket
+            finally:
+                release_reader.set()
+                reader.join(_GATE_TIMEOUT_SECONDS)
+            assert not reader.is_alive()
+            start_config.assert_called_once()
+        assert not errors
+        assert outcomes == [True]
+        reader_socket.close.assert_called_once()
+        assert iface.socket is direct_socket
+        assert iface.queue[packet.packet.id] is packet
+        assert runtime._retryable_failed_packets[packet.packet.id] is packet
+        assert runtime._packet_uses_capacity_by_id[packet.packet.id] is True
+    finally:
+        release_reader.set()
         iface.close()
