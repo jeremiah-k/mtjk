@@ -5,7 +5,8 @@ import base64
 import os
 import re
 from pathlib import Path
-from typing import Any, cast
+from types import TracebackType
+from typing import Any, BinaryIO, cast
 from unittest.mock import MagicMock
 
 import pytest
@@ -465,9 +466,9 @@ def test_binary_profile_write_closes_raw_descriptor_on_fdopen_failure(
 ) -> None:
     """A descriptor acquired before fdopen failure is closed exactly once.
 
-    ``os.open`` and ``fchmod`` stay real so the descriptor is a genuine open
-    file. Only config_io-owned aliases for ``fdopen`` and ``close`` are replaced,
-    so the fault injection cannot affect unrelated threads or test code.
+    ``mkstemp`` stays real so the descriptor is a genuine open file. Only
+    config_io-owned aliases for ``fdopen`` and ``close`` are replaced, so the
+    fault injection cannot affect unrelated threads or test code.
     """
     exits: list[str] = []
     real_path = tmp_path / "profile.cfg"
@@ -493,10 +494,246 @@ def test_binary_profile_write_closes_raw_descriptor_on_fdopen_failure(
             str(real_path), lambda: b"payload", cast(CliExit, fake_exit), MagicMock()
         )
 
-    # The helper acquired exactly one real descriptor via os.open and the
+    # The helper acquired exactly one real descriptor via mkstemp and the
     # ownership-transfer bookkeeping closed it exactly once on the failure.
     assert len(close_calls) == 1
     assert "Failed to write config file" in exits[0]
+
+
+_PREVIOUS_EXPORT_BYTES = b"config:\n  security:\n    privateKey: original\n"
+_REPLACEMENT_EXPORT_BYTES = b"config:\n  security:\n    privateKey: replacement\n"
+
+_EXPORT_FAILURE_STAGES = (
+    "create",
+    "fdopen",
+    "short-write",
+    "write",
+    "flush",
+    "close",
+    "replace",
+)
+
+
+def _recording_cli_exit() -> tuple[CliExit, list[str]]:
+    """Return an exit seam recording every user-facing failure message."""
+    exits: list[str] = []
+
+    def fake_exit(message: str, code: int = 0) -> None:
+        exits.append(message)
+        raise SystemExit(code)
+
+    return cast(CliExit, fake_exit), exits
+
+
+class _FaultInjectionFile:
+    """Writable file wrapper injecting one failure into the staged export."""
+
+    def __init__(
+        self, target: BinaryIO, fail_at: str, close_attempts: list[str]
+    ) -> None:
+        """Wrap one real staging file with a single failure point."""
+        self._target = target
+        self._fail_at = fail_at
+        self._close_attempts = close_attempts
+
+    def write(self, data: bytes) -> int:
+        """Forward the staged write or raise at the injected stage."""
+        if self._fail_at == "write":
+            raise OSError("staged write forced")
+        if self._fail_at == "short-write":
+            return self._target.write(data[:-1])
+        return self._target.write(data)
+
+    def flush(self) -> None:
+        """Forward the staged flush or raise at the injected stage."""
+        if self._fail_at == "flush":
+            raise OSError("staged flush forced")
+        self._target.flush()
+
+    def close(self) -> None:
+        """Close the real file or raise at the injected stage, exactly once."""
+        self._close_attempts.append(self._fail_at)
+        self._target.close()
+        if self._fail_at == "close":
+            raise OSError("staged close forced")
+
+    def __enter__(self) -> "_FaultInjectionFile":
+        """Enter the wrapped file's context and expose this wrapper."""
+        self._target.__enter__()
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        """Exit by closing this wrapper once."""
+        self.close()
+
+
+@pytest.mark.unit
+@pytest.mark.skipif(not hasattr(os, "fchmod"), reason="requires POSIX file modes")
+@pytest.mark.parametrize("fail_at", _EXPORT_FAILURE_STAGES)
+def test_failed_export_preserves_previous_contents(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fail_at: str
+) -> None:
+    """A failure at any staging stage leaves the previous export untouched."""
+    destination = tmp_path / "config.yaml"
+    destination.write_bytes(_PREVIOUS_EXPORT_BYTES)
+    wrapper_closes: list[str] = []
+    raw_closes: list[int] = []
+
+    def spying_close(fd: int) -> None:
+        raw_closes.append(fd)
+        os.close(fd)
+
+    monkeypatch.setattr(config_io, "_os_close", spying_close)
+
+    if fail_at == "create":
+
+        def failing_mkstemp(*_args: Any, **_kwargs: Any) -> Any:
+            raise PermissionError("staging creation forced")
+
+        monkeypatch.setattr(config_io, "_mkstemp", failing_mkstemp)
+    else:
+
+        def wrapping_fdopen(descriptor: int, *_args: Any, **_kwargs: Any) -> Any:
+            if fail_at == "fdopen":
+                raise OSError("staged fdopen forced")
+            return _FaultInjectionFile(
+                cast(BinaryIO, os.fdopen(descriptor, "wb")),
+                fail_at,
+                wrapper_closes,
+            )
+
+        monkeypatch.setattr(config_io, "_os_fdopen", wrapping_fdopen)
+
+    if fail_at == "replace":
+
+        def failing_replace(source: str, destination_path: str) -> None:
+            raise OSError("staged replace forced")
+
+        monkeypatch.setattr(config_io, "_os_replace", failing_replace)
+
+    cli_exit, exits = _recording_cli_exit()
+    with pytest.raises(SystemExit):
+        config_io._write_export_file(
+            str(destination), _REPLACEMENT_EXPORT_BYTES, cli_exit
+        )
+
+    assert "Failed to write config file" in exits[0]
+    assert destination.read_bytes() == _PREVIOUS_EXPORT_BYTES
+    assert [entry.name for entry in tmp_path.iterdir()] == ["config.yaml"]
+    if fail_at == "create":
+        assert not wrapper_closes and not raw_closes
+    elif fail_at == "fdopen":
+        assert not wrapper_closes and len(raw_closes) == 1
+    else:
+        assert wrapper_closes == [fail_at] and not raw_closes
+
+
+@pytest.mark.unit
+@pytest.mark.skipif(not hasattr(os, "fchmod"), reason="requires POSIX file modes")
+def test_export_new_destination_writes_owner_only_file(tmp_path: Path) -> None:
+    """A first export lands owner-only with the exact payload bytes."""
+    destination = tmp_path / "config.yaml"
+    cli_exit, exits = _recording_cli_exit()
+
+    config_io._write_export_file(str(destination), "config: true\n", cli_exit)
+
+    assert exits == []
+    assert destination.read_text(encoding="utf-8") == "config: true\n"
+    assert destination.stat().st_mode & 0o777 == config_io.EXPORT_FILE_MODE
+
+
+@pytest.mark.unit
+@pytest.mark.skipif(not hasattr(os, "fchmod"), reason="requires POSIX file modes")
+def test_export_restores_owner_permissions_under_restrictive_umask(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A staging file created with no mode bits still lands with mode 0600."""
+    real_mkstemp = config_io._mkstemp
+
+    def restrictive_mkstemp(*args: Any, **kwargs: Any) -> tuple[int, str]:
+        descriptor, name = real_mkstemp(*args, **kwargs)
+        os.chmod(name, 0)
+        return descriptor, name
+
+    monkeypatch.setattr(config_io, "_mkstemp", restrictive_mkstemp)
+    destination = tmp_path / "config.yaml"
+    cli_exit, exits = _recording_cli_exit()
+
+    config_io._write_export_file(str(destination), b"config: true\n", cli_exit)
+
+    assert exits == []
+    assert destination.stat().st_mode & 0o777 == config_io.EXPORT_FILE_MODE
+    assert destination.read_bytes() == b"config: true\n"
+
+
+@pytest.mark.unit
+def test_binary_profile_new_destination_writes_payload(tmp_path: Path) -> None:
+    """A first binary export writes the serialized payload and reports success."""
+    destination = tmp_path / "profile.cfg"
+    cli_exit, exits = _recording_cli_exit()
+    cli_print = MagicMock()
+
+    config_io._write_binary_profile(
+        str(destination), lambda: b"profile-bytes", cli_exit, cli_print
+    )
+
+    assert exits == []
+    assert destination.read_bytes() == b"profile-bytes"
+    cli_print.assert_called_once_with(f"Exported configuration to {destination}")
+
+
+@pytest.mark.unit
+def test_failed_binary_export_reports_no_success(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A failed binary export never reaches the success line."""
+    destination = tmp_path / "profile.cfg"
+    destination.write_bytes(_PREVIOUS_EXPORT_BYTES)
+
+    def failing_replace(source: str, destination_path: str) -> None:
+        raise OSError("staged replace forced")
+
+    monkeypatch.setattr(config_io, "_os_replace", failing_replace)
+    cli_exit, exits = _recording_cli_exit()
+    cli_print = MagicMock()
+
+    with pytest.raises(SystemExit):
+        config_io._write_binary_profile(
+            str(destination), lambda: b"profile-bytes", cli_exit, cli_print
+        )
+
+    cli_print.assert_not_called()
+    assert "Failed to write config file" in exits[0]
+    assert destination.read_bytes() == _PREVIOUS_EXPORT_BYTES
+    assert [entry.name for entry in tmp_path.iterdir()] == ["profile.cfg"]
+
+
+@pytest.mark.unit
+def test_failed_string_export_keeps_previous_utf8_contents(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A failed textual export leaves the prior document's bytes in place."""
+    previous = "config:\n  owner: original\n"
+    destination = tmp_path / "config.yaml"
+    destination.write_text(previous, encoding="utf-8")
+
+    def failing_replace(source: str, destination_path: str) -> None:
+        raise OSError("staged replace forced")
+
+    monkeypatch.setattr(config_io, "_os_replace", failing_replace)
+    cli_exit, exits = _recording_cli_exit()
+
+    with pytest.raises(SystemExit):
+        config_io._write_export_file(str(destination), "config: true\n", cli_exit)
+
+    assert "Failed to write config file" in exits[0]
+    assert destination.read_text(encoding="utf-8") == previous
+    assert [entry.name for entry in tmp_path.iterdir()] == ["config.yaml"]
 
 
 @pytest.mark.unit
