@@ -26,6 +26,7 @@ import serial  # type: ignore[import-untyped]
 import meshtastic.util
 from meshtastic._deadline import _remaining_timeout
 from meshtastic._interface_errors import _CONNECTION_WAIT_TIMEOUT_MSG
+from meshtastic._port_discovery import _describe_ports, _PortDescription
 from meshtastic.cancellation import (
     ConnectionCancelledError,
     _cancellable_init,
@@ -81,6 +82,44 @@ SERIAL_BOOTSTRAP_DECODE_ERROR_REASON = (
 SERIAL_PORT_PATH_EMPTY_ERROR = (
     "Serial port path cannot be empty; pass None to auto-detect."
 )
+
+
+def _port_display_name(detail: _PortDescription) -> str:
+    """Prefer the short tty device path and append the OS description."""
+    head = detail.device if detail.device != detail.name else detail.name
+    text = head
+    if detail.description:
+        text += f" - {detail.description}"
+    if detail.serial_number:
+        text += f" (serial {detail.serial_number})"
+    elif detail.usb_ids:
+        text += f" (USB {detail.usb_ids})"
+    return text
+
+
+def _port_extra_paths(detail: _PortDescription) -> list[str]:
+    """List the remaining paths that address the same physical port."""
+    head = detail.device if detail.device != detail.name else detail.name
+    extras = set(detail.aliases)
+    if detail.name != head:
+        extras.add(detail.name)
+    return sorted(extras - {head})
+
+
+def _multi_port_error_message(ports: list[str]) -> str:
+    """Render the ambiguous auto-detection error with one identifier group per port."""
+    lines = [
+        "Multiple serial ports were detected; "
+        "one serial port must be specified with '--port'.",
+        "  Auto-detection cannot disambiguate when multiple compatible devices "
+        "or overlapping USB VID/PID aliases are present.",
+        "  Detected ports:",
+    ]
+    for detail in _describe_ports(ports):
+        lines.append(f"    {_port_display_name(detail)}")
+        for extra_path in _port_extra_paths(detail):
+            lines.append(f"      also: {extra_path}")
+    return "\n".join(lines)
 
 
 class SerialInterface(StreamInterface):
@@ -194,15 +233,7 @@ class SerialInterface(StreamInterface):
         if len(ports) == 0:
             return None
         if len(ports) > 1:
-            message: str = (
-                "Multiple serial ports were detected; one serial port must be specified with '--port'.\n"
-            )
-            message += (
-                "  Auto-detection cannot disambiguate when multiple compatible devices "
-                "or overlapping USB VID/PID aliases are present.\n"
-            )
-            message += f"  Ports detected: {ports}"
-            raise self.MeshInterfaceError(message)
+            raise self.MeshInterfaceError(_multi_port_error_message(ports))
         return ports[0]
 
     # pylint: disable=R0917

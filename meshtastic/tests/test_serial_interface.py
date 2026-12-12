@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, mock_open, patch
 
 import pytest
 
+from .._port_discovery import _PortDescription
 from ..mesh_interface import MeshInterface
 from ..protobuf import config_pb2
 from ..serial_interface import (
@@ -83,6 +84,55 @@ def test_SerialInterface_multiple_ports(mocked_findPorts: MagicMock) -> None:
     mocked_findPorts.assert_called()
     assert "Multiple serial ports were detected" in str(exc_info.value)
     assert "'--port'" in str(exc_info.value)
+    assert "    /dev/ttyUSBfake1\n" in str(exc_info.value)
+    assert "    /dev/ttyUSBfake2" in str(exc_info.value)
+
+
+@pytest.mark.unit
+@patch(
+    "meshtastic.serial_interface._describe_ports",
+)
+@patch(
+    "meshtastic.util.findPorts",
+    return_value=["/dev/serial/by-id/usb-RAK", "/dev/serial/by-id/usb-T1000"],
+)
+def test_SerialInterface_multiple_ports_message_groups_identifiers(
+    mocked_findPorts: MagicMock, mocked_describe: MagicMock
+) -> None:
+    """The ambiguous-port error stacks one identifier group per detected port."""
+    mocked_describe.side_effect = lambda ports: [
+        _PortDescription(
+            name="/dev/serial/by-id/usb-RAK",
+            device="/dev/ttyUSB0",
+            aliases=("/dev/serial/by-path/pci-rak",),
+            description="RAKwireless WisCore RAK4631 Board",
+            serial_number="DE878BED061287C3",
+            usb_ids="1A86:0023",
+        ),
+        _PortDescription(
+            name="/dev/serial/by-id/usb-T1000",
+            device="/dev/ttyUSB1",
+            aliases=(),
+            description="Seeed Studio T1000-E-BOOT",
+            serial_number=None,
+            usb_ids="2886:0054",
+        ),
+    ]
+    with pytest.raises(MeshInterface.MeshInterfaceError) as exc_info:
+        SerialInterface(noProto=True)
+
+    message = str(exc_info.value)
+    assert "  Detected ports:" in message
+    assert (
+        "\n    /dev/ttyUSB0 - RAKwireless WisCore RAK4631 Board (serial DE878BED061287C3)\n"
+        in message
+    )
+    assert "\n      also: /dev/serial/by-path/pci-rak\n" in message
+    assert "\n      also: /dev/serial/by-id/usb-RAK\n" in message
+    assert "\n    /dev/ttyUSB1 - Seeed Studio T1000-E-BOOT (USB 2886:0054)\n" in message
+    assert "\n      also: /dev/serial/by-id/usb-T1000" in message
+    assert message.index("/dev/ttyUSB0") < message.index("/dev/ttyUSB1")
+    assert "Ports detected: [" not in message
 
 
 @pytest.mark.unit
