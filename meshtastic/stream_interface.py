@@ -574,23 +574,39 @@ class StreamInterface(MeshInterface):
         return None
 
     def _close_stream_safely(self) -> None:
-        """Best-effort close and clear of the underlying stream handle."""
+        """Best-effort close and clear of the underlying stream handle.
+
+        The handle is released even when the backend close raises an error
+        outside ``STREAM_CLOSE_EXCEPTIONS``, so a transport that cannot be
+        closed is never retried or left referenced by a later teardown.
+        """
         s = getattr(self, "stream", None)
         if s is not None:
-            with contextlib.suppress(*STREAM_CLOSE_EXCEPTIONS):
-                s.close()
-            self.stream = None
+            try:
+                with contextlib.suppress(*STREAM_CLOSE_EXCEPTIONS):
+                    s.close()
+            finally:
+                self.stream = None
 
     def _disconnected(self) -> None:
-        """Perform superclass disconnection cleanup, close the underlying stream if present, and clear the stream reference.
+        """Perform superclass disconnection cleanup and release the transport.
 
-        This method calls MeshInterface._disconnected(self), then, if self.stream is not None, closes it and sets self.stream to None.
+        Calls MeshInterface._disconnected(self), then closes the underlying
+        stream and clears the stream reference. A close() already in progress
+        owns transport teardown: it publishes the shutdown intent this reader
+        reacts to, and it still has to write the disconnect frame on that
+        stream before its own finally block closes it. Tearing the stream down
+        here would make that write raise StreamClosedError, which close()
+        swallows, and the radio would keep the session open.
         """
         super()._disconnected()
 
         with self._connect_lock:
-            logger.debug("Closing our port")
             self._stable_path = None
+            if self._stream_close_in_progress:
+                logger.debug("Close in progress; leaving stream teardown to close()")
+                return
+            logger.debug("Closing our port")
             self._close_stream_safely()
 
     def _write_bytes(self, b: bytes) -> None:
@@ -832,8 +848,14 @@ class StreamInterface(MeshInterface):
             super().close()
         finally:
             with self._connect_lock:
-                self._close_stream_safely()
-                self._stream_close_in_progress = False
+                try:
+                    self._close_stream_safely()
+                finally:
+                    # A teardown that raises must not leave the gate set: a
+                    # stuck gate turns close() into a silent no-op, makes
+                    # connect() warn and ignore, and suppresses the reader's
+                    # own teardown on an unexpected disconnect.
+                    self._stream_close_in_progress = False
 
     def _join_reader_thread(self) -> None:
         """Join the reader thread when it is alive and not the current thread."""
