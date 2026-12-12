@@ -271,6 +271,13 @@ remain callable and silent.
 | `BLEInterface.log_radio_handler`        | `COMPAT_STABLE_SHIM` | Silent         | Keep historical `async def` signature. |
 | `BLEInterface.legacy_log_radio_handler` | `COMPAT_STABLE_SHIM` | Silent         | Keep historical `async def` signature. |
 
+Notification callbacks (FROMNUM, LOGRADIO, and legacy LOGRADIO) are always
+invoked positionally as `handler(sender, payload)`. The 2.7.7 baseline spelled
+the first parameter `_`; `mtjk` spells it `sender` in the wrapper signatures.
+The rename is signature-only: because the library passes arguments
+positionally, a callback or override works regardless of what its first
+parameter is named. Callers should keep invoking these handlers positionally.
+
 Additional approved BLE compatibility and promotions:
 
 | Symbol                                                            | Status               | Warning policy | Notes                                                                              |
