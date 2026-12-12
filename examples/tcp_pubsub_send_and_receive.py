@@ -16,7 +16,7 @@ from pubsub import pub
 from meshtastic.tcp_interface import TCPInterface
 
 
-def on_receive(packet: Any, _interface: Any) -> None:
+def on_receive(packet: Any, interface: Any) -> None:  # pylint: disable=unused-argument
     """Print each inbound packet."""
     print(f"Received: {packet}")
 
