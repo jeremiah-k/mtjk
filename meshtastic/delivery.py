@@ -78,6 +78,21 @@ class _PendingDelivery:  # pylint: disable=too-many-instance-attributes
         ) = None
 
 
+@dataclass(frozen=True, slots=True)
+class _ManagedSend:
+    """Bind a queued transmission and its wakeup to one pending delivery."""
+
+    transmit: Callable[[], bool]
+    done: threading.Event
+
+    def __call__(self) -> bool:
+        return self.transmit()
+
+    def wait_for_progress(self, delay: float) -> None:
+        """Wake a capacity wait early when this delivery ends."""
+        self.done.wait(delay)
+
+
 class _DeliveryRuntime:
     """Track queue and routing feedback while callers own their packet IDs."""
 
@@ -106,7 +121,7 @@ class _DeliveryRuntime:
         envelope: mesh_pb2.ToRadio,
         send_impl: Callable[[mesh_pb2.ToRadio], None],
         generation: Callable[[], int],
-    ) -> Callable[[], bool] | None:
+    ) -> _ManagedSend | None:
         """Bind queue work to the exact delivery, even if another thread drains it."""
         if not envelope.HasField("packet"):
             return None
@@ -153,7 +168,7 @@ class _DeliveryRuntime:
                     pending.submitted = True
             return True
 
-        return transmit
+        return _ManagedSend(transmit, pending.done)
 
     def _submission_state(
         self, pending: _PendingDelivery

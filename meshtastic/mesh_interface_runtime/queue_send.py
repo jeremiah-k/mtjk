@@ -9,11 +9,14 @@ import logging
 import time
 from collections import OrderedDict
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from meshtastic._deadline import _DeadlineExpired, _remaining_timeout
 from meshtastic.payload_limits import _validate_firmware_payload_limits
 from meshtastic.protobuf import mesh_pb2
+
+if TYPE_CHECKING:
+    from meshtastic.delivery import _ManagedSend
 
 logger = logging.getLogger(__name__)
 
@@ -292,7 +295,7 @@ class _QueueSendRuntime:
         *,
         send_impl: Callable[[mesh_pb2.ToRadio], None],
         sleep_fn: Callable[[float], None],
-        managed_send: Callable[[], bool] | None = None,
+        managed_send: _ManagedSend | None = None,
     ) -> None:
         """Run outbound send/resend loop using queue ownership semantics."""
         # Validate the final envelope as well as any typed inner payload. This
@@ -380,6 +383,10 @@ class _QueueSendRuntime:
                         self._claim_active_send_id_locked(to_resend[1].packet.id)
                         managed = self._managed_sends.pop(id(to_resend[1]), None)
                 if to_resend is None:
+                    # Drain eligible packets even after an acknowledgment, but
+                    # never wait for capacity once this delivery has ended.
+                    if managed_send is not None and managed_send.done.is_set():
+                        break
                     with self._lock:
                         queue_has_items = bool(self._get_queue())
                     if not queue_has_items:

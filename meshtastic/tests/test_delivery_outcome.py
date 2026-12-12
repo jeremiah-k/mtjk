@@ -875,3 +875,39 @@ def test_redundant_dial_preserves_active_delivery_generation() -> None:
         dial.return_value.close.assert_called_once()
     finally:
         iface.close()
+
+
+def test_socket_loss_releases_caller_waiting_for_queue_capacity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A managed sender wakes while the failed socket's reconnect is stalled."""
+    iface = _make_delivery_test_interface()
+    iface.socket = _scripted_socket([])
+    iface.queueStatus = mesh_pb2.QueueStatus(free=0, maxlen=4)
+    outcomes: list[DeliveryOutcome | BaseException] = []
+    waiting = threading.Event()
+    queue = iface._queue_send_runtime
+    pop = queue._pop_for_send_locked
+
+    def observe_pop() -> tuple[int, mesh_pb2.ToRadio | bool] | None:
+        result = pop()
+        if result is None:
+            waiting.set()
+        return result
+
+    monkeypatch.setattr(queue, "_pop_for_send_locked", observe_pop)
+    monkeypatch.setattr(queue, "_queue_wait_delay_seconds", _OUTCOME_TIMEOUT_SECONDS)
+    worker = _send_outcome_in_thread(iface, outcomes)
+    try:
+        assert waiting.wait(_GATE_TIMEOUT_SECONDS)
+        with patch.object(iface, "_attempt_reconnect"):
+            assert iface._read_bytes(1) == b""
+        _join_worker(worker)
+        assert len(outcomes) == 1
+        assert isinstance(outcomes[0], MeshInterface.MeshInterfaceError)
+        assert "Connection lost before packet submission" in str(outcomes[0])
+        assert not iface.queue
+        assert not iface._delivery_runtime._pending
+        assert not queue._managed_sends
+    finally:
+        iface.close()
