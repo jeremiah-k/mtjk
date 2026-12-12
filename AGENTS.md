@@ -239,16 +239,12 @@ Current `COMPAT_DEPRECATE` methods:
 
 ## Baseline Generation
 
-When generating API baselines, use the Make targets so uv includes the analysis extra and powermon group:
+When generating the API baseline, use the Make target so uv includes the analysis extra and powermon group:
 
 ```bash
 make api-baseline
-make api-baseline-master
 ```
 
 - `make api-baseline` writes `meshtastic/tests/api_baselines/api_baseline.json` from the current tree via `bin/extract_api_surface.py`.
-- `make api-baseline-master` writes `meshtastic/tests/api_baselines/api_baseline_master.json` from `upstream/master` via `bin/generate_master_api_baseline.sh`.
-  - Requires an `upstream` remote pointing at `meshtastic/python` (`git remote add upstream https://github.com/meshtastic/python.git` if missing).
-  - A nightly workflow (`.github/workflows/sync-upstream-master.yml`) refreshes the committed snapshot and opens a PR against `develop` when the upstream surface changes. Note: CI cannot mirror `upstream/master` to a fork branch because `GITHUB_TOKEN` cannot push trees containing workflow files; local runs fetch `upstream` directly.
 
 Running without the optional dependencies may miss modules like `slog` that depend on optional packages. (The mesh tunnel is in-tree and stdlib-only.)

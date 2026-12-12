@@ -2,12 +2,10 @@
 """Statically extract the public API surface from meshtastic source files.
 
 Uses the ast module to parse Python source without importing anything.
-Outputs a JSON baseline that can be diffed between branches.
+Outputs a JSON baseline that can be diffed between source trees.
 
 Usage:
     python bin/extract_api_surface.py /path/to/meshtastic-package-dir
-    python bin/extract_api_surface.py /path/to/meshtastic \
-        --provenance-ref upstream/master --provenance-sha <sha>
 """
 
 import argparse
@@ -524,30 +522,9 @@ def main() -> None:
         description="Statically extract the public API surface of a meshtastic package tree."
     )
     parser.add_argument("pkg_dir", help="Path to the meshtastic package directory")
-    parser.add_argument(
-        "--provenance-ref",
-        help=(
-            "Owning ref label for committed baselines (e.g. upstream/master). "
-            "Requires --provenance-sha."
-        ),
-    )
-    parser.add_argument(
-        "--provenance-sha",
-        help="Resolved full commit SHA of the extracted source tree. Requires --provenance-ref.",
-    )
     args = parser.parse_args()
-    if (args.provenance_ref is None) != (args.provenance_sha is None):
-        parser.error("--provenance-ref and --provenance-sha must be passed together")
 
     surface = extract_api_surface(args.pkg_dir)
-    if args.provenance_ref is not None and args.provenance_sha is not None:
-        # Provenance records which source tree a committed baseline snapshot
-        # came from. It is metadata only: the comparator reads just the
-        # surface keys, so this never affects API-diff semantics.
-        surface["provenance"] = {
-            "ref": args.provenance_ref,
-            "sha": args.provenance_sha,
-        }
     print(json.dumps(surface, indent=2, sort_keys=True))
 
 

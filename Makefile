@@ -1,8 +1,7 @@
-.PHONY: all clean test ci ci-base lint lint-tests audit-deps docs cov open-coverage virt virt-meshtasticd virt-smokevirt-meshtasticd simradio smoke1 smoke1-destructive slow install check-artifacts examples protobufs protobufs-update api-baseline api-baseline-master field-reference FORCE
+.PHONY: all clean test ci ci-base lint lint-tests audit-deps docs cov open-coverage virt virt-meshtasticd virt-smokevirt-meshtasticd simradio smoke1 smoke1-destructive slow install check-artifacts examples protobufs protobufs-update api-baseline field-reference FORCE
 
 UV_RUN := uv run --locked
 API_BASELINE_FILE := meshtastic/tests/api_baselines/api_baseline.json
-API_BASELINE_REF ?= upstream/master
 
 all: test
 
@@ -33,12 +32,6 @@ field-reference:
 # generate API baseline from current working tree
 api-baseline:
 	$(UV_RUN) --all-extras --group powermon python bin/extract_api_surface.py meshtastic > $(API_BASELINE_FILE)
-
-# generate API baseline from the upstream source snapshot (upstream/master;
-# add the remote first if needed: git remote add upstream
-# https://github.com/meshtastic/python.git)
-api-baseline-master:
-	./bin/generate_master_api_baseline.sh "$(API_BASELINE_REF)"
 
 # only run the smoke tests against the virtual device
 virt:

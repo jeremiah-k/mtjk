@@ -249,12 +249,10 @@ porting: upstream changes of interest are cherry-picked and adapted, and an
 upstream merge is done only occasionally, after the fixes of interest have
 already been ported. Porting a fix does not require a merge.
 
-Two automations watch upstream without coupling this fork's history to it:
+One automation watches upstream without coupling this fork's history to it:
 
 - the protobufs digest automation tracks the current `meshtastic/protobufs`
-  revision and regenerates the bindings;
-- the nightly API-baseline workflow snapshots the upstream master surface and
-  opens a PR when it drifts, so upstream API changes stay visible.
+  revision and regenerates the bindings.
 
 ## Project evolution
 

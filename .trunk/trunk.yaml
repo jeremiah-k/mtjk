@@ -13,9 +13,7 @@ plugins:
       uri: https://github.com/trunk-io/plugins
 repo:
   # The fork's primary branch is develop (never main/master), so trunk
-  # check must diff against it explicitly; auto-detection fails here and
-  # would never consult the `upstream` remote reserved for the sync
-  # workflow.
+  # check must diff against it explicitly; auto-detection cannot infer it.
   trunk_branch: develop
 lint:
   files:
