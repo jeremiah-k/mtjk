@@ -978,8 +978,14 @@ def test_reader_teardown_during_close_keeps_disconnect_frame() -> None:
         # Force the race the exit hook can hit: the reader has already seen the
         # published shutdown intent and finishes its teardown before the write.
         thread = getattr(self, "_rxThread", None)
-        if thread is not None and thread.is_alive():
+        if thread is not None:
             thread.join(timeout=5)
+            # A reader that is still alive has not established the ordering this
+            # test exists to exercise; without this the frame would be written
+            # before the reader's teardown and the assertions could still pass.
+            assert (
+                not thread.is_alive()
+            ), "reader did not finish its teardown before the disconnect write"
         original_send_disconnect(self)
 
     try:
