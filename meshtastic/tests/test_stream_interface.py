@@ -301,11 +301,14 @@ def test_shared_close_resets_close_in_progress_on_super_close_error() -> None:
 
 @pytest.mark.unit
 @pytest.mark.usefixtures("reset_mt_config")
-def test_close_joins_reader_thread_when_shared_close_raises() -> None:
-    """close() should always attempt to join reader thread even on shared-close errors."""
+def test_close_joins_reader_thread_when_super_close_raises() -> None:
+    """The close owner joins the reader even when protocol cleanup raises."""
     iface = StreamInterface(noProto=True, connectNow=False)
     with (
-        patch.object(iface, "_shared_close", side_effect=RuntimeError("close failed")),
+        patch(
+            "meshtastic.stream_interface.MeshInterface.close",
+            side_effect=RuntimeError("close failed"),
+        ),
         patch.object(iface, "_join_reader_thread") as join_reader,
     ):
         with pytest.raises(RuntimeError, match="close failed"):
@@ -366,7 +369,9 @@ def test_connect_cleans_up_when_start_config_fails() -> None:
         iface._rxThread.ident = None
         with (
             patch.object(iface, "_start_config", side_effect=RuntimeError("boom")),
-            patch.object(iface, "_shared_close") as shared_close,
+            patch.object(
+                iface, "_shared_close", wraps=iface._shared_close
+            ) as shared_close,
             patch.object(iface, "_join_reader_thread") as join_reader,
         ):
             with pytest.raises(RuntimeError, match="boom"):
@@ -395,7 +400,9 @@ def test_connect_cleans_up_when_wait_connected_fails() -> None:
             patch.object(
                 iface, "_wait_connected", side_effect=RuntimeError("wait failed")
             ),
-            patch.object(iface, "_shared_close") as shared_close,
+            patch.object(
+                iface, "_shared_close", wraps=iface._shared_close
+            ) as shared_close,
             patch.object(iface, "_join_reader_thread") as join_reader,
         ):
             with pytest.raises(RuntimeError, match="wait failed"):

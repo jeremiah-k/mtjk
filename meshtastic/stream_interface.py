@@ -784,15 +784,21 @@ class StreamInterface(MeshInterface):
         self._write_bytes(header + b)
 
     def close(self) -> None:
-        """Shut down the stream connection and request the background reader thread to exit.
+        """Shut down the stream connection through the shared close owner.
 
-        Sets the internal shutdown flag to request reader termination, attempts to join the reader thread
-        for up to 2 seconds (skipping join if the thread was never started), and logs a warning if the
-        reader remains alive after the timeout.
+        The caller that acquires the close gate publishes the shutdown intent,
+        performs native teardown and joins the reader for up to
+        READER_THREAD_JOIN_TIMEOUT seconds, logging a warning when the reader
+        remains alive after the timeout. A close that arrives while another
+        caller owns the gate performs neither teardown nor join.
         """
         logger.debug("Closing stream")
+        self._shared_close()
+
+    def _close_transport_and_join_reader(self) -> None:
+        """Release the native transport, then join its reader outside the connect lock."""
         try:
-            self._shared_close()
+            self._close_stream_safely()
         finally:
             self._join_reader_thread()
 
@@ -812,27 +818,26 @@ class StreamInterface(MeshInterface):
         background readers don't treat intentional close as an unexpected
         disconnect. Calls MeshInterface.close() while the stream is still open
         so best-effort disconnect frames can be transmitted, then closes the
-        underlying stream in a finally block to unblock pending reads and ensure
-        resources are released even when no reader thread was started (for
-        example, connectNow=False tests).
+        underlying transport and joins the reader in a finally block. Only the
+        caller that acquired the close gate may perform either operation. Keep
+        the gate set until teardown and the bounded join have completed, but do
+        not hold the connect lock across native close or thread join.
 
         All shutdown state transitions are synchronized with connect() via
         _connect_lock to prevent a concurrent connect() from clearing the
         shutdown intent and restarting the reader against a closed stream.
 
         If cancellation interrupts a concrete constructor before this lock
-        exists, only its already-created native stream is closed. TCP's own
-        close() then retires any socket, and the MeshInterface state has not
-        yet been initialized or adopted.
+        exists, only its already-created native transport is closed; the
+        MeshInterface state has not yet been initialized or adopted.
         """
         _untrack_open_stream_interface(self)
         connect_lock = getattr(self, "_connect_lock", None)
         if connect_lock is None:
             # Serial/TCP may cancel before StreamInterface.__init__ creates its
-            # lock. The subclasses own native handles at that point; closing
-            # their stream here also permits TCP.close() to retire its socket.
+            # lock. Only the native transport needs teardown at that point.
             self._wantExit = True
-            self._close_stream_safely()
+            self._close_transport_and_join_reader()
             return
         with connect_lock:
             if self._stream_close_in_progress:
@@ -847,14 +852,13 @@ class StreamInterface(MeshInterface):
         try:
             super().close()
         finally:
-            with self._connect_lock:
-                try:
-                    self._close_stream_safely()
-                finally:
-                    # A teardown that raises must not leave the gate set: a
-                    # stuck gate turns close() into a silent no-op, makes
-                    # connect() warn and ignore, and suppresses the reader's
-                    # own teardown on an unexpected disconnect.
+            try:
+                self._close_transport_and_join_reader()
+            finally:
+                with self._connect_lock:
+                    # Keep the gate owned through native teardown and reader
+                    # join, including when either raises.
+                    self._stable_path = None
                     self._stream_close_in_progress = False
 
     def _join_reader_thread(self) -> None:

@@ -1530,17 +1530,17 @@ def test_TCPInterface_close_no_socket() -> None:
 
 
 @pytest.mark.unit
-def test_TCPInterface_close_exception_from_shared_close_propagates() -> None:
-    """Test close() propagates exceptions from _shared_close."""
+def test_TCPInterface_close_exception_from_super_close_propagates() -> None:
+    """Protocol cleanup errors propagate after the close owner releases the socket."""
     with patch("socket.socket"):
         iface = TCPInterface(hostname="localhost", noProto=True, connectNow=False)
         try:
             mock_socket = MagicMock()
             iface.socket = mock_socket
 
-            # Patch on the instance to override method lookup
-            with patch.object(
-                iface, "_shared_close", side_effect=RuntimeError("Shared close failed")
+            with patch(
+                "meshtastic.stream_interface.MeshInterface.close",
+                side_effect=RuntimeError("Shared close failed"),
             ):
                 # Exception should propagate
                 with pytest.raises(RuntimeError, match="Shared close failed"):

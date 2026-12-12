@@ -294,7 +294,7 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
         -------
         bool
             `True` if this call cleared `self.socket` (because it still matched
-            `sock`), otherwise `False`.
+            `sock` and close did not own teardown), otherwise `False`.
         """
         if sock is None:
             return False
@@ -302,15 +302,21 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
         # performing native close. Closing first left a window where reconnect
         # could report a closed handle as its current successful owner.
         retired_generation = None
-        with self._reconnect_lock:
-            is_current = self.socket is sock
-            if is_current:
-                # Transport ownership precedes the heartbeat lock, as on
-                # adoption. close() handles retirement once closing begins.
-                with self._heartbeat_lock:
-                    if not self._closing:
-                        retired_generation = self._connection_generation
-                    self.socket = None
+        with self._connect_lock:
+            # Once close publishes shutdown intent, it alone owns the socket,
+            # including the write half of a socket whose reader observed EOF.
+            # Synchronize this decision with the close gate, not just _wantExit.
+            if self._stream_close_in_progress:
+                return False
+            with self._reconnect_lock:
+                is_current = self.socket is sock
+                if is_current:
+                    # Transport ownership precedes the heartbeat lock, as on
+                    # adoption. close() handles retirement once closing begins.
+                    with self._heartbeat_lock:
+                        if not self._closing:
+                            retired_generation = self._connection_generation
+                        self.socket = None
         # A native close may block while another thread adopts a successor.
         # Notify outside both locks and never read the generation again.
         if retired_generation is not None:
@@ -435,10 +441,12 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
         the reader indefinitely.
         """
         logger.debug("Closing TCP stream")
-        # Request shutdown using StreamInterface shared cleanup and then perform
-        # TCP-specific socket teardown before joining the reader thread.
+        self._shared_close()
+
+    def _close_transport_and_join_reader(self) -> None:
+        """Finish TCP teardown only while the shared close gate is owned."""
         try:
-            self._shared_close()
+            self._close_stream_safely()
         finally:
             self._close_socket_and_join_reader()
 
@@ -867,7 +875,7 @@ class TCPInterface(StreamInterface):  # pylint: disable=too-many-instance-attrib
                     self._attempt_reconnect()
                 else:
                     logger.debug(
-                        "Socket changed during read cleanup, skipping reconnect"
+                        "Socket changed or close owns teardown, skipping reconnect"
                     )
                 return b""
             with self._reconnect_lock:
