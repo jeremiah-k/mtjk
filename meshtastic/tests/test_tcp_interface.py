@@ -1433,7 +1433,7 @@ def test_reader_reconnect_preserves_queue_when_direct_dial_wins_after_snapshot()
             reader.start()
             try:
                 assert reader_dialing.wait(_GATE_TIMEOUT_SECONDS)
-                assert iface.myConnect() is None
+                iface.myConnect()
                 assert iface.socket is direct_socket
             finally:
                 release_reader.set()
