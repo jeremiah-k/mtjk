@@ -121,12 +121,6 @@ PACKET_ID_RANDOM_SHIFT_BITS = 10
 QUEUE_WAIT_DELAY_SECONDS = 0.5
 
 UNKNOWN_SNR_QUARTER_DB = -128
-MISSING_NODE_NUM_ERROR_TEMPLATE = "NodeId {destination_id} has no numeric 'num' in DB"
-NODE_NOT_FOUND_IN_DB_ERROR_TEMPLATE = "NodeId {destination_id} not found in DB"
-NODE_NOT_FOUND_DB_UNAVAILABLE_ERROR_TEMPLATE = (
-    "NodeId {destination_id} not found and node DB is unavailable"
-)
-HEX_NODE_ID_TAIL_CHARS = frozenset("0123456789abcdefABCDEF")
 NO_RESPONSE_FIRMWARE_ERROR: str = (
     "No response from node. At least firmware 2.1.22 is required on the destination node."
 )
@@ -134,77 +128,6 @@ NO_RESPONSE_FIRMWARE_ERROR: str = (
 JSONValue: TypeAlias = (
     None | bool | int | float | str | list["JSONValue"] | dict[str, "JSONValue"]
 )
-
-
-# Module-level cached predicates for _select_from_radio_branch to avoid
-# recreating lambdas on every call. Each predicate follows the signature
-# Callable[[mesh_pb2.FromRadio, _FromRadioContext], bool].
-def _fr_has_my_info(fr: mesh_pb2.FromRadio, _ctx: Any) -> bool:
-    return fr.HasField("my_info")
-
-
-def _fr_has_metadata(fr: mesh_pb2.FromRadio, _ctx: Any) -> bool:
-    return fr.HasField("metadata")
-
-
-def _fr_has_node_info(fr: mesh_pb2.FromRadio, _ctx: Any) -> bool:
-    return fr.HasField("node_info")
-
-
-def _fr_is_config_complete_id(fr: mesh_pb2.FromRadio, ctx: Any) -> bool:
-    return fr.config_complete_id != 0 and fr.config_complete_id == ctx.config_id
-
-
-def _fr_has_channel(fr: mesh_pb2.FromRadio, _ctx: Any) -> bool:
-    return fr.HasField("channel")
-
-
-def _fr_has_packet(fr: mesh_pb2.FromRadio, _ctx: Any) -> bool:
-    return fr.HasField("packet")
-
-
-def _fr_has_log_record(fr: mesh_pb2.FromRadio, _ctx: Any) -> bool:
-    return fr.HasField("log_record")
-
-
-def _fr_has_queue_status(fr: mesh_pb2.FromRadio, _ctx: Any) -> bool:
-    return fr.HasField("queueStatus")
-
-
-def _fr_has_client_notification(fr: mesh_pb2.FromRadio, _ctx: Any) -> bool:
-    return fr.HasField("clientNotification")
-
-
-def _fr_has_mqtt_client_proxy_message(fr: mesh_pb2.FromRadio, _ctx: Any) -> bool:
-    return fr.HasField("mqttClientProxyMessage")
-
-
-def _fr_has_xmodem_packet(fr: mesh_pb2.FromRadio, _ctx: Any) -> bool:
-    return fr.HasField("xmodemPacket")
-
-
-def _fr_is_rebooted(fr: mesh_pb2.FromRadio, _ctx: Any) -> bool:
-    return fr.HasField("rebooted") and fr.rebooted
-
-
-def _fr_has_config_or_module_config(fr: mesh_pb2.FromRadio, _ctx: Any) -> bool:
-    return fr.HasField("config") or fr.HasField("moduleConfig")
-
-
-# Exported references for _select_from_radio_branch
-_FR_HAS_MY_INFO = _fr_has_my_info
-_FR_HAS_METADATA = _fr_has_metadata
-_FR_HAS_NODE_INFO = _fr_has_node_info
-_FR_IS_CONFIG_COMPLETE_ID = _fr_is_config_complete_id
-_FR_HAS_CHANNEL = _fr_has_channel
-_FR_HAS_PACKET = _fr_has_packet
-_FR_HAS_LOG_RECORD = _fr_has_log_record
-_FR_HAS_QUEUE_STATUS = _fr_has_queue_status
-_FR_HAS_CLIENT_NOTIFICATION = _fr_has_client_notification
-_FR_HAS_MQTT_CLIENT_PROXY_MESSAGE = _fr_has_mqtt_client_proxy_message
-_FR_HAS_XMODEM_PACKET = _fr_has_xmodem_packet
-_FR_IS_REBOOTED = _fr_is_rebooted
-_FR_HAS_CONFIG_OR_MODULE_CONFIG = _fr_has_config_or_module_config
 
 
 def _normalize_json_serializable(value: object) -> JSONValue:
@@ -221,37 +144,6 @@ def _normalize_json_serializable(value: object) -> JSONValue:
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
     return str(value)
-
-
-def _format_missing_node_num_error(destination_id: int | str) -> str:
-    """Return a consistent error message for nodes missing numeric IDs."""
-    return MISSING_NODE_NUM_ERROR_TEMPLATE.format(destination_id=destination_id)
-
-
-def _format_node_not_found_in_db_error(destination_id: int | str) -> str:
-    """Return a consistent error for node IDs missing from an available node DB."""
-    return NODE_NOT_FOUND_IN_DB_ERROR_TEMPLATE.format(destination_id=destination_id)
-
-
-def _format_node_db_unavailable_error(destination_id: int | str) -> str:
-    """Return a consistent error for node IDs when node DB is unavailable."""
-    return NODE_NOT_FOUND_DB_UNAVAILABLE_ERROR_TEMPLATE.format(
-        destination_id=destination_id
-    )
-
-
-def _extract_hex_node_id_body(destination_id: str) -> str | None:
-    """Return an 8-hex node-id body when ``destination_id`` matches supported forms."""
-    candidate = destination_id
-    if destination_id.startswith("!"):
-        candidate = destination_id[1:]
-    elif destination_id.startswith(("0x", "0X")):
-        candidate = destination_id[2:]
-    if len(candidate) != 8:
-        return None
-    if not all(ch in HEX_NODE_ID_TAIL_CHARS for ch in candidate):
-        return None
-    return candidate
 
 
 def _logger_has_visible_info_handler(target_logger: logging.Logger) -> bool:
