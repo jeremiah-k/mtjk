@@ -866,8 +866,8 @@ class StreamInterface(MeshInterface):
         _DEVICE_LOG_LINE_TRUNCATION_MARKER and discards the rest through the
         terminating newline; framing bytes keep their reader-loop handling, so
         a START1 START2 pair inside an overflowing line is still recognized as
-        a frame start. A log byte equal to START1 or START2 cannot be carried
-        by this framing because the reader treats it as a frame candidate.
+        a frame start. A log byte equal to START1 is ambiguous because the
+        reader treats it as a frame candidate before decoding log bytes.
 
         Parameters
         ----------
@@ -881,9 +881,9 @@ class StreamInterface(MeshInterface):
             self._handle_log_line(self.cur_log_line)
             self._reset_log_line_state()
             return
-        self._log_line_input_bytes += len(b)
         if self._log_line_truncated:
             return
+        self._log_line_input_bytes += len(b)
         if self._log_line_input_bytes > _DEVICE_LOG_LINE_MAX_INPUT_BYTES:
             self._log_line_truncated = True
             self.cur_log_line += _DEVICE_LOG_LINE_TRUNCATION_MARKER

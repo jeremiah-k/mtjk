@@ -979,6 +979,7 @@ def test_handle_log_byte_truncates_oversized_line_once_and_recovers() -> None:
         with patch.object(iface, "_handle_log_line") as handle_log_line:
             for _ in range(_DEVICE_LOG_LINE_MAX_INPUT_BYTES + 64):
                 iface._handle_log_byte(b"a")
+            assert iface._log_line_input_bytes == _DEVICE_LOG_LINE_MAX_INPUT_BYTES + 1
             assert iface.cur_log_line == (
                 "a" * _DEVICE_LOG_LINE_MAX_INPUT_BYTES
                 + _DEVICE_LOG_LINE_TRUNCATION_MARKER
