@@ -904,6 +904,8 @@ class _RecordingStream:
         self.closed = False
 
     def write(self, data: bytes) -> int:
+        if self.closed:
+            raise OSError("write on closed stream")
         self.written.append(bytes(data))
         return len(data)
 
@@ -969,6 +971,7 @@ def test_reader_teardown_during_close_keeps_disconnect_frame() -> None:
     iface.stream = stream
     iface.connect()
     iface.noProto = False
+    iface._stable_path = "/dev/serial/by-id/radio"
     reader = iface._rxThread
     assert reader is not None and reader.is_alive()
 
@@ -999,6 +1002,7 @@ def test_reader_teardown_during_close_keeps_disconnect_frame() -> None:
 
     assert b"".join(stream.written).count(disconnect) == 1, stream.written
     assert stream.written[-1] == disconnect, stream.written
+    assert iface._stable_path is None
     assert stream.close_threads == [
         threading.current_thread().name
     ], stream.close_threads

@@ -602,11 +602,11 @@ class StreamInterface(MeshInterface):
         super()._disconnected()
 
         with self._connect_lock:
+            self._stable_path = None
             if self._stream_close_in_progress:
                 logger.debug("Close in progress; leaving stream teardown to close()")
                 return
             logger.debug("Closing our port")
-            self._stable_path = None
             self._close_stream_safely()
 
     def _write_bytes(self, b: bytes) -> None:
