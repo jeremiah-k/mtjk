@@ -202,3 +202,25 @@ def test_acknowledgment_echo_gets_no_reply() -> None:
     reply_message.onReceive(_packet(reply_message._REPLY_ACK_TEXT), interface)
 
     interface.sendText.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("sender", [-1, 0x100000000])
+def test_out_of_range_sender_gets_no_reply(sender: int) -> None:
+    """A source outside the wire address range cannot receive an acknowledgment."""
+    interface = _interface()
+
+    reply_message.onReceive(_packet("hello", **{"from": sender}), interface)
+
+    interface.sendText.assert_not_called()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("destination", [None, True, "123", 789, 0x100000000])
+def test_unrelated_or_invalid_destination_gets_no_reply(destination: object) -> None:
+    """Only packets addressed to this node or broadcast get an acknowledgment."""
+    interface = _interface()
+
+    reply_message.onReceive(_packet("hello", to=destination), interface)
+
+    interface.sendText.assert_not_called()

@@ -4,12 +4,12 @@ Purpose: demonstrate receive callback + generated reply flow.
 Transport scope: Serial default, optional TCP/BLE.
 Behavior: listens for text, prints message metadata, and sends one short,
 content-free acknowledgment addressed to the sending node on the channel
-the message arrived on. Direct and broadcast messages are treated the
+the message arrived on. Only messages addressed to this node or broadcast
+are acknowledged. Direct and broadcast messages are treated the
 same way: every acknowledgment is addressed to its sender, which is
 deliberately stricter than the CLI ``--reply`` behavior, where a broadcast
 message keeps a quoted reply to the whole channel. Addressing a message
-to one node does not encrypt it; a directed reply is not a confidentiality
-guarantee.
+to one node does not by itself guarantee confidentiality.
 Expected output: "Connected..." plus message/acknowledgment lines while running.
 Cleanup/error handling: clear connect failures and graceful Ctrl+C close.
 """
@@ -54,7 +54,7 @@ def _is_replyable_sender(value: object) -> TypeGuard[int]:
     """
     if isinstance(value, bool) or not isinstance(value, int):
         return False
-    return value != BROADCAST_NUM and value > _RESERVED_NODE_NUM_MAX
+    return _RESERVED_NODE_NUM_MAX < value < BROADCAST_NUM
 
 
 def onReceive(packet: dict[str, Any], interface: MeshInterface) -> None:
@@ -69,6 +69,13 @@ def onReceive(packet: dict[str, Any], interface: MeshInterface) -> None:
     if packet.get("from") == my_info.my_node_num:
         return
     if text.startswith(_REPLY_ECHO_PREFIX):
+        return
+    destination = packet.get("to")
+    if (
+        not isinstance(destination, int)
+        or isinstance(destination, bool)
+        or destination not in (my_info.my_node_num, BROADCAST_NUM)
+    ):
         return
     sender = packet.get("from")
     if not _is_replyable_sender(sender):
