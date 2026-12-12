@@ -21,7 +21,8 @@ from pubsub import pub
 from meshtastic.tcp_interface import TCPInterface
 
 CONNECTION_WAIT_TIMEOUT_SEC = 30
-TIMEOUT_EXIT_CODE = 2
+# argparse exits with status 2 on a usage error, so the timeout needs its own.
+TIMEOUT_EXIT_CODE = 3
 
 
 def main() -> int:
