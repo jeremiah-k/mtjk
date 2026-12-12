@@ -789,7 +789,11 @@ def test_repeated_reader_reconnects_release_all_queue_bookkeeping() -> None:
                 assert iface._close_socket_if_current(iface.socket)
             to_radio = _reconnect_to_radio(_RECONNECT_DROPPED_PACKET_ID)
             _fail_send_and_requeue(iface, to_radio)
-            iface.queue[_RECONNECT_DROPPED_PACKET_ID + 1] = False
+            ack_id = _RECONNECT_DROPPED_PACKET_ID + 1
+            status = mesh_pb2.QueueStatus(free=3, maxlen=4, mesh_packet_id=ack_id)
+            iface._handle_queue_status_from_radio(status)
+            assert iface.queue[ack_id] is False
+            assert ack_id in runtime._unexpected_ack_tombstones
             assert len(iface.queue) == 2
 
             iface._rxThread = threading.current_thread()
@@ -801,6 +805,7 @@ def test_repeated_reader_reconnects_release_all_queue_bookkeeping() -> None:
             assert len(runtime._claimed_queue_status_by_id) == 0
             assert len(runtime._managed_sends) == 0
             assert len(runtime._awaiting_queue_status_ids) == 0
+            assert len(runtime._unexpected_ack_tombstones) == 0
     finally:
         iface.close()
 
@@ -1440,4 +1445,36 @@ def test_reader_reconnect_preserves_queue_when_direct_dial_wins_after_snapshot()
         assert runtime._packet_uses_capacity_by_id[packet.packet.id] is True
     finally:
         release_reader.set()
+        iface.close()
+
+
+@pytest.mark.unit
+def test_reconnect_drop_preserves_active_and_replaced_ack_tombstones() -> None:
+    """False entries share identity, but their ACK records have distinct owners."""
+    iface = TCPInterface(hostname="localhost", noProto=True, connectNow=False)
+    runtime = iface._queue_send_runtime
+    active_id, replaced_id = 101, 102
+    try:
+        for packet_id in (active_id, replaced_id):
+            iface._handle_queue_status_from_radio(
+                mesh_pb2.QueueStatus(free=3, maxlen=4, mesh_packet_id=packet_id)
+            )
+        with iface._queue_lock:
+            runtime._claim_active_send_id_locked(active_id)
+        snapshot = runtime._snapshot_reconnect_queue()
+        old_timestamp = runtime._unexpected_ack_tombstones[replaced_id]
+        # Consume the old sentinel, then receive a new unmatched ACK for the ID.
+        for _ in range(2):
+            iface._handle_queue_status_from_radio(
+                mesh_pb2.QueueStatus(free=3, maxlen=4, mesh_packet_id=replaced_id)
+            )
+        assert runtime._unexpected_ack_tombstones[replaced_id] is not old_timestamp
+        assert runtime._drop_queued_entries_for_reconnect(snapshot) == []
+        assert iface.queue[active_id] is False
+        assert iface.queue[replaced_id] is False
+        assert active_id in runtime._unexpected_ack_tombstones
+        assert replaced_id in runtime._unexpected_ack_tombstones
+    finally:
+        with iface._queue_lock:
+            runtime._release_active_send_id_locked(active_id)
         iface.close()
