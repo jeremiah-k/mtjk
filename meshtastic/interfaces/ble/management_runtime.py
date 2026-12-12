@@ -351,14 +351,18 @@ class BLEManagementCommandHandler:
                 class_method = inspect.getattr_static(
                     type(self._iface), method_name, None
                 )
-                if class_method is not None and class_method is not base_method:
-                    return _invoke_override()
             except Exception:  # noqa: BLE001 - lookup fallback
                 logger.debug(
                     "Override lookup fallback suppressed exception for %s",
                     method_name,
                     exc_info=True,
                 )
+            else:
+                # Only lookup and inspection failures fall back. A selected
+                # hook that raises must surface its error to the caller
+                # instead of silently re-running the default implementation.
+                if class_method is not None and class_method is not base_method:
+                    return _invoke_override()
         return fallback(*args, **kwargs)
 
     def resolve_target_address_for_management(self, address: str | None) -> str:
