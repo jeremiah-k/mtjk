@@ -1,11 +1,11 @@
 # example configuration file with snake_case keys
+# Provision channels in a separate step (--seturl or a document whose only
+# write is channel_url); see docs/guides/cli-configuration.md.
 owner: Bob TBeam
 owner_short: BOB
 
-channel_url: https://meshtastic.org/e/#CgMSAQESCDgBQANIAVAe
-
 canned_messages: Hi|Bye|Yes|No|Ok
-ringtone: 24:d=32,o=5,b=565:f6,p,f6,4p,p,f6,p,f6,2p,p,b6,p,b6,p,b6,p,b6,p,b,p,b,p,b,p,b,p,b,p,b,p,b,p,b,1p.,2p.,p
+ringtone: 24:d=32,o=5,b=565:f6,p,f6,4p,p,f6,p,f6,2p,p,b6,p,b6,p,b6,p,b6,p,b6,p,b,p,b,p,b,p,b,p,b,p,b,p,b,p,b,1p.,2p.,p
 
 location:
   lat: 35.88888
@@ -15,7 +15,7 @@ location:
 config:
   bluetooth:
     enabled: true
-  device:
+  security:
     serial_enabled: true
   display:
     screen_on_secs: 600
@@ -27,8 +27,7 @@ config:
   network:
     ntp_server: 0.pool.ntp.org
   position:
-    gps_attempt_time: 900
-    gps_enabled: true
+    gps_mode: ENABLED
     gps_update_interval: 120
     position_broadcast_secs: 900
     position_broadcast_smart_enabled: true
