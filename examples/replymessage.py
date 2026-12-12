@@ -2,20 +2,28 @@
 
 Purpose: demonstrate receive callback + generated reply flow.
 Transport scope: Serial default, optional TCP/BLE.
-Behavior: listens for text, prints message metadata, sends one reply per text message.
-Expected output: "Connected..." plus message/reply lines while running.
+Behavior: listens for text, prints message metadata, and sends one short,
+content-free acknowledgment addressed to the sending node on the channel
+the message arrived on. Only messages addressed to this node or broadcast
+are acknowledged. Direct and broadcast messages are treated the
+same way: every acknowledgment is addressed to its sender, which is
+deliberately stricter than the CLI ``--reply`` behavior, where a broadcast
+message keeps a quoted reply to the whole channel. Addressing a message
+to one node does not by itself guarantee confidentiality.
+Expected output: "Connected..." plus message/acknowledgment lines while running.
 Cleanup/error handling: clear connect failures and graceful Ctrl+C close.
 """
 
 import argparse
 import time
-from typing import Any
+from typing import Any, TypeGuard
 
 from pubsub import pub
 
 import meshtastic.ble_interface
 import meshtastic.serial_interface
 import meshtastic.tcp_interface
+from meshtastic import BROADCAST_NUM
 from meshtastic.mesh_interface import MeshInterface
 
 # Type alias for the union of supported interface types
@@ -25,33 +33,72 @@ Interface = (
     | meshtastic.tcp_interface.TCPInterface
 )
 
+# Prefix shared by generated replies so a peer's auto-reply echo guard
+# drops this example's acknowledgment instead of answering it with
+# another reply.
+_REPLY_ECHO_PREFIX = "got msg '"
+# Fixed, content-free acknowledgment. It starts with _REPLY_ECHO_PREFIX,
+# so neither this example nor a peer's echo guard answers an
+# acknowledgment with another reply.
+_REPLY_ACK_TEXT = "got msg 'ack'"
+# Node numbers reserved for future protocol use never identify a peer.
+_RESERVED_NODE_NUM_MAX = 3
+
+
+def _is_replyable_sender(value: object) -> TypeGuard[int]:
+    """Report whether a packet source can receive a directed reply.
+
+    Booleans are ``int`` subclasses but never valid node numbers. The
+    broadcast number, the reserved low node numbers, and negative values
+    never identify a single reachable peer.
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
+        return False
+    return _RESERVED_NODE_NUM_MAX < value < BROADCAST_NUM
+
 
 def onReceive(packet: dict[str, Any], interface: MeshInterface) -> None:
-    """Reply to every received packet with some info."""
+    """Acknowledge each received text message directly to its sender."""
     text: str | None = packet.get("decoded", {}).get("text")
-    if text:
-        # Prevent infinite loop: ignore own messages and auto-reply echoes
-        if interface.myInfo and packet.get("from") == interface.myInfo.my_node_num:
-            return
-        if text.startswith("got msg '"):
-            return
-        rx_snr: Any = packet.get("rxSnr", "unknown")
-        hop_limit: Any = packet.get("hopLimit", "unknown")
-        print(f"message: {text}")
-        reply: str = f"got msg '{text}' with rxSnr: {rx_snr} and hopLimit: {hop_limit}"
-        print("Sending reply: ", reply)
-        interface.sendText(reply, channelIndex=packet.get("channel", 0))
+    if not text:
+        return
+    my_info = interface.myInfo
+    if my_info is None:
+        return
+    # Prevent infinite loop: ignore own messages and auto-reply echoes
+    if packet.get("from") == my_info.my_node_num:
+        return
+    if text.startswith(_REPLY_ECHO_PREFIX):
+        return
+    destination = packet.get("to")
+    if (
+        not isinstance(destination, int)
+        or isinstance(destination, bool)
+        or destination not in (my_info.my_node_num, BROADCAST_NUM)
+    ):
+        return
+    sender = packet.get("from")
+    if not _is_replyable_sender(sender):
+        return
+    channel_index = packet.get("channel", 0)
+    print(f"message: {text}")
+    print(f"Sending acknowledgment to {sender} on channel {channel_index}")
+    interface.sendText(
+        _REPLY_ACK_TEXT,
+        destinationId=sender,
+        channelIndex=channel_index,
+    )
 
 
 def onConnection(  # pylint: disable=unused-argument
     interface: MeshInterface, topic: Any = pub.AUTO_TOPIC
 ) -> None:
     """Handle a connection established event."""
-    print("Connected. Will auto-reply to all messages while running.")
+    print("Connected. Will acknowledge received messages while running.")
 
 
 def main() -> int:
-    """Parse args, connect to a radio, and auto-reply to received messages."""
+    """Parse args, connect to a radio, and acknowledge received messages."""
     parser = argparse.ArgumentParser(description="Meshtastic Auto-Reply Feature Demo")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--host", help="Connect via TCP to this hostname or IP")
