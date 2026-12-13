@@ -17,8 +17,7 @@ from google.protobuf.message import DecodeError, Message
 import meshtastic.util
 
 # Historical helper name re-exported for the CLI facade.
-# pylint: disable=useless-import-alias
-from meshtastic._descriptor import _is_repeated_field as is_repeated_field
+from meshtastic._descriptor import _is_repeated_field
 from meshtastic.cli.context import CliExit, _terminate_cli
 from meshtastic.mesh_interface import MeshInterface
 from meshtastic.protobuf import clientonly_pb2, localonly_pb2
@@ -28,6 +27,9 @@ from meshtastic.schema_metadata import (
     _get_field_limits,
     _get_field_metadata,
 )
+
+# Public historical name; the plain import above is not a re-export.
+is_repeated_field = _is_repeated_field
 
 
 class DescriptorLike(Protocol):
