@@ -22,6 +22,11 @@ from google.protobuf.message import Message
 from google.protobuf.message_factory import GetMessageClass
 
 import meshtastic.util
+from meshtastic._pref_conversion import (
+    PrefRefusalReason,
+    PrefValueRefusal,
+    _convert_pref_value,
+)
 from meshtastic.cli import config_io
 from meshtastic.cli.config_readiness import wait_for_config_sections
 from meshtastic.cli.invocation import current_camel_case
@@ -225,6 +230,16 @@ def _reject_pref_validation_message(
     return False
 
 
+def _render_pref_value(field_path: str, value: Any, *, for_log: bool = False) -> str:
+    """Render diagnostics without allowing integer digit limits to mask refusals."""
+    if is_secret_pref(field_path):
+        return REDACTED_PREF_VALUE
+    try:
+        return meshtastic.util.toStr(value) if for_log else repr(value)
+    except ValueError:
+        return f"<unrenderable {type(value).__name__}>"
+
+
 def reject_pref_value(
     field: FieldDescriptor,
     *,
@@ -233,7 +248,7 @@ def reject_pref_value(
     cli_print: Callable[..., None],
 ) -> bool:
     """Report one invalid preference value without exposing secret input."""
-    display_value = redact_pref_value(field_path, repr(raw_value))
+    display_value = _render_pref_value(field_path, raw_value)
     message = (
         f"Invalid value {display_value} for {field_path}; "
         f"expected {protobuf_field_type_label(field)}."
@@ -278,7 +293,7 @@ def _reject_non_string_pref_value(
             raw_value=raw_value,
             cli_print=cli_print,
         )
-    display_value = redact_pref_value(field_path, repr(raw_value))
+    display_value = _render_pref_value(field_path, raw_value)
     hint = _quoted_yaml_hint(raw_value)
     if hint is None:
         message = f"Invalid value {display_value} for {field_path}; expected string."
@@ -330,29 +345,40 @@ def _resolved_field(
     return name, snake_name, config_part, config_type, pref
 
 
-def _converted_string_pref_value(
+def _reject_converted_pref_value(
     pref: FieldDescriptor,
     *,
-    raw_value: Any,
     field_path: str,
+    raw_value: Any,
+    refusal: PrefValueRefusal | None,
     cli_print: Callable[..., None],
-) -> tuple[bool, Any]:
-    """Convert one raw value aimed at a string-typed preference field."""
-    if isinstance(raw_value, str):
-        # A raw string on a string-typed field is stored exactly as given.
-        # The generic converter would decode hex/base64 forms, reinterpret
-        # boolean-looking words, and drop leading zeros from numeric input.
-        return True, raw_value
-    if config_io.is_repeated_field(pref) and isinstance(raw_value, list):
-        # String elements are converted per item by the repeated applier.
-        return True, raw_value
-    _reject_non_string_pref_value(
+) -> bool:
+    """Render one refused conversion through the shared diagnostic shapes."""
+    if refusal is not None and refusal.reason is PrefRefusalReason.NOT_A_STRING:
+        return _reject_non_string_pref_value(
+            pref,
+            field_path=field_path,
+            raw_value=raw_value,
+            cli_print=cli_print,
+        )
+    if (
+        refusal is not None
+        and refusal.reason is PrefRefusalReason.OUT_OF_RANGE
+        and refusal.range is not None
+    ):
+        minimum, maximum = refusal.range
+        display_value = _render_pref_value(field_path, raw_value)
+        return _reject_pref_validation_message(
+            f"Invalid value {display_value} for {field_path}; "
+            f"expected between {minimum} and {maximum}.",
+            cli_print=cli_print,
+        )
+    return reject_pref_value(
         pref,
         field_path=field_path,
         raw_value=raw_value,
         cli_print=cli_print,
     )
-    return False, None
 
 
 def _converted_pref_value(
@@ -373,22 +399,22 @@ def _converted_pref_value(
         except ValueError as exc:
             report_pref_validation(f"ERROR: {exc}", cli_print=cli_print)
             return False, None
-    if pref.type == FieldDescriptor.TYPE_STRING:
-        return _converted_string_pref_value(
-            pref, raw_value=raw_value, field_path=field_path, cli_print=cli_print
-        )
-    if not isinstance(raw_value, str):
+    if config_io.is_repeated_field(pref):
+        # Repeated fields convert per element in the repeated applier, so
+        # comma-separated tokens and hex scalars arrive there intact and
+        # enum token resolution still sees the raw string.
         return True, raw_value
-    try:
-        return True, meshtastic.util.fromStr(raw_value)
-    except (ValueError, binascii.Error):
-        reject_pref_value(
+    converted, value, refusal = _convert_pref_value(pref, raw_value)
+    if not converted:
+        _reject_converted_pref_value(
             pref,
             field_path=field_path,
             raw_value=raw_value,
+            refusal=refusal,
             cli_print=cli_print,
         )
         return False, None
+    return True, value
 
 
 def _validate_metadata_bounds(
@@ -424,7 +450,7 @@ def _validate_metadata_bounds(
     else:
         assert maximum is not None
         expected = f"at most {_format_numeric_bound(maximum)}"
-    display_value = redact_pref_value(field_path, repr(value))
+    display_value = _render_pref_value(field_path, value)
     return _reject_pref_validation_message(
         f"Invalid value {display_value} for {field_path}; expected {expected}.",
         cli_print=cli_print,
@@ -524,14 +550,14 @@ def _validate_field_size_limit(
         try:
             encoded = len(value.encode("utf-8"))
         except UnicodeEncodeError:
-            display_value = redact_pref_value(field_path, repr(value))
+            display_value = _render_pref_value(field_path, value)
             return _reject_pref_validation_message(
                 f"Invalid value {display_value} for {field_path}; not encodable"
                 " as UTF-8.",
                 cli_print=cli_print,
             )
         if encoded > usable:
-            display_value = redact_pref_value(field_path, repr(value))
+            display_value = _render_pref_value(field_path, value)
             return _reject_pref_validation_message(
                 f"Invalid value {display_value} for {field_path}; encoded length "
                 f"{encoded} bytes exceeds the firmware limit of {usable} bytes.",
@@ -541,7 +567,7 @@ def _validate_field_size_limit(
         value, (bytes, bytearray)
     ):
         if len(value) > limits.max_size:
-            display_value = redact_pref_value(field_path, repr(value))
+            display_value = _render_pref_value(field_path, value)
             return _reject_pref_validation_message(
                 f"Invalid value {display_value} for {field_path}; encoded length "
                 f"{len(value)} bytes exceeds the firmware limit of "
@@ -695,7 +721,7 @@ def _parse_repeated_message_value(
     rendered_value: str
     if isinstance(raw_value, (list, tuple)):
         parsed = list(raw_value)
-        rendered_value = repr(raw_value)
+        rendered_value = _render_pref_value(field_path, raw_value)
     elif isinstance(raw_value, str):
         text = raw_value.strip()
         if not (text.startswith("[") and text.endswith("]")):
@@ -927,53 +953,83 @@ def _assign_repeated_pref_value(
     candidate = type(target)()
     candidate.CopyFrom(target)
     candidate_values = getattr(candidate, pref.name)
+
+    def convert_element(element: Any) -> tuple[bool, Any]:
+        """Convert one element through the shared descriptor-aware conversion.
+
+        A refused element is rendered with its own raw value (redacted for
+        secret paths) so the diagnostic names the offending element, and
+        converted numerics still face the schema presentation bounds.
+        """
+        converted_ok, converted, refusal = _convert_pref_value(pref, element)
+        if not converted_ok:
+            _reject_converted_pref_value(
+                pref,
+                field_path=field_path,
+                raw_value=element,
+                refusal=refusal,
+                cli_print=cli_print,
+            )
+            return False, converted
+        if not _validate_metadata_bounds(
+            pref, converted, field_path=field_path, cli_print=cli_print
+        ):
+            return False, converted
+        return True, converted
+
+    def converted_elements(elements: Any) -> tuple[bool, list[Any]]:
+        """Convert every proposed element, or report the first refusal."""
+        results: list[Any] = []
+        for element in elements:
+            ok, converted = convert_element(element)
+            if not ok:
+                return False, results
+            results.append(converted)
+        return True, results
+
+    single = not isinstance(value, list) and not (
+        isinstance(value, str) and "," in value
+    )
+    clear_requested = False
     try:
         if isinstance(value, list):
-            if pref.type == FieldDescriptor.TYPE_STRING:
-                for item in value:
-                    if not isinstance(item, str):
-                        _reject_non_string_pref_value(
-                            pref,
-                            field_path=field_path,
-                            raw_value=item,
-                            cli_print=cli_print,
-                        )
-                        return False, True
-                # List elements on a string-typed field are stored verbatim.
-                candidate_values[:] = value
-            else:
-                new_values = [
-                    meshtastic.util.fromStr(item) if isinstance(item, str) else item
-                    for item in value
-                ]
-                candidate_values[:] = new_values
-        elif value == 0:
-            del candidate_values[:]
+            proposed: list[Any] | None = list(value)
+            separator_only = False
         elif isinstance(value, str) and "," in value:
-            parts = [part.strip() for part in value.split(",") if part.strip()]
-            if not parts:
-                return (
-                    reject_pref_value(
-                        pref,
-                        field_path=field_path,
-                        raw_value=raw_value,
-                        cli_print=cli_print,
-                    ),
-                    True,
-                )
-            if pref.type == FieldDescriptor.TYPE_STRING:
-                # Split tokens on a string-typed field stay raw strings; the
-                # generic converter would decode hex/base64 tokens and
-                # reinterpret boolean-looking ones.
-                candidate_values[:] = parts
-            else:
-                new_values = [meshtastic.util.fromStr(part) for part in parts]
-                candidate_values[:] = new_values
+            proposed = [part.strip() for part in value.split(",") if part.strip()]
+            # Separator-only input names no element to convert; an empty typed
+            # list stays an explicit assignment of an empty list.
+            separator_only = not proposed
         else:
-            current_values = [x for x in candidate_values if x not in [0, "", b""]]
-            if value not in current_values:
-                current_values.append(value)
-            candidate_values[:] = current_values
+            proposed = None
+            separator_only = False
+
+        if separator_only:
+            reject_pref_value(
+                pref,
+                field_path=field_path,
+                raw_value=raw_value,
+                cli_print=cli_print,
+            )
+            return False, True
+        ok, converted_elements_result = converted_elements(
+            [value] if single else proposed
+        )
+        if not ok:
+            return False, True
+        if single:
+            converted = converted_elements_result[0]
+            if converted == 0:
+                clear_requested = True
+                del candidate_values[:]
+            else:
+                current_values = [x for x in candidate_values if x not in [0, "", b""]]
+                if converted not in current_values:
+                    current_values.append(converted)
+                candidate_values[:] = current_values
+        else:
+            # Every element is converted and validated before the single swap.
+            candidate_values[:] = converted_elements_result
     except PreferenceValueError:
         raise
     except (TypeError, ValueError, OverflowError, binascii.Error):
@@ -1004,10 +1060,10 @@ def _assign_repeated_pref_value(
 
     target.CopyFrom(candidate)
     # A list or comma-separated value replaces the whole element list.
-    if isinstance(value, list) or (isinstance(value, str) and "," in value):
+    if not single:
         return True, True
     if not CONFIGURE_PREFLIGHT_MODE.get():
-        if value == 0:
+        if clear_requested:
             cli_print(f"Clearing {pref.name} list")
         else:
             display_value = redact_pref_value(
@@ -1047,7 +1103,7 @@ def set_pref(
     )
     if not converted:
         return False
-    logger.debug("val:%s", redact_pref_value(normalized, meshtastic.util.toStr(value)))
+    logger.debug("val:%s", _render_pref_value(normalized, value, for_log=True))
 
     if not _validate_pref_before_assignment(
         pref,

@@ -173,6 +173,50 @@ text, so it is rejected. The diagnostic names the field, expects a string,
 and shows the quoted YAML form for non-secret fields; secret-bearing fields
 never echo the value.
 
+### Integer-typed preferences decode plain decimals and hex only
+
+Integer-typed preference fields (protobuf `int32`/`int64`/`uint32`/`uint64`/
+`sint32`/`sint64`/`fixed32`/`fixed64`/`sfixed32`/`sfixed64`) no longer run
+the generic literal converter (`meshtastic.util.fromStr`) on their raw
+values. A string of plain ASCII digits with an optional sign parses as
+decimal, leading zeros included (`"0123"` is `123`), and a `0x`-prefixed
+hexadecimal string parses as an integer (`"0x7c5a37e0"`, prefix and digits
+in either case). Hex is accepted for integer fields only — this is a decided
+product choice: on bytes fields it still decodes to bytes, and on string
+fields it stays a literal string.
+
+Everything else `fromStr` would have converted is refused on integer fields:
+boolean words (`true`, `t`, `yes`, `no`), float forms (`1e3`, `3.0`),
+`base64:…`, empty strings, and Python's extra `int()` forms (underscores,
+surrounding whitespace, non-ASCII digits). Typed `int` values pass; typed
+`bool`, `float`, and `bytes` values are refused, so a bool can no longer
+become `1`.
+
+A converted integer must fit the storage range implied by the protobuf field
+type and the firmware storage width declared by nanopb `int_size` (for
+example `lora.tx_power` is stored in 8 bits and refuses `128` and `-129`;
+`power.ocv` elements are 16 bits and refuse `65536`). The firmware would
+truncate or reject such values, so the client refuses the whole edit before
+sending.
+
+This decoding is one shared conversion used by scalar writes, by every
+repeated-field form (list, comma-separated, single-value append), and by
+post-apply verification, so a value written from a hexadecimal string
+verifies equal and a refused value verifies as a mismatch. Repeated edits
+convert and validate every element before one atomic swap: a refused element
+anywhere, including the last, rejects the edit with a diagnostic naming the
+field and the offending element (redacted for secret fields) and leaves the
+target message byte-identical. Scalar zero (`0` or `"0"`) on a repeated
+field remains the explicit clear; a list containing zero stays an ordinary
+assignment. Bool, bytes, float, and enum fields keep their historical
+`fromStr` decoding and enum-name resolution.
+
+Repeated protobuf message values retain protobuf JSON (`ParseDict`) input
+semantics, including integral numeric forms that protobuf accepts. Readback
+uses the same decoding for those messages. Repeated scalar verification
+compares the resulting list after append, deduplication, clear, or replacement,
+rather than treating an input token as the complete requested list.
+
 ## CLI Compatibility
 
 CLI branding is intentionally separate from the Python import namespace:

@@ -12,10 +12,14 @@ import time
 from collections.abc import Callable
 from typing import Any, Literal, cast
 
+from google.protobuf.json_format import ParseDict, ParseError
+from google.protobuf.message import Message
+
 import meshtastic.util
 from meshtastic import _descriptor
 from meshtastic._core_constants import DECODE_ERROR_KEY
 from meshtastic._deadline import _current_deadline, _remaining_timeout
+from meshtastic._pref_conversion import _convert_pref_value
 from meshtastic.mesh_interface import MeshInterface
 from meshtastic.mesh_interface_runtime.request_wait import DECODE_FAILED_PREFIX
 from meshtastic.node_runtime.admin_wait import (
@@ -157,10 +161,12 @@ class LocalApplyVerification:
 _is_repeated_field = _descriptor._is_repeated_field
 
 
+# Never equal to any device value, so a refused element always verifies as a
+# mismatch even when its raw form would compare equal to the stored number.
+_REFUSED_ELEMENT = object()
+
+
 def _coerce_element(field_desc: Any, element: Any) -> Any:
-    # TYPE_STRING: preserve as-is (do not apply fromStr)
-    if _is_string_field(field_desc):
-        return element
     # Enum fields: convert enum name to enum number
     if field_desc.enum_type is not None and isinstance(element, str):
         enum_val = field_desc.enum_type.values_by_name.get(element)
@@ -171,11 +177,16 @@ def _coerce_element(field_desc: Any, element: Any) -> Any:
             element,
         )
         return element
-    # Non-string, non-enum fields: apply fromStr for coercion
-    # Note: TYPE_STRING fields are already handled above and returned unchanged
-    if isinstance(element, str) and field_desc.enum_type is None:
-        return meshtastic.util.fromStr(element)
-    return element
+    # Everything else decodes through the one shared preference conversion so
+    # verification agrees with the write side; a refused value is a mismatch.
+    converted, value, refusal = _convert_pref_value(field_desc, element)
+    if not converted:
+        logger.debug(
+            "Refused value for repeated element (%s refusal); treating as mismatch.",
+            refusal.reason.value if refusal is not None else "unknown",
+        )
+        return _REFUSED_ELEMENT
+    return value
 
 
 def _is_string_field(field_desc: Any) -> bool:
@@ -186,17 +197,40 @@ def _is_string_field(field_desc: Any) -> bool:
     )
 
 
+def _verify_parsed_message_fields(
+    requested: dict[str, Any], expected: Message, actual: Message, field_path: str
+) -> list[str]:
+    """Compare only requested fields using values decoded by ParseDict."""
+    fields = expected.DESCRIPTOR.fields_by_name
+    json_fields = {field.json_name: field for field in fields.values()}
+    mismatches: list[str] = []
+    for key, raw in requested.items():
+        field = fields.get(key) or json_fields.get(key)
+        if field is None:
+            mismatches.append(f"{field_path}.{key}")
+            continue
+        path = f"{field_path}.{field.name}"
+        wanted = getattr(expected, field.name)
+        observed = getattr(actual, field.name)
+        if isinstance(raw, dict) and isinstance(wanted, Message):
+            mismatches.extend(
+                _verify_parsed_message_fields(raw, wanted, observed, path)
+            )
+        elif wanted != observed:
+            mismatches.append(path)
+    return mismatches
+
+
 def _verify_repeated_message_elements(
     yaml_elements: list[Any],
     device_elements: list[Any],
     field_path: str,
 ) -> list[str]:
-    """Compare requested repeated-message elements against device messages.
+    """Verify ordered elements using the writer's protobuf JSON conversion.
 
-    Repeated message fields cannot be compared element-wise as whole values:
-    protobuf message objects never compare equal to plain dicts. Each
-    requested mapping is verified field-by-field against the corresponding
-    device message, preserving element order.
+    Configure documents carry mappings that the writer passes to ParseDict;
+    local --set verification may instead carry detached protobuf messages.
+    Ordinary scalar preference conversion does not apply to these elements.
     """
     if len(yaml_elements) != len(device_elements):
         return [field_path]
@@ -204,16 +238,24 @@ def _verify_repeated_message_elements(
     for index, (yaml_element, device_message) in enumerate(
         zip(yaml_elements, device_elements, strict=True)
     ):
-        if isinstance(yaml_element, dict) and hasattr(device_message, "DESCRIPTOR"):
+        path = f"{field_path}[{index}]"
+        if isinstance(yaml_element, Message):
+            if yaml_element != device_message:
+                mismatches.append(path)
+        elif isinstance(yaml_element, dict) and isinstance(device_message, Message):
+            expected = type(device_message)()
+            try:
+                ParseDict(yaml_element, expected)
+            except ParseError:
+                mismatches.append(path)
+                continue
             mismatches.extend(
-                _verify_requested_fields(
-                    yaml_element,
-                    device_message,
-                    f"{field_path}[{index}]",
+                _verify_parsed_message_fields(
+                    yaml_element, expected, device_message, path
                 )
             )
-            continue
-        mismatches.append(f"{field_path}[{index}]")
+        else:
+            mismatches.append(path)
     return mismatches
 
 
@@ -227,7 +269,8 @@ def _verify_requested_fields(
     Recursively walks *yaml_dict*, converting each camelCase key to
     snake_case and looking up the corresponding field on *proto_message*.
     For leaf values, enum strings are resolved to their numeric form and
-    non-enum strings are coerced via ``meshtastic.util.fromStr()``.
+    every other raw value decodes through the shared descriptor-aware
+    preference conversion, so verification agrees with the write side.
     Repeated fields are compared as lists; non-repeated fields that
     receive a list use only the first element. Repeated message fields
     are compared field-by-field per element.
@@ -290,6 +333,7 @@ def _verify_requested_fields(
                         mismatches.append(f"{section_path}.{snake_key}")
             else:
                 scalar: Any = yaml_value
+                refused = False
                 if field_desc.enum_type is not None and isinstance(yaml_value, str):
                     enum_val = field_desc.enum_type.values_by_name.get(yaml_value)
                     if enum_val is not None:
@@ -303,11 +347,24 @@ def _verify_requested_fields(
                         )
                         scalar = yaml_value
                 if (
-                    isinstance(yaml_value, str)
+                    not isinstance(yaml_value, (list, tuple))
                     and field_desc.enum_type is None
                     and not _is_string_field(field_desc)
                 ):
-                    scalar = meshtastic.util.fromStr(yaml_value)
+                    converted, value, refusal = _convert_pref_value(
+                        field_desc, yaml_value
+                    )
+                    if not converted:
+                        refused = True
+                        logger.debug(
+                            "Refused value for field %s.%s (%s); "
+                            "treating as mismatch.",
+                            section_path,
+                            snake_key,
+                            refusal.reason.value if refusal is not None else "unknown",
+                        )
+                    else:
+                        scalar = value
                 if isinstance(scalar, (list, tuple)):
                     logger.debug(
                         "YAML provided a list for non-repeated field %s.%s; using first element.",
@@ -315,7 +372,7 @@ def _verify_requested_fields(
                         snake_key,
                     )
                     scalar = scalar[0] if scalar else scalar
-                if (
+                if refused or (
                     scalar != actual
                     and snake_key not in _lora_dormant_fields(proto_message)
                     and not _neighbor_info_effective_default_equivalence(

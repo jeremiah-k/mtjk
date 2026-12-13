@@ -770,6 +770,81 @@ def test_verify_fields_non_repeated_given_wrong_list() -> None:
 
 
 @pytest.mark.unit
+def test_verify_fields_integer_hex_string_matches_written_value() -> None:
+    """A value written from a hexadecimal string verifies equal."""
+    proto = localonly_pb2.LocalConfig()
+    proto.lora.bandwidth = 31
+    assert _verify_requested_fields({"bandwidth": "0x1f"}, proto.lora, "lora") == []
+
+
+@pytest.mark.unit
+def test_verify_fields_integer_decimal_string_matches_written_value() -> None:
+    """Decimal strings still verify against the stored integer."""
+    proto = localonly_pb2.LocalConfig()
+    proto.lora.bandwidth = 250
+    assert _verify_requested_fields({"bandwidth": "250"}, proto.lora, "lora") == []
+
+
+@pytest.mark.unit
+def test_verify_fields_repeated_integer_hex_element_matches() -> None:
+    """Repeated integer elements decode with the same conversion."""
+    proto = localonly_pb2.LocalConfig()
+    proto.lora.ignore_incoming.extend([16, 5])
+    assert (
+        _verify_requested_fields({"ignore_incoming": ["0x10", 5]}, proto.lora, "lora")
+        == []
+    )
+
+
+@pytest.mark.unit
+def test_verify_fields_refused_integer_element_is_mismatch() -> None:
+    """A refused repeated element anywhere is a mismatch."""
+    proto = localonly_pb2.LocalConfig()
+    proto.lora.ignore_incoming.extend([16, 5])
+    result = _verify_requested_fields(
+        {"ignore_incoming": ["0x10", "zz"]}, proto.lora, "lora"
+    )
+    assert result == ["lora.ignore_incoming"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("raw", ("1_000", "3.0", "true", "0xZZ", ""))
+def test_verify_fields_refused_integer_form_is_mismatch(raw: str) -> None:
+    """Forms the write side refuses verify as mismatches."""
+    proto = localonly_pb2.LocalConfig()
+    proto.lora.hop_limit = 3
+    result = _verify_requested_fields({"hop_limit": raw}, proto.lora, "lora")
+    assert result == ["lora.hop_limit"]
+
+
+@pytest.mark.unit
+def test_verify_fields_out_of_width_integer_is_mismatch() -> None:
+    """A requested integer beyond the firmware width is a mismatch."""
+    proto = localonly_pb2.LocalConfig()
+    proto.lora.bandwidth = 65535
+    result = _verify_requested_fields({"bandwidth": 65536}, proto.lora, "lora")
+    assert result == ["lora.bandwidth"]
+
+
+@pytest.mark.unit
+def test_verify_fields_typed_bool_on_integer_field_is_mismatch() -> None:
+    """A typed bool does not verify as 1 on an integer field."""
+    proto = localonly_pb2.LocalConfig()
+    proto.lora.hop_limit = 1
+    result = _verify_requested_fields({"hop_limit": True}, proto.lora, "lora")
+    assert result == ["lora.hop_limit"]
+
+
+@pytest.mark.unit
+def test_verify_fields_typed_bool_on_repeated_integer_is_mismatch() -> None:
+    """A typed bool in a repeated integer list does not verify as 1."""
+    proto = localonly_pb2.LocalConfig()
+    proto.lora.ignore_incoming.append(1)
+    result = _verify_requested_fields({"ignore_incoming": [True]}, proto.lora, "lora")
+    assert result == ["lora.ignore_incoming"]
+
+
+@pytest.mark.unit
 def test_verify_fields_invalid_enum_name_treated_as_mismatch() -> None:
     proto = localonly_pb2.LocalConfig()
     proto.lora.region = config_pb2.Config.LoRaConfig.RegionCode.Value("US")
@@ -984,3 +1059,45 @@ def test_channel_url_duplicate_requested_with_mismatch_settings_returns_false() 
         _verify_channel_url_match(_make_channel_url([s1, s2]), _make_channel_url([s1]))
         is False
     )
+
+
+@pytest.mark.unit
+def test_repeated_message_verification_uses_writer_json_conversion() -> None:
+    """ProtoJSON integral floats and numeric strings match the written element."""
+    from meshtastic.__main__ import setPref
+
+    config = localonly_pb2.LocalModuleConfig()
+    requested = [{"channelIndex": 3.0, "region": "US", "preset": "LONG_FAST"}]
+    assert setPref(config, "mesh_beacon.broadcast_targets", requested)
+    assert (
+        _verify_requested_fields(
+            {"broadcastTargets": requested}, config.mesh_beacon, "mesh_beacon"
+        )
+        == []
+    )
+    config.mesh_beacon.broadcast_targets[0].channel_index = 2
+    assert _verify_requested_fields(
+        {"broadcastTargets": requested}, config.mesh_beacon, "mesh_beacon"
+    ) == ["mesh_beacon.broadcast_targets[0].channel_index"]
+
+
+@pytest.mark.unit
+def test_repeated_message_verification_accepts_detached_set_expectations() -> None:
+    """The normal set expectation producer freezes independent message values."""
+    from meshtastic.cli.set_actions import _read_set_leaf_value
+
+    config = localonly_pb2.LocalModuleConfig()
+    section = config.mesh_beacon
+    section.broadcast_targets.add(channel_index=3)
+    field = section.DESCRIPTOR.fields_by_name["broadcast_targets"]
+    expected = _read_set_leaf_value(section, field)
+    assert (
+        _verify_requested_fields(
+            {"broadcast_targets": expected}, section, "mesh_beacon"
+        )
+        == []
+    )
+    section.broadcast_targets[0].channel_index = 2
+    assert _verify_requested_fields(
+        {"broadcast_targets": expected}, section, "mesh_beacon"
+    ) == ["mesh_beacon.broadcast_targets[0]"]

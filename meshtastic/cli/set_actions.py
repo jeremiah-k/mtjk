@@ -44,6 +44,7 @@ from meshtastic.cli.preference_runtime import (
     split_compound_name,
     walk_config_path,
 )
+from meshtastic.configuration import _copy_value
 from meshtastic.configure_verify import (
     LocalApplyStatus,
     _invalidate_requested_config_sections,
@@ -945,10 +946,7 @@ def _read_set_leaf_value(parent: Any, leaf_field: FieldDescriptor) -> Any:
     Any
         Scalar leaf value or a plain list for repeated fields.
     """
-    value = getattr(parent, leaf_field.name)
-    if config_io.is_repeated_field(leaf_field):
-        return list(value)
-    return value
+    return _copy_value(getattr(parent, leaf_field.name), leaf_field)
 
 
 def _render_preview_current_value(pref_name: str, live_configs: Sequence[Any]) -> str:
