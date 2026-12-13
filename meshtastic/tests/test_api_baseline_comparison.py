@@ -154,6 +154,7 @@ def save_baseline(baseline_data: dict[str, Any]) -> None:
     BASELINE_DIR.mkdir(parents=True, exist_ok=True)
     with open(BASELINE_FILE, "w", encoding="utf-8") as f:
         json.dump(baseline_data, f, indent=2, sort_keys=True)
+        f.write("\n")
 
 
 # =============================================================================
@@ -696,6 +697,18 @@ class TestBaselineGeneration:
         # Should include parameter names
         assert "self" in sig
         assert "long_name" in sig
+
+    def test_saved_baseline_matches_extractor_bytes(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """Both supported regeneration paths produce the same JSON bytes."""
+        module = sys.modules[__name__]
+        baseline_file = tmp_path / "baseline.json"
+        monkeypatch.setattr(module, "BASELINE_DIR", tmp_path)
+        monkeypatch.setattr(module, "BASELINE_FILE", baseline_file)
+        save_baseline(generate_baseline())
+        expected = json.dumps(generate_baseline(), indent=2, sort_keys=True) + "\n"
+        assert baseline_file.read_bytes() == expected.encode("utf-8")
 
     def test_baseline_json_serializable(self) -> None:
         """Verify generated baseline can be serialized to JSON."""
