@@ -1059,3 +1059,45 @@ def test_channel_url_duplicate_requested_with_mismatch_settings_returns_false() 
         _verify_channel_url_match(_make_channel_url([s1, s2]), _make_channel_url([s1]))
         is False
     )
+
+
+@pytest.mark.unit
+def test_repeated_message_verification_uses_writer_json_conversion() -> None:
+    """ProtoJSON integral floats and numeric strings match the written element."""
+    from meshtastic.__main__ import setPref
+
+    config = localonly_pb2.LocalModuleConfig()
+    requested = [{"channelIndex": 3.0, "region": "US", "preset": "LONG_FAST"}]
+    assert setPref(config, "mesh_beacon.broadcast_targets", requested)
+    assert (
+        _verify_requested_fields(
+            {"broadcastTargets": requested}, config.mesh_beacon, "mesh_beacon"
+        )
+        == []
+    )
+    config.mesh_beacon.broadcast_targets[0].channel_index = 2
+    assert _verify_requested_fields(
+        {"broadcastTargets": requested}, config.mesh_beacon, "mesh_beacon"
+    ) == ["mesh_beacon.broadcast_targets[0].channel_index"]
+
+
+@pytest.mark.unit
+def test_repeated_message_verification_accepts_detached_set_expectations() -> None:
+    """The normal set expectation producer freezes independent message values."""
+    from meshtastic.cli.set_actions import _read_set_leaf_value
+
+    config = localonly_pb2.LocalModuleConfig()
+    section = config.mesh_beacon
+    section.broadcast_targets.add(channel_index=3)
+    field = section.DESCRIPTOR.fields_by_name["broadcast_targets"]
+    expected = _read_set_leaf_value(section, field)
+    assert (
+        _verify_requested_fields(
+            {"broadcast_targets": expected}, section, "mesh_beacon"
+        )
+        == []
+    )
+    section.broadcast_targets[0].channel_index = 2
+    assert _verify_requested_fields(
+        {"broadcast_targets": expected}, section, "mesh_beacon"
+    ) == ["mesh_beacon.broadcast_targets[0]"]

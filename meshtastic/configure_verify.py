@@ -12,6 +12,9 @@ import time
 from collections.abc import Callable
 from typing import Any, Literal, cast
 
+from google.protobuf.json_format import ParseDict, ParseError
+from google.protobuf.message import Message
+
 import meshtastic.util
 from meshtastic import _descriptor
 from meshtastic._core_constants import DECODE_ERROR_KEY
@@ -195,17 +198,40 @@ def _is_string_field(field_desc: Any) -> bool:
     )
 
 
+def _verify_parsed_message_fields(
+    requested: dict[str, Any], expected: Message, actual: Message, field_path: str
+) -> list[str]:
+    """Compare only requested fields using values decoded by ParseDict."""
+    fields = expected.DESCRIPTOR.fields_by_name
+    json_fields = {field.json_name: field for field in fields.values()}
+    mismatches: list[str] = []
+    for key, raw in requested.items():
+        field = fields.get(key) or json_fields.get(key)
+        if field is None:
+            mismatches.append(f"{field_path}.{key}")
+            continue
+        path = f"{field_path}.{field.name}"
+        wanted = getattr(expected, field.name)
+        observed = getattr(actual, field.name)
+        if isinstance(raw, dict) and isinstance(wanted, Message):
+            mismatches.extend(
+                _verify_parsed_message_fields(raw, wanted, observed, path)
+            )
+        elif wanted != observed:
+            mismatches.append(path)
+    return mismatches
+
+
 def _verify_repeated_message_elements(
     yaml_elements: list[Any],
     device_elements: list[Any],
     field_path: str,
 ) -> list[str]:
-    """Compare requested repeated-message elements against device messages.
+    """Verify ordered elements using the writer's protobuf JSON conversion.
 
-    Repeated message fields cannot be compared element-wise as whole values:
-    protobuf message objects never compare equal to plain dicts. Each
-    requested mapping is verified field-by-field against the corresponding
-    device message, preserving element order.
+    Configure documents carry mappings that the writer passes to ParseDict;
+    local --set verification may instead carry detached protobuf messages.
+    Ordinary scalar preference conversion does not apply to these elements.
     """
     if len(yaml_elements) != len(device_elements):
         return [field_path]
@@ -213,16 +239,24 @@ def _verify_repeated_message_elements(
     for index, (yaml_element, device_message) in enumerate(
         zip(yaml_elements, device_elements, strict=True)
     ):
-        if isinstance(yaml_element, dict) and hasattr(device_message, "DESCRIPTOR"):
+        path = f"{field_path}[{index}]"
+        if isinstance(yaml_element, Message):
+            if yaml_element != device_message:
+                mismatches.append(path)
+        elif isinstance(yaml_element, dict) and isinstance(device_message, Message):
+            expected = type(device_message)()
+            try:
+                ParseDict(yaml_element, expected)
+            except ParseError:
+                mismatches.append(path)
+                continue
             mismatches.extend(
-                _verify_requested_fields(
-                    yaml_element,
-                    device_message,
-                    f"{field_path}[{index}]",
+                _verify_parsed_message_fields(
+                    yaml_element, expected, device_message, path
                 )
             )
-            continue
-        mismatches.append(f"{field_path}[{index}]")
+        else:
+            mismatches.append(path)
     return mismatches
 
 
