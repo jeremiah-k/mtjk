@@ -811,7 +811,9 @@ def test_reader_thread_output_callback_failure_reports_error_and_cleans_up(
     assert len(failure_threads) == 1
     assert failure_threads[0] is not threading.current_thread()
     assert client.responseHandlers == {}
-    assert executeCommand(client, ["--nodes"], timeout=0.2).succeeded
+    # A full CLI command with teardown does not fit a 200 ms budget under CI
+    # load, matching the traceroute case below.
+    assert executeCommand(client, ["--nodes"], timeout=1.5).succeeded
     assert capsys.readouterr() == ("", "")
 
 
