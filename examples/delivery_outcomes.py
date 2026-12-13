@@ -79,7 +79,7 @@ def _program_send(
 
 
 def _assert_recipient_ack(radio: MeshInterface) -> None:
-    """A destination ACK ends the wait and carries the proof verdict."""
+    """Assert that a destination ACK ends the wait and carries the proof verdict."""
     sent_ids = _program_send(
         radio,
         queue_result=0,
@@ -102,7 +102,7 @@ def _assert_recipient_ack(radio: MeshInterface) -> None:
 
 
 def _assert_routing_rejected(radio: MeshInterface) -> None:
-    """A firmware routing error names the reason and is not an ACK."""
+    """Assert that a firmware routing error names the reason and is not an ACK."""
     sent_ids = _program_send(
         radio,
         queue_result=0,
@@ -120,7 +120,7 @@ def _assert_routing_rejected(radio: MeshInterface) -> None:
 
 
 def _assert_queue_rejected(radio: MeshInterface) -> None:
-    """A nonzero firmware queue result ends the wait before transmission."""
+    """Assert that a nonzero firmware queue result ends the wait before transmission."""
     sent_ids = _program_send(radio, queue_result=-1)
     result = radio.sendTextWithOutcome(
         SENT_TEXT, REMOTE_NODE_NUM, timeout=OUTCOME_TIMEOUT_SECONDS
