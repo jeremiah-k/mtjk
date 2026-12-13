@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Compare two API surface JSON files and report differences.
 
-Used by CI to detect breaking API changes between a baseline ref and PR branch.
+The API baseline tests import compare_exports and _is_breaking_signature_change
+from this module to gate the current tree against the committed local baseline;
+the script also runs standalone on two extracted surfaces.
 Exits 0 if no removed methods/exports, exits 1 if breaking changes found.
-Only the surface keys are compared; unrelated metadata a baseline embeds
-(such as provenance written by bin/generate_master_api_baseline.sh) is ignored.
 
 Usage:
     python3 bin/compare_api_surfaces.py base_surface.json pr_surface.json
-    python3 bin/compare_api_surfaces.py base_surface.json pr_surface.json --base-label master
+    python3 bin/compare_api_surfaces.py base_surface.json pr_surface.json --base-label <label>
 """
 
 import argparse

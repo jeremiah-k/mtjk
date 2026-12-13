@@ -4,11 +4,8 @@ on:
     branches:
       - develop
   pull_request:
-    # This fork develops on `develop`; stacked PRs may target any temporary
-    # work branch. Run the same validation for every non-master PR base so a
-    # new branch prefix cannot silently skip CI.
-    branches-ignore:
-      - master
+    # No branch filters: pull requests run the same validation whatever
+    # their base branch, so no base can silently skip CI.
   workflow_dispatch: {}
 
 permissions:

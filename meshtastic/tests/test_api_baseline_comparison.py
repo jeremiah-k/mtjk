@@ -1,7 +1,7 @@
 """API baseline comparison tests for the Meshtastic Python library.
 
-These tests generate and compare the current API surface against frozen baselines
-captured from master/develop. This ensures that public API changes are intentional
+These tests generate and compare the current API surface against the frozen
+local baseline. This ensures that public API changes are intentional
 and tracked, preventing accidental breaking changes.
 
 To update baselines after intentional API changes:
@@ -16,8 +16,6 @@ The baselines are stored in:
 # test parameters - this is standard pytest fixture injection pattern.
 
 import json
-import os
-import shutil
 import subprocess
 import sys
 from collections.abc import Callable
@@ -25,7 +23,6 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-import yaml
 
 pytestmark = pytest.mark.unit
 
@@ -36,27 +33,6 @@ pytestmark = pytest.mark.unit
 # Path to the baseline file
 BASELINE_DIR = Path(__file__).parent / "api_baselines"
 BASELINE_FILE = BASELINE_DIR / "api_baseline.json"
-
-# Allow override via environment variable for CI comparisons
-BASELINE_FILE_MASTER = BASELINE_DIR / "api_baseline_master.json"
-
-
-def get_baseline_file() -> Path:
-    """Get the baseline file path.
-
-    By default prefer api_baseline.json for local/update workflows.
-    Set MESHTASTIC_API_BASELINE_SOURCE=master to opt into api_baseline_master.json.
-    """
-    if (
-        os.environ.get("MESHTASTIC_API_BASELINE_SOURCE", "").lower() == "master"
-        and BASELINE_FILE_MASTER.exists()
-    ):
-        return BASELINE_FILE_MASTER
-    if BASELINE_FILE.exists():
-        return BASELINE_FILE
-    if BASELINE_FILE_MASTER.exists():
-        return BASELINE_FILE_MASTER
-    return BASELINE_FILE
 
 
 # =============================================================================
@@ -165,23 +141,20 @@ def load_baseline() -> dict[str, Any] | None:
     """Load the stored baseline from disk.
 
     Returns None if no baseline exists.
-    Checks for master baseline first (used in CI comparisons),
-    falls back to standard baseline file.
     """
-    baseline_file = get_baseline_file()
-    if not baseline_file.exists():
+    if not BASELINE_FILE.exists():
         return None
 
-    with open(baseline_file, encoding="utf-8") as f:
+    with open(BASELINE_FILE, encoding="utf-8") as f:
         return cast("dict[str, Any]", json.load(f))
 
 
 def save_baseline(baseline_data: dict[str, Any]) -> None:
     """Save a baseline to disk."""
     BASELINE_DIR.mkdir(parents=True, exist_ok=True)
-    target = get_baseline_file()
-    with open(target, "w", encoding="utf-8") as f:
+    with open(BASELINE_FILE, "w", encoding="utf-8") as f:
         json.dump(baseline_data, f, indent=2, sort_keys=True)
+        f.write("\n")
 
 
 # =============================================================================
@@ -526,7 +499,7 @@ class TestSignatureAliasComparison:
     """Tests for signature comparison with approved aliases."""
 
     def test_startota_alias_not_breaking(self) -> None:
-        """Verify startOTA canonical signature remains non-breaking vs master."""
+        """Verify the startOTA alias-equivalent signature is classified non-breaking."""
         base_sig = "(self, ota_mode:admin_pb2.OTAMode.ValueType, ota_file_hash:bytes)"
         pr_sig = (
             "(self, mode:admin_pb2.OTAMode.ValueType | None=None, "
@@ -538,8 +511,8 @@ class TestSignatureAliasComparison:
             base_sig, pr_sig, "Node", "startOTA"
         )
 
-    def test_startota_drift_from_develop_is_breaking(self) -> None:
-        """Verify switching positional order away from develop is breaking."""
+    def test_startota_positional_drift_is_breaking(self) -> None:
+        """Verify switching away from the baseline positional order is breaking."""
         base_sig = (
             "(self, mode:admin_pb2.OTAMode.ValueType | None=None, "
             "ota_file_hash:bytes | None=None, *, ota_mode:admin_pb2.OTAMode.ValueType | None=None, "
@@ -697,203 +670,6 @@ class TestCompatibilityGatePolicy:
         assert "nested_only" not in surface["top_level_exports"]
 
 
-class TestUpstreamBaselineRefreshWorkflow:
-    """Guard recurring upstream-baseline PR lifecycle semantics."""
-
-    def test_refresh_reuses_only_open_pr_and_updates_metadata(self) -> None:
-        """A prior closed PR must not suppress the next scheduled refresh PR."""
-        project_root = Path(__file__).resolve().parents[2]
-        workflow = (
-            project_root / ".github" / "workflows" / "sync-upstream-master.yml"
-        ).read_text(encoding="utf-8")
-
-        assert "gh pr list" in workflow
-        assert "--state open" in workflow
-        assert "gh api --method PATCH" in workflow
-        assert "pulls/${open_pr_number}" in workflow
-        assert '-f title="${pr_title}"' in workflow
-        assert '-F body=@"${pr_body_file}"' in workflow
-
-    def test_refresh_wires_pr_selection_to_close_and_refresh(self) -> None:
-        """Close only the selected bot PR and protect human-authored PRs."""
-        project_root = Path(__file__).resolve().parents[2]
-        workflow = yaml.safe_load(
-            (project_root / ".github/workflows/sync-upstream-master.yml").read_text(
-                encoding="utf-8"
-            )
-        )
-        assert workflow["concurrency"] == {
-            "group": "upstream-api-baseline-refresh",
-            "cancel-in-progress": False,
-        }
-        steps = workflow["jobs"]["sync-upstream-master"]["steps"]
-        close = next(
-            step
-            for step in steps
-            if step["name"] == "Close obsolete baseline refresh PR"
-        )
-        refresh = next(
-            step
-            for step in steps
-            if step["name"].startswith("Open baseline refresh PR")
-        )
-        assert close["if"] == (
-            "steps.compare.outputs.surface_changed == 'false'"
-            " && steps.existing-pr.outputs.number != ''"
-        )
-        assert refresh["if"] == (
-            "steps.compare.outputs.surface_changed == 'true'"
-            " && steps.existing-pr.outputs.blocked == 'false'"
-        )
-        for step in (close, refresh):
-            assert (
-                step["env"]["OPEN_PR_NUMBER"]
-                == "${{ steps.existing-pr.outputs.number }}"
-            )
-
-    @pytest.mark.parametrize(
-        ("changes", "number", "blocked"),
-        [
-            ({}, "796", "false"),
-            (
-                {"author": {"login": "github-actions[bot]", "is_bot": True}},
-                "796",
-                "false",
-            ),
-            ({"author": {"login": "maintainer", "is_bot": False}}, "", "true"),
-            ({"isCrossRepository": True}, "", "false"),
-            ({"headRefName": "other-branch"}, "", "false"),
-            ({"baseRefName": "master"}, "", "false"),
-        ],
-    )
-    def test_existing_pr_step_uses_github_author_metadata(
-        self,
-        tmp_path: Path,
-        changes: dict[str, object],
-        number: str,
-        blocked: str,
-    ) -> None:
-        """Run the checked-in filter against GitHub CLI's actual author shape."""
-        bash = shutil.which("bash")
-        if bash is None or shutil.which("jq") is None:
-            pytest.skip("requires Bash and jq")
-        project_root = Path(__file__).resolve().parents[2]
-        workflow = yaml.safe_load(
-            (project_root / ".github/workflows/sync-upstream-master.yml").read_text(
-                encoding="utf-8"
-            )
-        )
-        steps = workflow["jobs"]["sync-upstream-master"]["steps"]
-        run = next(step["run"] for step in steps if step.get("id") == "existing-pr")
-        output = tmp_path / "output"
-        pull_request = {
-            "number": 796,
-            "isCrossRepository": False,
-            "headRefName": "bot/upstream-baseline",
-            "baseRefName": "develop",
-            "author": {"login": "app/github-actions", "is_bot": True},
-            **changes,
-        }
-        subprocess.run(
-            [
-                bash,
-                "-e",
-                "-o",
-                "pipefail",
-                "-c",
-                'gh() { printf "%s\\n" "$PULL_REQUESTS"; }\n' + run,
-            ],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=10,
-            env={
-                **os.environ,
-                "GITHUB_OUTPUT": str(output),
-                "PULL_REQUESTS": json.dumps([pull_request]),
-            },
-        )
-        assert output.read_text(encoding="utf-8").splitlines() == [
-            f"number={number}",
-            f"blocked={blocked}",
-        ]
-
-    @pytest.mark.parametrize("change_surface", [False, True])
-    def test_compare_step_ignores_provenance_but_detects_signature_change(
-        self, tmp_path: Path, change_surface: bool
-    ) -> None:
-        """Execute the workflow's real comparison against a local committed baseline."""
-        project_root = Path(__file__).resolve().parents[2]
-        workflow = yaml.safe_load(
-            (project_root / ".github/workflows/sync-upstream-master.yml").read_text(
-                encoding="utf-8"
-            )
-        )
-        steps = workflow["jobs"]["sync-upstream-master"]["steps"]
-        run = next(step["run"] for step in steps if step.get("id") == "compare")
-        # Execute the actual heredoc without requiring Bash on test runners.
-        lines = run.splitlines()
-        assert lines[0] == "python3 <<'PY'" and lines[-1] == "PY"
-        comparison = "\n".join(lines[1:-1])
-        baseline = tmp_path / "baseline.json"
-        old = {"provenance": {"sha": "old"}, "node_methods": {"method": "(self)"}}
-        baseline.write_text(json.dumps(old), encoding="utf-8")
-        for command in (
-            ["git", "init", "-q"],
-            ["git", "add", "baseline.json"],
-            [
-                "git",
-                "-c",
-                "user.name=Test",
-                "-c",
-                "user.email=test@example.invalid",
-                "commit",
-                "-qm",
-                "baseline",
-            ],
-        ):
-            subprocess.run(command, cwd=tmp_path, check=True, timeout=30)
-        new = {
-            "provenance": {"sha": "new"},
-            "node_methods": {"method": "(self, arg)" if change_surface else "(self)"},
-        }
-        baseline.write_text(json.dumps(new), encoding="utf-8")
-        output = tmp_path / "output.txt"
-        subprocess.run(
-            [sys.executable, "-c", comparison],
-            cwd=tmp_path,
-            check=True,
-            timeout=30,
-            env={
-                **os.environ,
-                "BASELINE_FILE": "baseline.json",
-                "RUNNER_TEMP": str(tmp_path),
-                "GITHUB_OUTPUT": str(output),
-            },
-        )
-        assert (
-            output.read_text(encoding="utf-8")
-            == f"surface_changed={str(change_surface).lower()}\n"
-        )
-        summary = tmp_path / "surface-summary.txt"
-        assert summary.exists() == change_surface
-        if change_surface:
-            assert "~ node_methods.method: (self) -> (self, arg)" in summary.read_text(
-                encoding="utf-8"
-            )
-
-    def test_refresh_pr_skipped_on_provenance_only_change(self) -> None:
-        """The refresh PR step must be gated on an API-surface-only comparison."""
-        project_root = Path(__file__).resolve().parents[2]
-        workflow = (
-            project_root / ".github" / "workflows" / "sync-upstream-master.yml"
-        ).read_text(encoding="utf-8")
-
-        assert "id: compare" in workflow
-        assert "if: steps.compare.outputs.surface_changed == 'true'" in workflow
-        assert "not opening a PR" in workflow
-
-
 class TestBaselineGeneration:
     """Tests for baseline generation utilities."""
 
@@ -922,6 +698,18 @@ class TestBaselineGeneration:
         assert "self" in sig
         assert "long_name" in sig
 
+    def test_saved_baseline_matches_extractor_bytes(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """Both supported regeneration paths produce the same JSON bytes."""
+        module = sys.modules[__name__]
+        baseline_file = tmp_path / "baseline.json"
+        monkeypatch.setattr(module, "BASELINE_DIR", tmp_path)
+        monkeypatch.setattr(module, "BASELINE_FILE", baseline_file)
+        save_baseline(generate_baseline())
+        expected = json.dumps(generate_baseline(), indent=2, sort_keys=True) + "\n"
+        assert baseline_file.read_bytes() == expected.encode("utf-8")
+
     def test_baseline_json_serializable(self) -> None:
         """Verify generated baseline can be serialized to JSON."""
         api_baseline = generate_baseline()
@@ -943,10 +731,9 @@ if __name__ == "__main__":
     print("Generating API baseline...")
     baseline = generate_baseline()
 
-    target = get_baseline_file()
     save_baseline(baseline)
 
-    print(f"Baseline saved to: {target}")
+    print(f"Baseline saved to: {BASELINE_FILE}")
     print(f"Node methods: {len(baseline['node_methods'])}")
     print(f"MeshInterface methods: {len(baseline['mesh_interface_methods'])}")
     print(f"Top-level exports: {len(baseline['top_level_exports'])}")
