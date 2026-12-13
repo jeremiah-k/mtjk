@@ -211,6 +211,12 @@ field remains the explicit clear; a list containing zero stays an ordinary
 assignment. Bool, bytes, float, and enum fields keep their historical
 `fromStr` decoding and enum-name resolution.
 
+Repeated protobuf message values retain protobuf JSON (`ParseDict`) input
+semantics, including integral numeric forms that protobuf accepts. Readback
+uses the same decoding for those messages. Repeated scalar verification
+compares the resulting list after append, deduplication, clear, or replacement,
+rather than treating an input token as the complete requested list.
+
 ## CLI Compatibility
 
 CLI branding is intentionally separate from the Python import namespace:
