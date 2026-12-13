@@ -413,3 +413,40 @@ def _patch_seam_clock(monkeypatch: pytest.MonkeyPatch) -> None:
         ),
         raising=True,
     )
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+@pytest.mark.parametrize(
+    ("requested", "expected"),
+    (("0x10", [123, 16]), ("0", []), ("0x10,0x20", [16, 32])),
+)
+def test_configure_repeated_integer_verifies_applied_list(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    requested: str,
+    expected: list[int],
+) -> None:
+    """Append, clear and replace compare the list actually sent to firmware."""
+    from meshtastic.configure_verify import _verify_post_reconnect_config
+
+    local_config = localonly_pb2.LocalConfig()
+    local_config.lora.ignore_incoming.append(123)
+    iface, node = _build_configure_interface(local_config)
+    path = _write_document(
+        tmp_path, {"config": {"lora": {"ignoreIncoming": requested}}}
+    )
+
+    def reload_and_verify(interface: Any, **kwargs: Any) -> ConfigureReconnectResult:
+        kwargs.pop("timeout")
+        assert kwargs["verify_config_fields"] == {"lora": {"ignoreIncoming": expected}}
+        interface.waitForConfig()
+        return _verify_post_reconnect_config(interface, **kwargs)
+
+    monkeypatch.setattr(
+        configure_actions, "_post_configure_reconnect_and_verify", reload_and_verify
+    )
+    _run_main_argv(["--configure", str(path)], iface, monkeypatch)
+    assert list(node.localConfig.lora.ignore_incoming) == expected
+    assert "all requested settings were verified" in capsys.readouterr().out

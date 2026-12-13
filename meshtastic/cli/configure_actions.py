@@ -40,6 +40,7 @@ from meshtastic.cli.config_preview import (
 )
 from meshtastic.cli.config_readiness import ensure_config_sections_loaded
 from meshtastic.cli.context import CliContext, CliExit, _terminate_cli
+from meshtastic.configuration import _copy_value
 
 # Verification helpers moved to meshtastic.configure_verify. Historical module
 # patch seams in tests and the meshtastic.__main__ compat wrappers address them
@@ -1429,7 +1430,28 @@ def _apply_settings_transaction(
                     if nested:
                         applied[field] = nested
                 elif cli_preference_runtime.resolve_pref(protobuf_root, pref_path):
-                    applied[field] = value
+                    resolved = cli_preference_runtime._resolved_field(
+                        protobuf_root,
+                        cli_preference_runtime.normalize_pref_name(pref_path),
+                    )
+                    assert resolved is not None
+                    _, _, parent, section_field, leaf = resolved
+                    # A repeated scalar can append, deduplicate, clear, or
+                    # replace. Compare the resulting list, not the raw token.
+                    # A JSON array string also needs a decoded expectation.
+                    if (
+                        isinstance(leaf, FieldDescriptor)
+                        and _is_repeated_field(leaf)
+                        and (leaf.message_type is None or isinstance(value, str))
+                    ):
+                        target = (
+                            getattr(parent, section_field.name)
+                            if section_field.message_type is not None
+                            else parent
+                        )
+                        applied[field] = _copy_value(getattr(target, leaf.name), leaf)
+                    else:
+                        applied[field] = value
             return applied
 
         for section, section_values in sections.items():
