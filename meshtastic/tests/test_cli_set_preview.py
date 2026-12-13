@@ -88,6 +88,25 @@ def test_preview_renders_enum_bool_and_current_values(
 
 @pytest.mark.unit
 @pytest.mark.usefixtures("reset_mt_config")
+def test_preview_renders_verbatim_string_value(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Previews show and stage the exact raw string value for string fields."""
+    interface, node = _preview_interface()
+    node.localConfig.network.SetInParent()
+    args = _set_args([["network.ntp_server", "0123456789"]])
+
+    snapshot = _preview_set_command(interface, args, {})
+
+    out, err = capsys.readouterr()
+    assert err == ""
+    lines = out.splitlines()
+    assert "Would set network.ntp_server = 0123456789 (current: )" in lines
+    assert snapshot.local_config.network.ntp_server == "0123456789"
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
 def test_preview_redacts_secret_fields_on_both_sides(
     capsys: pytest.CaptureFixture[str],
 ) -> None:

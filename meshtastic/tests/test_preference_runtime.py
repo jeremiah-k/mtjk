@@ -173,6 +173,113 @@ def test_repeated_scalar_list_path_still_works() -> None:
 
 
 @lru_cache(maxsize=1)
+def _repeated_string_config_class() -> type[Any]:
+    """Build a dynamic message with one repeated string field.
+
+    No shipped Meshtastic protobuf declares a repeated string field, so the
+    batch path is exercised against a dynamically constructed descriptor.
+    """
+    file_proto = descriptor_pb2.FileDescriptorProto()
+    file_proto.name = "mtjk_repeated_string_test.proto"
+    file_proto.package = "mtjk.test"
+    labels = file_proto.message_type.add()
+    labels.name = "Labels"
+    tags = labels.field.add()
+    tags.name = "tags"
+    tags.number = 1
+    tags.label = tags.LABEL_REPEATED
+    tags.type = tags.TYPE_STRING
+    pool = descriptor_pool.DescriptorPool()
+    classes = message_factory.GetMessages([file_proto], pool=pool)
+    return classes["mtjk.test.Labels"]
+
+
+@pytest.mark.unit
+def test_repeated_string_field_accepts_comma_separated_string_verbatim() -> None:
+    """Comma-separated tokens on a repeated string field store raw strings."""
+    labels = _repeated_string_config_class()()
+
+    assert setPref(labels, "tags", "0123, 0xdeadbeef, true") is True
+
+    assert list(labels.tags) == ["0123", "0xdeadbeef", "true"]
+
+
+@pytest.mark.unit
+def test_repeated_string_list_elements_stay_verbatim() -> None:
+    """List elements on a repeated string field store raw strings."""
+    labels = _repeated_string_config_class()()
+
+    assert setPref(labels, "tags", ["0123", "true", ""]) is True
+
+    assert list(labels.tags) == ["0123", "true", ""]
+
+
+@pytest.mark.unit
+def test_repeated_string_field_adds_single_token_verbatim() -> None:
+    """A single token without a separator is added to the list as given."""
+    labels = _repeated_string_config_class()()
+
+    assert setPref(labels, "tags", "0123") is True
+
+    assert list(labels.tags) == ["0123"]
+
+
+@pytest.mark.unit
+def test_repeated_string_field_rejects_non_string_list_element(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A non-string element rejects the whole edit without partial mutation."""
+    labels = _repeated_string_config_class()()
+    labels.tags.extend(["keep"])
+    before = labels.SerializeToString()
+
+    assert setPref(labels, "tags", ["ok", 5]) is False
+
+    assert list(labels.tags) == ["keep"]
+    assert labels.SerializeToString() == before
+    out, err = capsys.readouterr()
+    assert "Invalid value 5 for tags; expected string" in out
+    assert 'quote the value in YAML as "5"' in out
+    assert err == ""
+
+
+@pytest.mark.unit
+def test_repeated_string_field_preserves_fatal_element_diagnostic() -> None:
+    """Fatal preflight retains the offending element and its quoting hint."""
+    from meshtastic.cli import preference_runtime
+
+    labels = _repeated_string_config_class()()
+    labels.tags.extend(["keep"])
+    before = labels.SerializeToString()
+    with (
+        preference_runtime.fatal_preference_value_errors(),
+        pytest.raises(preference_runtime.PreferenceValueError) as caught,
+    ):
+        setPref(labels, "tags", ["ok", 5])
+    assert "Invalid value 5 for tags; expected string" in str(caught.value)
+    assert 'quote the value in YAML as "5"' in str(caught.value)
+    assert labels.SerializeToString() == before
+
+
+@pytest.mark.unit
+def test_repeated_string_field_rejects_non_string_scalar(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A non-string scalar on a repeated string field is rejected, not cleared."""
+    labels = _repeated_string_config_class()()
+    labels.tags.extend(["keep"])
+    before = labels.SerializeToString()
+
+    assert setPref(labels, "tags", 5) is False
+
+    assert labels.SerializeToString() == before
+    out, err = capsys.readouterr()
+    assert "Invalid value 5 for tags; expected string" in out
+    assert 'quote the value in YAML as "5"' in out
+    assert err == ""
+
+
+@lru_cache(maxsize=1)
 def _repeated_enum_config_class() -> type[Any]:
     """Build a dynamic message with one repeated enum field.
 

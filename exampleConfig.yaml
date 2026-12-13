@@ -25,7 +25,7 @@ config:
     txEnabled: true
     txPower: 30
   network:
-    ntpServer: 0.pool.ntp.org
+    ntpServer: "0.pool.ntp.org"
   position:
     gpsMode: ENABLED
     gpsUpdateInterval: 120

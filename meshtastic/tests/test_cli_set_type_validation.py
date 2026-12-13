@@ -1,6 +1,7 @@
 """CLI regression tests for invalid preference and channel value types."""
 
 import sys
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -110,6 +111,126 @@ def test_set_pref_preserves_numeric_and_numeric_string_behavior() -> None:
     assert config.lora.hop_limit == 5
     assert setPref(config, "network.ntp_server", "123") is True
     assert config.network.ntp_server == "123"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "value",
+    (
+        "0123456789",
+        "true",
+        "no",
+        "0xdeadbeef",
+        "base64:QUJDRA==",
+        "",
+        "123",
+        "123.45",
+        "héllo wörld",
+    ),
+)
+def test_set_pref_preserves_literal_strings_on_string_fields(value: str) -> None:
+    """String-typed preferences store the raw string byte for byte."""
+    config = localonly_pb2.LocalConfig()
+
+    assert setPref(config, "network.ntp_server", value) is True
+
+    assert config.network.ntp_server == value
+
+
+@pytest.mark.unit
+def test_set_pref_preserves_literal_string_on_secret_string_field() -> None:
+    """A numeric-looking secret string reaches the device exactly as given."""
+    config = localonly_pb2.LocalConfig()
+
+    assert setPref(config, "network.wifi_psk", "0123456789") is True
+
+    assert config.network.wifi_psk == "0123456789"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("value", "quoted_hint"),
+    (
+        (123456789, '"123456789"'),
+        (True, '"true"'),
+        (1.5, '"1.5"'),
+        (None, '"null"'),
+        (b"abc", None),
+        (["a", "b"], None),
+    ),
+)
+def test_set_pref_rejects_non_string_values_on_string_fields(
+    value: Any,
+    quoted_hint: str | None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Non-string values on string-typed fields are rejected, not stringified."""
+    config = localonly_pb2.LocalConfig()
+    config.network.ntp_server = "preset-value"
+    before = config.SerializeToString()
+
+    assert setPref(config, "network.ntp_server", value) is False
+
+    assert config.network.ntp_server == "preset-value"
+    assert config.SerializeToString() == before
+    out, err = capsys.readouterr()
+    assert f"Invalid value {value!r} for network.ntp_server; expected string" in out
+    if quoted_hint is None:
+        assert "quote the value in YAML" not in out
+    else:
+        assert f"quote the value in YAML as {quoted_hint}" in out
+    assert err == ""
+
+
+@pytest.mark.unit
+def test_set_pref_rejects_non_string_secret_without_echo(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A secret-bearing string field never echoes a rejected non-string value."""
+    config = localonly_pb2.LocalConfig()
+
+    assert setPref(config, "network.wifi_psk", 12345678) is False
+
+    out, err = capsys.readouterr()
+    assert "Invalid value <redacted> for network.wifi_psk; expected string." in out
+    assert "12345678" not in out + err
+    assert "quote the value in YAML" not in out
+    assert err == ""
+
+
+@pytest.mark.unit
+def test_set_pref_non_string_rejection_honors_fatal_policy() -> None:
+    """String-field type rejections use the shared fatal-or-report path."""
+    from meshtastic.cli.preference_runtime import (
+        PreferenceValueError,
+        fatal_preference_value_errors,
+    )
+
+    config = localonly_pb2.LocalConfig()
+
+    with fatal_preference_value_errors():
+        with pytest.raises(PreferenceValueError, match="expected string"):
+            setPref(config, "network.ntp_server", 123456789)
+
+    assert config.network.ntp_server == ""
+
+
+@pytest.mark.unit
+def test_written_string_field_verifies_against_raw_value() -> None:
+    """Verification compares string fields against the raw written value."""
+    from meshtastic import configure_verify
+
+    config = localonly_pb2.LocalConfig()
+
+    assert setPref(config, "network.ntp_server", "0123456789") is True
+    assert config.network.ntp_server == "0123456789"
+
+    assert (
+        configure_verify._verify_requested_fields(
+            {"ntp_server": "0123456789"}, config.network, "network"
+        )
+        == []
+    )
 
 
 @pytest.mark.unit
@@ -503,10 +624,10 @@ def test_set_pref_accepts_repeated_entry_count_boundary(
 
 
 @pytest.mark.unit
-def test_set_pref_enforces_string_limit_after_historical_coercion(
+def test_set_pref_enforces_firmware_string_size_limit_verbatim(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Numeric-looking strings are size-checked after string-field coercion."""
+    """Numeric-looking strings are size-checked verbatim on string fields."""
     config = localonly_pb2.LocalConfig()
 
     assert setPref(config, "network.ntp_server", "1" * 33) is False
@@ -518,7 +639,7 @@ def test_set_pref_enforces_string_limit_after_historical_coercion(
 
 
 @pytest.mark.unit
-def test_set_pref_accepts_string_limit_after_historical_coercion_boundary() -> None:
+def test_set_pref_accepts_firmware_string_size_limit_verbatim_boundary() -> None:
     """A numeric-looking string at the usable nanopb boundary still assigns."""
     config = localonly_pb2.LocalConfig()
 
