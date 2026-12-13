@@ -244,6 +244,24 @@ def test_repeated_string_field_rejects_non_string_list_element(
 
 
 @pytest.mark.unit
+def test_repeated_string_field_preserves_fatal_element_diagnostic() -> None:
+    """Fatal preflight retains the offending element and its quoting hint."""
+    from meshtastic.cli import preference_runtime
+
+    labels = _repeated_string_config_class()()
+    labels.tags.extend(["keep"])
+    before = labels.SerializeToString()
+    with (
+        preference_runtime.fatal_preference_value_errors(),
+        pytest.raises(preference_runtime.PreferenceValueError) as caught,
+    ):
+        setPref(labels, "tags", ["ok", 5])
+    assert "Invalid value 5 for tags; expected string" in str(caught.value)
+    assert 'quote the value in YAML as "5"' in str(caught.value)
+    assert labels.SerializeToString() == before
+
+
+@pytest.mark.unit
 def test_repeated_string_field_rejects_non_string_scalar(
     capsys: pytest.CaptureFixture[str],
 ) -> None:

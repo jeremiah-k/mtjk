@@ -974,6 +974,8 @@ def _assign_repeated_pref_value(
             if value not in current_values:
                 current_values.append(value)
             candidate_values[:] = current_values
+    except PreferenceValueError:
+        raise
     except (TypeError, ValueError, OverflowError, binascii.Error):
         return (
             reject_pref_value(

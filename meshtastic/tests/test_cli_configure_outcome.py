@@ -284,15 +284,31 @@ def test_combined_dry_run_issues_no_writes_or_verification(
 
 @pytest.mark.unit
 @pytest.mark.usefixtures("reset_mt_config")
+@pytest.mark.parametrize(
+    ("section", "field", "initial", "set_value", "set_expected", "configure_value"),
+    (
+        ("power", "ls_secs", 100, "222", 222, 333),
+        ("network", "ntp_server", "initial", "true", "true", "0xdeadbeef"),
+        ("network", "ntp_server", "initial", "0xdeadbeef", "0xdeadbeef", "true"),
+    ),
+)
 def test_combined_set_then_configure_verifies_each_stage(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    section: str,
+    field: str,
+    initial: Any,
+    set_value: str,
+    set_expected: Any,
+    configure_value: Any,
 ) -> None:
     """Set-stage verification uses fresh reads; configure verifies the document."""
-    config_path = _write_document(tmp_path, {"config": {"power": {"ls_secs": 333}}})
+    config_path = _write_document(
+        tmp_path, {"config": {section: {field: configure_value}}}
+    )
     device_local = localonly_pb2.LocalConfig()
-    device_local.power.ls_secs = 100
+    setattr(getattr(device_local, section), field, initial)
     device_truth = localonly_pb2.LocalConfig()
     device_truth.CopyFrom(device_local)
     iface, node = _build_configure_interface(device_local)
@@ -336,6 +352,7 @@ def test_combined_set_then_configure_verifies_each_stage(
     original_begin = node.beginSettingsTransaction
 
     def _record_begin() -> None:
+        assert getattr(getattr(device_truth, section), field) == set_expected
         calls.append("beginSettingsTransaction")
         original_begin()
 
@@ -348,10 +365,18 @@ def test_combined_set_then_configure_verifies_each_stage(
 
     node.commitSettingsTransaction = MagicMock(side_effect=_record_commit)
     _patch_seam_clock(monkeypatch)
-    hook = _inject_reconnect_result(monkeypatch, ConfigureReconnectResult.VERIFIED)
+    from meshtastic.configure_verify import _verify_post_reconnect_config
+
+    def _reload_and_verify(interface: Any, **kwargs: Any) -> ConfigureReconnectResult:
+        kwargs.pop("timeout")
+        interface.waitForConfig()
+        return _verify_post_reconnect_config(interface, **kwargs)
+
+    hook = MagicMock(side_effect=_reload_and_verify)
+    monkeypatch.setattr(configure_actions, "_post_configure_reconnect_and_verify", hook)
 
     _run_main_argv(
-        ["--set", "power.ls_secs", "222", "--configure", str(config_path)],
+        ["--set", f"{section}.{field}", set_value, "--configure", str(config_path)],
         iface,
         monkeypatch,
     )
@@ -360,10 +385,13 @@ def test_combined_set_then_configure_verifies_each_stage(
     captured = out + err
     # Exactly one fresh device readback for the set stage, before the
     # configure transaction opens.
-    assert calls.count("readback:power") == 1
-    assert calls.index("readback:power") < calls.index("beginSettingsTransaction")
+    assert calls.count(f"readback:{section}") == 1
+    assert calls.index(f"readback:{section}") < calls.index("beginSettingsTransaction")
     hook.assert_called_once()
-    assert hook.call_args.kwargs["verify_config_fields"] == {"power": {"ls_secs": 333}}
+    assert hook.call_args.kwargs["verify_config_fields"] == {
+        section: {field: configure_value}
+    }
+    assert getattr(getattr(device_truth, section), field) == configure_value
     assert "Verified: fresh device state matches the requested --set values." in out
     assert "all requested settings were verified" in captured
 
