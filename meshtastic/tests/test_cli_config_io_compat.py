@@ -88,17 +88,35 @@ def test_print_config_facade_uses_current_camel_case_setting(
     runtime_print.assert_called_once_with(config, camel_case=True, cli_print=print)
 
 
+class _RaisingLabelDescriptor:
+    """Fake descriptor whose ``label`` access fails loudly when touched."""
+
+    is_repeated = False
+
+    @property
+    def label(self) -> int:
+        raise AssertionError("label must not be read while is_repeated exists")
+
+
 @pytest.mark.unit
 def test_is_repeated_field_supports_legacy_descriptor_labels() -> None:
     """Legacy protobuf descriptors should fall back to label comparison."""
     repeated = SimpleNamespace(label=3, LABEL_REPEATED=3)
     singular = SimpleNamespace(label=1, LABEL_REPEATED=3)
     missing_label = SimpleNamespace(LABEL_REPEATED=3)
+    boolean_true = SimpleNamespace(is_repeated=True)
+    boolean_false = _RaisingLabelDescriptor()
+    bare = SimpleNamespace()
 
     for descriptor, expected in (
         (repeated, True),
         (singular, False),
         (missing_label, False),
+        (boolean_true, True),
+        (boolean_false, False),
+        (bare, False),
     ):
         assert cli_config_io.is_repeated_field(descriptor) is expected
         assert main_module._is_repeated_field(descriptor) is expected
+        assert cli_config_io.is_repeated_field(field_desc=descriptor) is expected
+        assert main_module._is_repeated_field(field_desc=descriptor) is expected

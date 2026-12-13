@@ -437,7 +437,7 @@ def _validate_field_size_limit(
     bool
         ``True`` when the value fits the declared firmware limit.
     """
-    if pref.is_repeated:
+    if config_io.is_repeated_field(pref):
         # Element sizes are validated where the final element list is known;
         # the scalar form of a repeated field may carry multiple elements.
         return True
@@ -673,7 +673,7 @@ def _validate_message_size_count_limits(
     for child_field, child_value in message.ListFields():
         child_path = f"{field_path}.{child_field.name}"
         limits = _get_field_limits(child_field)
-        if child_field.is_repeated:
+        if config_io.is_repeated_field(child_field):
             if limits is not None:
                 violation = _describe_repeated_limit_violation(
                     child_field, child_value, limits

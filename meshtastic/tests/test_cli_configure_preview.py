@@ -890,7 +890,12 @@ def test_is_singular_message_uses_legacy_label_fallback(
     label: int, expected: bool
 ) -> None:
     """Descriptor implementations without boolean is_repeated use label safely."""
-    field = SimpleNamespace(message_type=object(), is_repeated=None, label=label)
+    field = SimpleNamespace(
+        message_type=object(),
+        is_repeated=None,
+        label=label,
+        LABEL_REPEATED=FieldDescriptor.LABEL_REPEATED,
+    )
 
     assert config_preview._is_singular_message(cast(Any, field)) is expected
 
