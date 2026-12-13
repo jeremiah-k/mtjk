@@ -208,14 +208,14 @@ def test_writeChannel_named_admin_channel_at_nonzero_index_preferred_over_zero(
 def test_writeChannel_without_admin_channel_targets_channel_zero(
     autospec_local_node_iface: Callable[[type[Any]], MagicMock],
 ) -> None:
-    """Without a configured admin channel, an omitted adminIndex falls back to 0."""
+    """A disabled admin-named channel does not override the channel zero fallback."""
     iface = autospec_local_node_iface(MeshInterface)
     anode = Node(iface, "!12345678", noProto=False)
     iface.localNode = anode
     anode.channels = [
         Channel(index=0, role=Channel.Role.PRIMARY),
         Channel(index=1, role=Channel.Role.DISABLED),
-        Channel(index=2, role=Channel.Role.DISABLED),
+        Channel(index=2, role=Channel.Role.DISABLED, settings={"name": "admin"}),
     ]
     iface._get_or_create_by_num.return_value = {"adminSessionPassKey": b"k"}
     iface.sendData.return_value = mesh_pb2.MeshPacket()
@@ -705,6 +705,9 @@ def test_start_ota_conflicting_hash_values_raise_and_send_nothing() -> None:
     with pytest.raises(ValueError, match="Conflicting OTA hash arguments provided"):
         anode.startOTA(mode=test_mode, ota_file_hash=hash_a, hash=hash_b)
 
+    with pytest.raises(ValueError, match="Conflicting OTA hash arguments provided"):
+        anode.startOTA(mode=test_mode, ota_hash=hash_a, hash=hash_b)
+
     assert sent_messages == []
 
 
@@ -728,9 +731,15 @@ def test_start_ota_matching_hash_values_resolve_silently() -> None:
             ota_file_hash=test_hash,
             ota_hash=test_hash,
         )
+        anode.startOTA(
+            ota_mode=admin_pb2.OTAMode.OTA_WIFI, ota_hash=test_hash, hash=test_hash
+        )
+        anode.startOTA(
+            mode=admin_pb2.OTAMode.OTA_WIFI, ota_file_hash=test_hash, hash=test_hash
+        )
 
-    assert len(sent_messages) == 1
-    assert sent_messages[0].ota_request.ota_hash == test_hash
+    assert len(sent_messages) == 3
+    assert all(message.ota_request.ota_hash == test_hash for message in sent_messages)
 
 
 @pytest.mark.unit
