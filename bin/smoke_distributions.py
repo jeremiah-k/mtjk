@@ -23,7 +23,10 @@ Phases
 3. ``cells``       Four independent consumer cells (wheel/core, wheel/analysis,
                    sdist/core, sdist/analysis), each in a fresh non-editable
                    venv, run from a neutral working directory with
-                   ``PYTHONPATH``/``PYTHONHOME`` cleared.
+                   ``PYTHONPATH``/``PYTHONHOME`` cleared. Core cells also copy
+                   the repository's device-free contract examples from
+                   ``examples/`` into the cell and run them against the
+                   installed distribution (``examples`` phase).
 
 Local usage::
 
@@ -97,6 +100,17 @@ CORE_LIBRARY_MODULES = (
 # Documented offline schema surface (see bin/smoke-standalone.sh).
 SCHEMA_FIELD = "lora.hop_limit"
 SCHEMA_BOUNDS = (0, 7)
+
+# Device-free contract examples recorded by this codebase (the engineering
+# review's "Own the contracts locally"): they exercise the installed CLI and
+# library surfaces the API comparator cannot — parser behavior, configuration
+# wire data, and delivery semantics — and must pass in every core cell, where
+# only the installed distribution is importable.
+LOCAL_CONTRACT_EXAMPLES = (
+    "configuration_round_trip.py",
+    "delivery_outcomes.py",
+    "supported_cli_commands.py",
+)
 
 
 class SmokeGateError(Exception):
@@ -1768,6 +1782,57 @@ def _run_library_surfaces(
     )
 
 
+def _run_local_contract_examples(
+    venv_python: Path,
+    cell_dir: Path,
+    repo_root: Path,
+    *,
+    profile: str,
+) -> None:
+    """Run the device-free local contract examples in an installed core cell.
+
+    Each example lives in the repository's ``examples/`` directory, is copied
+    into the owned cell directory (never executed from the source tree), and
+    must exit 0 after asserting its recorded expectations and print its
+    ``PASS <name>`` line.
+    """
+    examples_dir = repo_root / "examples"
+    for name in LOCAL_CONTRACT_EXAMPLES:
+        source = examples_dir / name
+        if not source.is_file():
+            raise SmokeGateError(
+                "examples",
+                f"local contract example is missing from the repository: {name}",
+                profile=profile,
+            )
+        example_path = cell_dir / name
+        shutil.copy2(source, example_path)
+        argv = [str(venv_python), "-I", str(example_path)]
+        stdout = run_command(
+            argv,
+            phase="examples",
+            cwd=cell_dir,
+            timeout=TIMEOUT_PROBE,
+            profile=profile,
+            containment_dir=cell_dir,
+        )
+        if not stdout.strip():
+            raise SmokeGateError(
+                "examples",
+                "local contract example produced no output",
+                profile=profile,
+                command=argv,
+            )
+        if f"PASS {Path(name).stem}" not in stdout.splitlines():
+            raise SmokeGateError(
+                "examples",
+                "local contract example did not report its PASS marker",
+                profile=profile,
+                command=argv,
+            )
+        _LOGGER.info("[examples] %s: %s OK", profile, name)
+
+
 def _run_core_light_assertion(
     venv_python: Path,
     work_dir: Path,
@@ -1997,6 +2062,9 @@ def run_cell(
             venv_dir, venv_python, cell_dir, expectations, profile=plan.profile
         )
         _run_library_surfaces(venv_python, cell_dir, profile=plan.profile)
+        _run_local_contract_examples(
+            venv_python, cell_dir, repo_root, profile=plan.profile
+        )
         _run_core_light_assertion(
             venv_python, cell_dir, expectations, profile=plan.profile
         )
