@@ -118,3 +118,5 @@ def test_is_repeated_field_supports_legacy_descriptor_labels() -> None:
     ):
         assert cli_config_io.is_repeated_field(descriptor) is expected
         assert main_module._is_repeated_field(descriptor) is expected
+        assert cli_config_io.is_repeated_field(field_desc=descriptor) is expected
+        assert main_module._is_repeated_field(field_desc=descriptor) is expected

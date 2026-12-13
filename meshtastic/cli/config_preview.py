@@ -22,7 +22,7 @@ from typing import Any
 
 from google.protobuf.descriptor import FieldDescriptor
 
-from meshtastic._descriptor import is_repeated_field
+from meshtastic._descriptor import _is_repeated_field
 from meshtastic.cli.preference_runtime import REDACTED_PREF_VALUE, is_secret_pref
 
 PREVIEW_CURRENT_NOT_SET = "not set"
@@ -104,7 +104,7 @@ def _is_singular_message(field: FieldDescriptor) -> bool:
     """
     if field.message_type is None:
         return False
-    return not is_repeated_field(field)
+    return not _is_repeated_field(field)
 
 
 def preview_requested(args: Any) -> bool:

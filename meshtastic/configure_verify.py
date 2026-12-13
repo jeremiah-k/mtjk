@@ -154,7 +154,7 @@ class LocalApplyVerification:
 
 
 # Historical private helper name re-exported for the CLI facade.
-_is_repeated_field = _descriptor.is_repeated_field
+_is_repeated_field = _descriptor._is_repeated_field
 
 
 def _coerce_element(field_desc: Any, element: Any) -> Any:

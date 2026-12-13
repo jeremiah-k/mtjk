@@ -26,7 +26,7 @@ from typing import Any, NoReturn
 from google.protobuf.descriptor import FieldDescriptor
 from google.protobuf.message import Message
 
-from meshtastic._descriptor import is_repeated_field as _is_repeated_field
+from meshtastic._descriptor import _is_repeated_field
 from meshtastic._interface_errors import MeshInterfaceError
 from meshtastic.protobuf import nanopb_pb2
 from meshtastic.schema_metadata import _get_field_limits

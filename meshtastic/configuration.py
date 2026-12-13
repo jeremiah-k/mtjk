@@ -8,7 +8,7 @@ from typing import TypeAlias, cast
 from google.protobuf.descriptor import Descriptor, FieldDescriptor
 from google.protobuf.message import Message
 
-from meshtastic._descriptor import is_repeated_field as _is_repeated_field
+from meshtastic._descriptor import _is_repeated_field
 from meshtastic.admin_response import (
     _CONFIG_RESPONSE_SUBTYPE_BY_REQUEST,
     _MODULE_CONFIG_RESPONSE_SUBTYPE_BY_REQUEST,

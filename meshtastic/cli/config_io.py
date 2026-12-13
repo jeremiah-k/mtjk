@@ -18,7 +18,7 @@ import meshtastic.util
 
 # Historical helper name re-exported for the CLI facade.
 # pylint: disable=useless-import-alias
-from meshtastic._descriptor import is_repeated_field as is_repeated_field
+from meshtastic._descriptor import _is_repeated_field as is_repeated_field
 from meshtastic.cli.context import CliExit, _terminate_cli
 from meshtastic.mesh_interface import MeshInterface
 from meshtastic.protobuf import clientonly_pb2, localonly_pb2

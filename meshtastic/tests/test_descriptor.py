@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 from google.protobuf.descriptor import FieldDescriptor
 
-from meshtastic._descriptor import is_repeated_field
+from meshtastic._descriptor import _is_repeated_field
 from meshtastic.protobuf import config_pb2, localonly_pb2, module_config_pb2
 
 
@@ -22,13 +22,13 @@ class _RaisingLabelDescriptor:
 @pytest.mark.unit
 def test_boolean_true_answers_repeated() -> None:
     """A present ``is_repeated`` boolean answers directly."""
-    assert is_repeated_field(SimpleNamespace(is_repeated=True)) is True
+    assert _is_repeated_field(SimpleNamespace(is_repeated=True)) is True
 
 
 @pytest.mark.unit
 def test_boolean_false_answers_without_reading_label() -> None:
     """``is_repeated`` False answers False even when ``label`` access would raise."""
-    assert is_repeated_field(_RaisingLabelDescriptor()) is False
+    assert _is_repeated_field(_RaisingLabelDescriptor()) is False
 
 
 @pytest.mark.unit
@@ -38,7 +38,7 @@ def test_label_fallback_answers_repeated() -> None:
         label=FieldDescriptor.LABEL_REPEATED,
         LABEL_REPEATED=FieldDescriptor.LABEL_REPEATED,
     )
-    assert is_repeated_field(descriptor) is True
+    assert _is_repeated_field(descriptor) is True
 
 
 @pytest.mark.unit
@@ -48,20 +48,20 @@ def test_label_fallback_answers_non_repeated() -> None:
         label=FieldDescriptor.LABEL_OPTIONAL,
         LABEL_REPEATED=FieldDescriptor.LABEL_REPEATED,
     )
-    assert is_repeated_field(descriptor) is False
+    assert _is_repeated_field(descriptor) is False
 
 
 @pytest.mark.unit
 def test_missing_attributes_answer_non_repeated() -> None:
     """A descriptor carrying neither attribute answers False."""
-    assert is_repeated_field(SimpleNamespace()) is False
+    assert _is_repeated_field(SimpleNamespace()) is False
 
 
 @pytest.mark.unit
 def test_missing_repeated_constant_answers_non_repeated() -> None:
     """A present label without ``LABEL_REPEATED`` cannot prove repetition."""
     descriptor = SimpleNamespace(label=FieldDescriptor.LABEL_OPTIONAL)
-    assert is_repeated_field(descriptor) is False
+    assert _is_repeated_field(descriptor) is False
 
 
 @pytest.mark.unit
@@ -82,6 +82,6 @@ def test_real_descriptors_answer_declared_cardinality() -> None:
     repeated_scalar = lora_prefs.fields_by_name["ignore_incoming"]
     repeated_message = remote_hardware.fields_by_name["available_pins"]
 
-    assert is_repeated_field(scalar) is False
-    assert is_repeated_field(repeated_scalar) is True
-    assert is_repeated_field(repeated_message) is True
+    assert _is_repeated_field(scalar) is False
+    assert _is_repeated_field(repeated_scalar) is True
+    assert _is_repeated_field(repeated_message) is True
