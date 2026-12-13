@@ -272,3 +272,26 @@ def test_other_kinds_keep_the_literal_conversion(
     assert ok is True
     assert converted == expected
     assert refusal is None
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("raw", ("9" * 5000, "0x" + "f" * 5000))
+def test_unbounded_integer_magnitudes_are_refused(
+    config: localonly_pb2.LocalConfig, raw: str
+) -> None:
+    """Huge magnitudes are normal range refusals, not conversion exceptions."""
+    ok, converted, refusal = _convert_pref_value(_field(config.power, "ls_secs"), raw)
+    assert not ok
+    assert converted is None
+    assert refusal is not None
+    assert refusal.reason is PrefRefusalReason.OUT_OF_RANGE
+    assert refusal.range == (0, 2**32 - 1)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("raw", ("0" * 5000 + "12", "0x" + "0" * 5000 + "c"))
+def test_leading_zeros_do_not_count_toward_integer_magnitude(
+    config: localonly_pb2.LocalConfig, raw: str
+) -> None:
+    """Arbitrarily padded in-range values retain their documented meaning."""
+    assert _convert_pref_value(_field(config.power, "ls_secs"), raw) == (True, 12, None)

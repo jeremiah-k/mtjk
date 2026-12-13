@@ -147,13 +147,30 @@ def _converted_integer_pref_value(
         return _ranged_integer(raw_value, _integer_storage_range(field))
     if not isinstance(raw_value, str):
         return False, None, PrefValueRefusal(PrefRefusalReason.INVALID_FORM)
+    storage_range = _integer_storage_range(field)
+    assert storage_range is not None
     if _DECIMAL_PATTERN.fullmatch(raw_value):
-        parsed: int = int(raw_value)
+        base = 10
+        negative = raw_value.startswith("-")
+        digits = raw_value.lstrip("+-").lstrip("0") or "0"
+        max_digits = len(str(max(abs(bound) for bound in storage_range)))
     elif _HEX_PATTERN.fullmatch(raw_value):
-        parsed = int(raw_value, 16)
+        base = 16
+        negative = False
+        digits = raw_value[2:].lstrip("0") or "0"
+        max_digits = len(format(storage_range[1], "x"))
     else:
         return False, None, PrefValueRefusal(PrefRefusalReason.INVALID_FORM)
-    return _ranged_integer(parsed, _integer_storage_range(field))
+    # Do not hand unbounded decimal or hex magnitudes to int(). Leading zeros
+    # are legal even when their count exceeds Python's decimal digit limit.
+    if len(digits) > max_digits:
+        return (
+            False,
+            None,
+            PrefValueRefusal(PrefRefusalReason.OUT_OF_RANGE, storage_range),
+        )
+    parsed = int(digits, base)
+    return _ranged_integer(-parsed if negative else parsed, storage_range)
 
 
 def _convert_pref_value(

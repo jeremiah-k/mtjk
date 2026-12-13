@@ -1067,3 +1067,30 @@ def test_set_pref_converted_zero_element_does_not_trigger_clear(
     assert list(config.lora.ignore_incoming) == [0, 5]
     out, _ = capsys.readouterr()
     assert "Clearing ignore_incoming list" not in out
+
+
+@pytest.mark.unit
+def test_fatal_integer_element_refusal_keeps_range_diagnostic() -> None:
+    """Preflight does not replace an element refusal with a generic list error."""
+    config = localonly_pb2.LocalConfig()
+    config.power.ocv.append(3000)
+    before = config.SerializeToString()
+    with (
+        preference_runtime.fatal_preference_value_errors(),
+        pytest.raises(preference_runtime.PreferenceValueError) as caught,
+    ):
+        setPref(config, "power.ocv", [4000, 65536])
+    assert "Invalid value 65536 for power.ocv; expected between 0 and 65535." in str(
+        caught.value
+    )
+    assert config.SerializeToString() == before
+
+
+@pytest.mark.unit
+def test_huge_decimal_scalar_refusal_returns_false() -> None:
+    """The public setPref compatibility shim still returns bool on refusal."""
+    config = localonly_pb2.LocalConfig()
+    config.power.ls_secs = 42
+    before = config.SerializeToString()
+    assert setPref(config, "power.ls_secs", "9" * 5000) is False
+    assert config.SerializeToString() == before
