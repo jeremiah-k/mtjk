@@ -378,7 +378,9 @@ def _validate_and_normalize_args(
     if (args.contact_verified or args.contact_ignore) and not args.contact_qr:
         parser.error("--contact-verified and --contact-ignore require --contact-qr")
     if args.configure and len(args.configure) != 1:
-        parser.error("--configure may be specified only once per invocation")
+        parser.error(
+            "--configure/--import-config may be specified only once per invocation"
+        )
     if getattr(args, "json", False) and not (
         args.list_fields
         or getattr(args, "describe_field", None) is not None

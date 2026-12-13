@@ -226,6 +226,9 @@ CLI branding is intentionally separate from the Python import namespace:
   implementation.
 - `meshtastic` is a silent naming-only compatibility command; documentation may
   recommend `mtjk`, but invoking the compatibility name does not emit a warning.
+- `--import-config` is a silent compatibility spelling of the `--configure`
+  option: both names register on the same `append` argument action and feed the
+  same configuration loader, with the identical once-per-invocation limit.
 - `import meshtastic` remains the stable Python namespace; no `mtjk`
   import package exists.
 - Runtime distribution/display/CLI branding is centralized in

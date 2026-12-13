@@ -1744,7 +1744,7 @@ def _prepare_configure_execution(
     if len(args.configure) != 1:
         _terminate_cli(
             hooks.cli_exit,
-            "ERROR: --configure may be specified only once per invocation.",
+            "ERROR: --configure/--import-config may be specified only once per invocation.",
         )
 
     prepared = _load_and_validate_configure_document(hooks, args.configure[0])

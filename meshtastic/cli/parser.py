@@ -386,6 +386,9 @@ def addImportExportArgs(parser: argparse.ArgumentParser) -> argparse.ArgumentPar
 
     group.add_argument(
         "--configure",
+        # COMPAT_STABLE_SHIM: --import-config is the historical import
+        # spelling; see docs/compatibility.md.
+        "--import-config",
         help=(
             "Specify a YAML (.yaml/.yml) or binary DeviceProfile (.cfg/.bin) "
             "file containing settings for the connected device."

@@ -159,6 +159,7 @@ def test_dry_run_without_set_or_configure_is_rejected(
     [
         ["--set", "power.ls_secs", "300"],
         ["--configure", "doc.yaml"],
+        ["--import-config", "doc.yaml"],
         ["--set", "a", "1", "--configure", "doc.yaml"],
     ],
 )
