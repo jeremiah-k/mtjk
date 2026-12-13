@@ -2,14 +2,90 @@
 
 import asyncio
 import warnings
+from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock
 
 import pytest
 
 from meshtastic.interfaces.ble import BLEClient, BLEInterface
+from meshtastic.interfaces.ble.constants import (
+    FROMNUM_UUID,
+    LEGACY_LOGRADIO_UUID,
+    LOGRADIO_UUID,
+)
+from meshtastic.interfaces.ble.notifications import (
+    BLENotificationDispatcher,
+    NotificationManager,
+)
 
 pytestmark = pytest.mark.unit
+
+
+class _RecordingNotifyClient:
+    """BLE client double that records callbacks registered via start_notify."""
+
+    def __init__(self) -> None:
+        self.registered: dict[str, Any] = {}
+
+    def has_characteristic(self, uuid: str) -> bool:
+        """Report all notification characteristics as supported."""
+        return uuid in (LEGACY_LOGRADIO_UUID, LOGRADIO_UUID, FROMNUM_UUID)
+
+    def start_notify(
+        self,
+        characteristic: str,
+        callback: Any,
+        *,
+        timeout: float | None = None,
+    ) -> None:
+        """Record the callback a backend notification would deliver to."""
+        self.registered[characteristic] = callback
+
+    def stop_notify(self, characteristic: str, *, timeout: float | None = None) -> None:
+        """Forget the callback for a stopped notification."""
+        self.registered.pop(characteristic, None)
+
+
+def test_ble_notification_callbacks_receive_positional_arguments() -> None:
+    """BLE callbacks are invoked positionally; any first-parameter name works."""
+    dispatcher = BLENotificationDispatcher(
+        notification_manager=NotificationManager(),
+        error_handler_provider=lambda: None,
+        trigger_read_event=lambda: None,
+        registration_current_provider=lambda _client, _epoch: True,
+    )
+    received: dict[str, tuple[object, object]] = {}
+
+    def legacy_log_handler(ble_session: object, payload: object) -> None:
+        received["legacy"] = (ble_session, payload)
+
+    def log_handler(notice_source: object, raw_payload: object) -> None:
+        received["log"] = (notice_source, raw_payload)
+
+    def from_num_handler(any_first_name: object, bytes_in: object) -> None:
+        received["fromnum"] = (any_first_name, bytes_in)
+
+    iface_stub = SimpleNamespace(BLEError=RuntimeError, _connection_session_epoch=0)
+    client = _RecordingNotifyClient()
+    dispatcher.register_notifications(
+        cast(Any, iface_stub),
+        cast(Any, client),
+        legacy_log_handler=legacy_log_handler,
+        log_handler=log_handler,
+        from_num_handler=from_num_handler,
+    )
+
+    sender = object()
+    payload = b"\x01\x02\x03\x04"
+    for uuid in (LEGACY_LOGRADIO_UUID, LOGRADIO_UUID, FROMNUM_UUID):
+        handler = client.registered[uuid]
+        # The BLE backend invokes notification callbacks positionally.
+        handler(sender, payload)
+
+    assert received["legacy"] == (sender, payload)
+    assert received["log"] == (sender, payload)
+    assert received["fromnum"] == (sender, payload)
 
 
 def test_ble_interface_naming_compatibility() -> None:

@@ -17,7 +17,7 @@ from ..protobuf import (
     localonly_pb2,
     mesh_pb2,
 )
-from ..protobuf.channel_pb2 import Channel  # pylint: disable=E0611
+from ..protobuf.channel_pb2 import Channel, ChannelSettings  # pylint: disable=E0611
 from ..serial_interface import SerialInterface
 from ..util import fromPSK
 from ._node_legacy_support import (
@@ -136,6 +136,95 @@ def test_writeChannel_forwards_admin_index_to_session_key_bootstrap(
         )
         == 4
     )
+
+
+def _node_with_named_admin_channel(
+    autospec_local_node_iface: Callable[[type[Any]], MagicMock],
+) -> tuple[Node, MagicMock]:
+    """Build a local node whose channel 3 is an enabled channel named ``admin``.
+
+    The interface stub resolves sends through ``sendData`` so tests can observe
+    which admin channel the transport actually used, without device I/O.
+    """
+    iface = autospec_local_node_iface(MeshInterface)
+    anode = Node(iface, "!12345678", noProto=False)
+    iface.localNode = anode
+    admin_channel = Channel(index=3, role=Channel.Role.SECONDARY)
+    admin_channel.settings.name = "admin"
+    anode.channels = [
+        Channel(index=0, role=Channel.Role.PRIMARY),
+        Channel(index=1, role=Channel.Role.DISABLED),
+        Channel(index=2, role=Channel.Role.DISABLED),
+        admin_channel,
+    ]
+    iface._get_or_create_by_num.return_value = {"adminSessionPassKey": b"k"}
+    iface.sendData.return_value = mesh_pb2.MeshPacket()
+    return anode, iface
+
+
+@pytest.mark.unit
+def test_writeChannel_explicit_zero_admin_index_targets_channel_zero(
+    autospec_local_node_iface: Callable[[type[Any]], MagicMock],
+) -> None:
+    """An explicit adminIndex=0 writes on channel 0 even with an ``admin`` channel."""
+    anode, iface = _node_with_named_admin_channel(autospec_local_node_iface)
+
+    anode.writeChannel(0, adminIndex=0)
+
+    assert iface.sendData.call_args.kwargs["channelIndex"] == 0
+    outbound = iface.sendData.call_args.args[0]
+    assert outbound.set_channel.index == 0
+
+
+@pytest.mark.unit
+def test_writeChannel_omitted_admin_index_targets_configured_admin_channel(
+    autospec_local_node_iface: Callable[[type[Any]], MagicMock],
+) -> None:
+    """An omitted adminIndex writes on the configured admin channel."""
+    anode, iface = _node_with_named_admin_channel(autospec_local_node_iface)
+
+    anode.writeChannel(3)
+
+    assert iface.sendData.call_args.kwargs["channelIndex"] == 3
+    outbound = iface.sendData.call_args.args[0]
+    assert outbound.set_channel.index == 3
+
+
+@pytest.mark.unit
+def test_writeChannel_named_admin_channel_at_nonzero_index_preferred_over_zero(
+    autospec_local_node_iface: Callable[[type[Any]], MagicMock],
+) -> None:
+    """Admin traffic rides a named ``admin`` channel; upstream wrote to channel 0."""
+    anode, iface = _node_with_named_admin_channel(autospec_local_node_iface)
+
+    anode.writeChannel(1)
+
+    assert iface.sendData.call_args.kwargs["channelIndex"] == 3
+    outbound = iface.sendData.call_args.args[0]
+    assert outbound.set_channel.index == 1
+
+
+@pytest.mark.unit
+def test_writeChannel_without_admin_channel_targets_channel_zero(
+    autospec_local_node_iface: Callable[[type[Any]], MagicMock],
+) -> None:
+    """A disabled admin-named channel does not override the channel zero fallback."""
+    iface = autospec_local_node_iface(MeshInterface)
+    anode = Node(iface, "!12345678", noProto=False)
+    iface.localNode = anode
+    anode.channels = [
+        Channel(index=0, role=Channel.Role.PRIMARY),
+        Channel(index=1, role=Channel.Role.DISABLED),
+        Channel(
+            index=2, role=Channel.Role.DISABLED, settings=ChannelSettings(name="admin")
+        ),
+    ]
+    iface._get_or_create_by_num.return_value = {"adminSessionPassKey": b"k"}
+    iface.sendData.return_value = mesh_pb2.MeshPacket()
+
+    anode.writeChannel(0)
+
+    assert iface.sendData.call_args.kwargs["channelIndex"] == 0
 
 
 @pytest.mark.unit
@@ -506,6 +595,153 @@ def test_start_ota_remote_node_raises_error() -> None:
         MeshInterface.MeshInterfaceError, match="startOTA only possible on local node"
     ):
         remote_node.startOTA(mode=admin_pb2.OTAMode.OTA_WIFI, ota_file_hash=test_hash)
+
+
+@pytest.mark.unit
+def test_start_ota_local_node_old_positional_binding() -> None:
+    """Test startOTA with the historical positional binding mode, ota_file_hash."""
+    iface = create_autospec(MeshInterface, instance=True)
+    anode = Node(iface, 1234567890, noProto=True)
+    iface.localNode = anode
+
+    sent_messages: list[admin_pb2.AdminMessage] = []
+    anode._send_admin = _make_fake_send_admin(  # type: ignore[method-assign,assignment]
+        sent_messages=sent_messages
+    )
+
+    test_hash = b"\x01\x02\x03" * 8  # 24-byte hash
+    anode.startOTA(admin_pb2.OTAMode.OTA_WIFI, test_hash)
+
+    assert len(sent_messages) == 1
+    assert sent_messages[0].ota_request.reboot_ota_mode == admin_pb2.OTAMode.OTA_WIFI
+    assert sent_messages[0].ota_request.ota_hash == test_hash
+
+
+@pytest.mark.unit
+def test_start_ota_local_node_legacy_hash_keyword() -> None:
+    """Test startOTA accepts the legacy hash keyword silently via **kwargs."""
+    iface = create_autospec(MeshInterface, instance=True)
+    anode = Node(iface, 1234567890, noProto=True)
+    iface.localNode = anode
+
+    sent_messages: list[admin_pb2.AdminMessage] = []
+    anode._send_admin = _make_fake_send_admin(  # type: ignore[method-assign,assignment]
+        sent_messages=sent_messages
+    )
+
+    test_hash = b"\x21\x22\x33" * 8
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        anode.startOTA(mode=admin_pb2.OTAMode.OTA_WIFI, hash=test_hash)
+
+    assert len(sent_messages) == 1
+    assert sent_messages[0].ota_request.reboot_ota_mode == admin_pb2.OTAMode.OTA_WIFI
+    assert sent_messages[0].ota_request.ota_hash == test_hash
+
+
+@pytest.mark.unit
+def test_start_ota_conflicting_mode_values_raise_and_send_nothing() -> None:
+    """Test startOTA rejects different mode values supplied through two spellings."""
+    iface = create_autospec(MeshInterface, instance=True)
+    anode = Node(iface, 1234567890, noProto=True)
+    iface.localNode = anode
+
+    sent_messages: list[admin_pb2.AdminMessage] = []
+    anode._send_admin = _make_fake_send_admin(  # type: ignore[method-assign,assignment]
+        sent_messages=sent_messages
+    )
+
+    test_hash = b"\x01\x02\x03" * 8
+    with pytest.raises(ValueError, match="Conflicting OTA mode arguments provided"):
+        anode.startOTA(
+            mode=admin_pb2.OTAMode.OTA_WIFI,
+            ota_mode=admin_pb2.OTAMode.OTA_BLE,
+            ota_file_hash=test_hash,
+        )
+
+    assert sent_messages == []
+
+
+@pytest.mark.unit
+def test_start_ota_matching_mode_values_resolve_silently() -> None:
+    """Test startOTA accepts the same mode value through two spellings."""
+    iface = create_autospec(MeshInterface, instance=True)
+    anode = Node(iface, 1234567890, noProto=True)
+    iface.localNode = anode
+
+    sent_messages: list[admin_pb2.AdminMessage] = []
+    anode._send_admin = _make_fake_send_admin(  # type: ignore[method-assign,assignment]
+        sent_messages=sent_messages
+    )
+
+    test_hash = b"\x01\x02\x03" * 8
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        anode.startOTA(
+            mode=admin_pb2.OTAMode.OTA_WIFI,
+            ota_mode=admin_pb2.OTAMode.OTA_WIFI,
+            ota_file_hash=test_hash,
+        )
+
+    assert len(sent_messages) == 1
+    assert sent_messages[0].ota_request.reboot_ota_mode == admin_pb2.OTAMode.OTA_WIFI
+
+
+@pytest.mark.unit
+def test_start_ota_conflicting_hash_values_raise_and_send_nothing() -> None:
+    """Test startOTA rejects different hash values supplied through two spellings."""
+    iface = create_autospec(MeshInterface, instance=True)
+    anode = Node(iface, 1234567890, noProto=True)
+    iface.localNode = anode
+
+    sent_messages: list[admin_pb2.AdminMessage] = []
+    anode._send_admin = _make_fake_send_admin(  # type: ignore[method-assign,assignment]
+        sent_messages=sent_messages
+    )
+
+    test_mode = admin_pb2.OTAMode.OTA_WIFI
+    hash_a = b"\xaa" * 24
+    hash_b = b"\xbb" * 24
+    with pytest.raises(ValueError, match="Conflicting OTA hash arguments provided"):
+        anode.startOTA(mode=test_mode, ota_file_hash=hash_a, ota_hash=hash_b)
+    with pytest.raises(ValueError, match="Conflicting OTA hash arguments provided"):
+        anode.startOTA(mode=test_mode, ota_file_hash=hash_a, hash=hash_b)
+
+    with pytest.raises(ValueError, match="Conflicting OTA hash arguments provided"):
+        anode.startOTA(mode=test_mode, ota_hash=hash_a, hash=hash_b)
+
+    assert sent_messages == []
+
+
+@pytest.mark.unit
+def test_start_ota_matching_hash_values_resolve_silently() -> None:
+    """Test startOTA accepts the same hash value through two spellings."""
+    iface = create_autospec(MeshInterface, instance=True)
+    anode = Node(iface, 1234567890, noProto=True)
+    iface.localNode = anode
+
+    sent_messages: list[admin_pb2.AdminMessage] = []
+    anode._send_admin = _make_fake_send_admin(  # type: ignore[method-assign,assignment]
+        sent_messages=sent_messages
+    )
+
+    test_hash = b"\x33\x44\x55" * 8
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        anode.startOTA(
+            mode=admin_pb2.OTAMode.OTA_WIFI,
+            ota_file_hash=test_hash,
+            ota_hash=test_hash,
+        )
+        anode.startOTA(
+            ota_mode=admin_pb2.OTAMode.OTA_WIFI, ota_hash=test_hash, hash=test_hash
+        )
+        anode.startOTA(
+            mode=admin_pb2.OTAMode.OTA_WIFI, ota_file_hash=test_hash, hash=test_hash
+        )
+
+    assert len(sent_messages) == 3
+    assert all(message.ota_request.ota_hash == test_hash for message in sent_messages)
 
 
 @pytest.mark.unit
