@@ -17,7 +17,7 @@ from ..protobuf import (
     localonly_pb2,
     mesh_pb2,
 )
-from ..protobuf.channel_pb2 import Channel  # pylint: disable=E0611
+from ..protobuf.channel_pb2 import Channel, ChannelSettings  # pylint: disable=E0611
 from ..serial_interface import SerialInterface
 from ..util import fromPSK
 from ._node_legacy_support import (
@@ -215,7 +215,9 @@ def test_writeChannel_without_admin_channel_targets_channel_zero(
     anode.channels = [
         Channel(index=0, role=Channel.Role.PRIMARY),
         Channel(index=1, role=Channel.Role.DISABLED),
-        Channel(index=2, role=Channel.Role.DISABLED, settings={"name": "admin"}),
+        Channel(
+            index=2, role=Channel.Role.DISABLED, settings=ChannelSettings(name="admin")
+        ),
     ]
     iface._get_or_create_by_num.return_value = {"adminSessionPassKey": b"k"}
     iface.sendData.return_value = mesh_pb2.MeshPacket()
