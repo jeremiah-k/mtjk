@@ -1094,3 +1094,19 @@ def test_huge_decimal_scalar_refusal_returns_false() -> None:
     before = config.SerializeToString()
     assert setPref(config, "power.ls_secs", "9" * 5000) is False
     assert config.SerializeToString() == before
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("repeated", (False, True))
+def test_oversized_typed_integer_refusal_returns_false(repeated: bool) -> None:
+    """A rejected typed integer must not raise while formatting its diagnostic."""
+    config = localonly_pb2.LocalConfig()
+    config.power.ls_secs = 42
+    config.lora.ignore_incoming.append(42)
+    before = config.SerializeToString()
+    huge = 10**5000
+    if repeated:
+        assert setPref(config, "lora.ignore_incoming", [16, huge]) is False
+    else:
+        assert setPref(config, "power.ls_secs", huge) is False
+    assert config.SerializeToString() == before

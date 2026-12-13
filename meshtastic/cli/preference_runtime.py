@@ -230,6 +230,16 @@ def _reject_pref_validation_message(
     return False
 
 
+def _render_pref_value(field_path: str, value: Any, *, for_log: bool = False) -> str:
+    """Render diagnostics without allowing integer digit limits to mask refusals."""
+    if is_secret_pref(field_path):
+        return REDACTED_PREF_VALUE
+    try:
+        return meshtastic.util.toStr(value) if for_log else repr(value)
+    except ValueError:
+        return f"<unrenderable {type(value).__name__}>"
+
+
 def reject_pref_value(
     field: FieldDescriptor,
     *,
@@ -238,7 +248,7 @@ def reject_pref_value(
     cli_print: Callable[..., None],
 ) -> bool:
     """Report one invalid preference value without exposing secret input."""
-    display_value = redact_pref_value(field_path, repr(raw_value))
+    display_value = _render_pref_value(field_path, raw_value)
     message = (
         f"Invalid value {display_value} for {field_path}; "
         f"expected {protobuf_field_type_label(field)}."
@@ -283,7 +293,7 @@ def _reject_non_string_pref_value(
             raw_value=raw_value,
             cli_print=cli_print,
         )
-    display_value = redact_pref_value(field_path, repr(raw_value))
+    display_value = _render_pref_value(field_path, raw_value)
     hint = _quoted_yaml_hint(raw_value)
     if hint is None:
         message = f"Invalid value {display_value} for {field_path}; expected string."
@@ -357,7 +367,7 @@ def _reject_converted_pref_value(
         and refusal.range is not None
     ):
         minimum, maximum = refusal.range
-        display_value = redact_pref_value(field_path, repr(raw_value))
+        display_value = _render_pref_value(field_path, raw_value)
         return _reject_pref_validation_message(
             f"Invalid value {display_value} for {field_path}; "
             f"expected between {minimum} and {maximum}.",
@@ -440,7 +450,7 @@ def _validate_metadata_bounds(
     else:
         assert maximum is not None
         expected = f"at most {_format_numeric_bound(maximum)}"
-    display_value = redact_pref_value(field_path, repr(value))
+    display_value = _render_pref_value(field_path, value)
     return _reject_pref_validation_message(
         f"Invalid value {display_value} for {field_path}; expected {expected}.",
         cli_print=cli_print,
@@ -540,14 +550,14 @@ def _validate_field_size_limit(
         try:
             encoded = len(value.encode("utf-8"))
         except UnicodeEncodeError:
-            display_value = redact_pref_value(field_path, repr(value))
+            display_value = _render_pref_value(field_path, value)
             return _reject_pref_validation_message(
                 f"Invalid value {display_value} for {field_path}; not encodable"
                 " as UTF-8.",
                 cli_print=cli_print,
             )
         if encoded > usable:
-            display_value = redact_pref_value(field_path, repr(value))
+            display_value = _render_pref_value(field_path, value)
             return _reject_pref_validation_message(
                 f"Invalid value {display_value} for {field_path}; encoded length "
                 f"{encoded} bytes exceeds the firmware limit of {usable} bytes.",
@@ -557,7 +567,7 @@ def _validate_field_size_limit(
         value, (bytes, bytearray)
     ):
         if len(value) > limits.max_size:
-            display_value = redact_pref_value(field_path, repr(value))
+            display_value = _render_pref_value(field_path, value)
             return _reject_pref_validation_message(
                 f"Invalid value {display_value} for {field_path}; encoded length "
                 f"{len(value)} bytes exceeds the firmware limit of "
@@ -711,7 +721,7 @@ def _parse_repeated_message_value(
     rendered_value: str
     if isinstance(raw_value, (list, tuple)):
         parsed = list(raw_value)
-        rendered_value = repr(raw_value)
+        rendered_value = _render_pref_value(field_path, raw_value)
     elif isinstance(raw_value, str):
         text = raw_value.strip()
         if not (text.startswith("[") and text.endswith("]")):
@@ -1093,7 +1103,7 @@ def set_pref(
     )
     if not converted:
         return False
-    logger.debug("val:%s", redact_pref_value(normalized, meshtastic.util.toStr(value)))
+    logger.debug("val:%s", _render_pref_value(normalized, value, for_log=True))
 
     if not _validate_pref_before_assignment(
         pref,

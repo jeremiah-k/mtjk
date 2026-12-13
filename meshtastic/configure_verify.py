@@ -182,8 +182,7 @@ def _coerce_element(field_desc: Any, element: Any) -> Any:
     converted, value, refusal = _convert_pref_value(field_desc, element)
     if not converted:
         logger.debug(
-            "Refused value %r for repeated element (%s refusal); treating as mismatch.",
-            element,
+            "Refused value for repeated element (%s refusal); treating as mismatch.",
             refusal.reason.value if refusal is not None else "unknown",
         )
         return _REFUSED_ELEMENT
@@ -358,9 +357,8 @@ def _verify_requested_fields(
                     if not converted:
                         refused = True
                         logger.debug(
-                            "Refused value %r for field %s.%s (%s); "
+                            "Refused value for field %s.%s (%s); "
                             "treating as mismatch.",
-                            yaml_value,
                             section_path,
                             snake_key,
                             refusal.reason.value if refusal is not None else "unknown",
