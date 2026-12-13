@@ -710,7 +710,7 @@ def test_local_contract_examples_run_copied_scripts_in_the_cell(
 
     def _run_command(argv: list[str], **kwargs: Any) -> str:
         executed.append(([str(part) for part in argv], kwargs.get("phase")))
-        return f"PASS {Path(argv[1]).stem}\n"
+        return f"PASS {Path(argv[-1]).stem}\n"
 
     monkeypatch.setattr(smoke, "run_command", _run_command)
     smoke._run_local_contract_examples(
@@ -720,7 +720,8 @@ def test_local_contract_examples_run_copied_scripts_in_the_cell(
         smoke.LOCAL_CONTRACT_EXAMPLES
     )
     for argv, _ in executed:
-        script = Path(argv[1])
+        assert argv[1] == "-I"
+        script = Path(argv[-1])
         assert script.parent == cell_dir
         assert script.read_text(encoding="utf-8") == (
             (repo_root / "examples" / script.name).read_text(encoding="utf-8")
@@ -765,6 +766,27 @@ def test_local_contract_examples_fail_closed_without_pass_marker(
     examples_dir = tmp_path / "examples"
     examples_dir.mkdir()
     (examples_dir / smoke.LOCAL_CONTRACT_EXAMPLES[0]).write_text("", encoding="utf-8")
+    with pytest.raises(SmokeGateError, match="did not report its PASS marker"):
+        smoke._run_local_contract_examples(
+            tmp_path / "python", tmp_path, tmp_path, profile="wheel-core"
+        )
+
+
+@pytest.mark.unit
+def test_local_contract_examples_reject_substring_pass_marker(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A message mentioning the PASS marker is not a successful contract run."""
+    name = smoke.LOCAL_CONTRACT_EXAMPLES[0]
+    monkeypatch.setattr(smoke, "LOCAL_CONTRACT_EXAMPLES", (name,))
+    monkeypatch.setattr(
+        smoke,
+        "run_command",
+        lambda *_argv, **_kwargs: f"Missing PASS {Path(name).stem}\n",
+    )
+    examples_dir = tmp_path / "examples"
+    examples_dir.mkdir()
+    (examples_dir / name).write_text("", encoding="utf-8")
     with pytest.raises(SmokeGateError, match="did not report its PASS marker"):
         smoke._run_local_contract_examples(
             tmp_path / "python", tmp_path, tmp_path, profile="wheel-core"

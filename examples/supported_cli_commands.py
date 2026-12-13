@@ -79,6 +79,8 @@ def _assert_unsupported_spelling_rejected() -> None:
 
 def main() -> int:
     """Assert every recorded command-spelling contract."""
+    if not __debug__:
+        raise RuntimeError("Contract examples require assertions to be enabled")
     _assert_parsed_state()
     _assert_unsupported_spelling_rejected()
     print("PASS supported_cli_commands")

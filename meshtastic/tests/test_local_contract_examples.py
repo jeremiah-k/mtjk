@@ -42,4 +42,20 @@ def test_contract_example_passes(example: str) -> None:
         f"{example} failed with exit {result.returncode}\n"
         f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
     )
-    assert f"PASS {Path(example).stem}" in result.stdout, result.stdout
+    assert f"PASS {Path(example).stem}" in result.stdout.splitlines(), result.stdout
+
+
+@pytest.mark.parametrize("example", CONTRACT_EXAMPLES)
+def test_contract_example_refuses_disabled_assertions(example: str) -> None:
+    """Direct optimized execution must not silently report a false PASS."""
+    result = subprocess.run(
+        [sys.executable, "-O", str(EXAMPLES_DIR / example)],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=EXAMPLE_TIMEOUT_SECONDS,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "Contract examples require assertions to be enabled" in result.stderr
+    assert f"PASS {Path(example).stem}" not in result.stdout.splitlines()

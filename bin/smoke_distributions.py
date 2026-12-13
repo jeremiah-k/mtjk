@@ -1807,7 +1807,7 @@ def _run_local_contract_examples(
             )
         example_path = cell_dir / name
         shutil.copy2(source, example_path)
-        argv = [str(venv_python), str(example_path)]
+        argv = [str(venv_python), "-I", str(example_path)]
         stdout = run_command(
             argv,
             phase="examples",
@@ -1823,7 +1823,7 @@ def _run_local_contract_examples(
                 profile=profile,
                 command=argv,
             )
-        if f"PASS {Path(name).stem}" not in stdout:
+        if f"PASS {Path(name).stem}" not in stdout.splitlines():
             raise SmokeGateError(
                 "examples",
                 "local contract example did not report its PASS marker",

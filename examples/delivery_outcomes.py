@@ -145,6 +145,8 @@ def _stand_in_radio() -> MeshInterface:
 
 def main() -> int:
     """Assert every recorded delivery outcome contract."""
+    if not __debug__:
+        raise RuntimeError("Contract examples require assertions to be enabled")
     with _stand_in_radio() as radio:
         _assert_recipient_ack(radio)
         _assert_routing_rejected(radio)

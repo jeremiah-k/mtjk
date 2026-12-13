@@ -342,6 +342,8 @@ def _assert_rejected_document_performs_zero_writes(work_dir: Path) -> None:
 
 def main() -> int:
     """Run every recorded configuration contract check."""
+    if not __debug__:
+        raise RuntimeError("Contract examples require assertions to be enabled")
     config = _write_settings()
     wire = _assert_rejected_edit_is_atomic(config)
     _assert_wire_round_trip(config, wire)
