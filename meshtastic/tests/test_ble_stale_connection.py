@@ -925,8 +925,8 @@ def _registry_gated_interface(
         # Mirror the real finalize outcome: the state machine reports
         # CONNECTED so the interface's registry liveness probe agrees with
         # the connected claim recorded here.
-        state_manager.transition_to(ConnectionState.CONNECTING)
-        state_manager.transition_to(ConnectionState.CONNECTED)
+        state_manager._transition_to(ConnectionState.CONNECTING)
+        state_manager._transition_to(ConnectionState.CONNECTED)
         interface._mark_address_keys_connected(device_key)
         if alias_key is not None:
             interface._mark_address_keys_connected(alias_key)

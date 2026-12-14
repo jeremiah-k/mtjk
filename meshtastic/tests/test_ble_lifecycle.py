@@ -19,10 +19,6 @@ from meshtastic.interfaces.ble.coordination import ThreadLike
 from meshtastic.interfaces.ble.lifecycle_decisions import _ReceiveThreadProbe
 from meshtastic.interfaces.ble.lifecycle_primitives import (
     CLIENT_MISSING_CONNECTED_MSG,
-    STATE_MANAGER_MISSING_CONNECTED_MSG,
-    STATE_MANAGER_MISSING_CURRENT_STATE_MSG,
-    STATE_MANAGER_MISSING_RESET_MSG,
-    STATE_MANAGER_MISSING_TRANSITION_MSG,
     THREAD_COORDINATOR_MISSING_FMT,
     _client_is_connected_compat,
     _DisconnectPlan,
@@ -249,269 +245,42 @@ class TestLifecycleStateAccess:
         """Lifecycle fakes should model the production shared-lock contract."""
         assert mock_iface._state_manager.lock is not None
 
-    def test_is_connected_via_public_callable(self) -> None:
-        """Test is_connected via public callable."""
-        probe = MagicMock(return_value=True)
-        state_access = _LifecycleStateAccess(SimpleNamespace(is_connected=probe))
+    def test_transition_to_propagates_state_manager_exception(self) -> None:
+        """A failing `_transition_to` surfaces its exception without a retry."""
 
-        assert state_access.is_connected() is True
-        probe.assert_called_once_with()
+        class _PoisonedTransitionManager:
+            """State-manager double whose only transition hook raises."""
 
-    def test_is_connected_via_public_bool(
-        self, state_access: _LifecycleStateAccess, mock_iface: SimpleNamespace
-    ) -> None:
-        """Test is_connected via public boolean attribute."""
-        mock_iface._state_manager.is_connected = True
-        assert state_access.is_connected() is True
+            def __init__(self) -> None:
+                self.transition_calls: list[ConnectionState] = []
 
-    def test_is_connected_via_legacy_callable(
-        self, state_access: _LifecycleStateAccess, mock_iface: SimpleNamespace
-    ) -> None:
-        """Test is_connected via legacy callable."""
-        mock_iface._state_manager.is_connected = None
-        mock_iface._state_manager._is_connected = MagicMock(return_value=True)
-        assert state_access.is_connected() is True
+            def _transition_to(self, new_state: ConnectionState) -> bool:
+                self.transition_calls.append(new_state)
+                raise RuntimeError("state lock poisoned")
 
-    def test_is_connected_via_legacy_bool(
-        self, state_access: _LifecycleStateAccess, mock_iface: SimpleNamespace
-    ) -> None:
-        """Test is_connected via legacy boolean attribute."""
-        mock_iface._state_manager.is_connected = None
-        mock_iface._state_manager._is_connected = True
-        assert state_access.is_connected() is True
-
-    def test_is_connected_raises_when_missing(
-        self, state_access: _LifecycleStateAccess, mock_iface: SimpleNamespace
-    ) -> None:
-        """Test that AttributeError is raised when is_connected not found."""
-        mock_iface._state_manager.is_connected = None
-        mock_iface._state_manager._is_connected = None
-        with pytest.raises(AttributeError, match=STATE_MANAGER_MISSING_CONNECTED_MSG):
-            state_access.is_connected()
-
-    def test_is_connected_exception_in_public_callable(
-        self, state_access: _LifecycleStateAccess, mock_iface: SimpleNamespace
-    ) -> None:
-        """Test exception handling in public is_connected callable."""
-        mock_iface._state_manager.is_connected = MagicMock(
-            side_effect=RuntimeError("test")
-        )
-        mock_iface._state_manager._is_connected = True
-        assert state_access.is_connected() is True
-
-    def test_is_connected_exception_in_legacy_callable(
-        self, state_access: _LifecycleStateAccess, mock_iface: SimpleNamespace
-    ) -> None:
-        """Test exception handling in legacy is_connected callable."""
-        mock_iface._state_manager.is_connected = None
-        mock_iface._state_manager._is_connected = MagicMock(
-            side_effect=RuntimeError("test")
-        )
-        with pytest.raises(AttributeError, match=STATE_MANAGER_MISSING_CONNECTED_MSG):
-            state_access.is_connected()
-
-    def test_current_state_via_public_callable(self) -> None:
-        """Test current_state via public callable."""
-        probe = MagicMock(return_value=ConnectionState.CONNECTED)
-        state_access = _LifecycleStateAccess(SimpleNamespace(current_state=probe))
-
-        assert state_access.current_state() == ConnectionState.CONNECTED
-        probe.assert_called_once_with()
-
-    def test_current_state_via_public_attribute(
-        self, state_access: _LifecycleStateAccess, mock_iface: SimpleNamespace
-    ) -> None:
-        """Test current_state via public attribute."""
-        mock_iface._state_manager.current_state = ConnectionState.CONNECTING
-        assert state_access.current_state() == ConnectionState.CONNECTING
-
-    def test_current_state_via_legacy_callable(
-        self, state_access: _LifecycleStateAccess, mock_iface: SimpleNamespace
-    ) -> None:
-        """Test current_state via legacy callable."""
-        mock_iface._state_manager.current_state = None
-        mock_iface._state_manager._current_state = MagicMock(
-            return_value=ConnectionState.DISCONNECTED
-        )
-        assert state_access.current_state() == ConnectionState.DISCONNECTED
-
-    def test_current_state_via_legacy_attribute(
-        self, state_access: _LifecycleStateAccess, mock_iface: SimpleNamespace
-    ) -> None:
-        """Test current_state via legacy attribute."""
-        mock_iface._state_manager.current_state = None
-        mock_iface._state_manager._current_state = ConnectionState.ERROR
-        assert state_access.current_state() == ConnectionState.ERROR
-
-    def test_current_state_raises_when_missing(
-        self, state_access: _LifecycleStateAccess, mock_iface: SimpleNamespace
-    ) -> None:
-        """Test that AttributeError is raised when current_state not found."""
-        mock_iface._state_manager.current_state = None
-        mock_iface._state_manager._current_state = None
-        with pytest.raises(
-            AttributeError, match=STATE_MANAGER_MISSING_CURRENT_STATE_MSG
-        ):
-            state_access.current_state()
-
-    def test_current_state_exception_in_callable(
-        self, state_access: _LifecycleStateAccess, mock_iface: SimpleNamespace
-    ) -> None:
-        """Test exception handling in current_state callable."""
-        mock_iface._state_manager.current_state = MagicMock(
-            side_effect=RuntimeError("test")
-        )
-        mock_iface._state_manager._current_state = ConnectionState.CONNECTED
-        assert state_access.current_state() == ConnectionState.CONNECTED
-
-    def test_transition_to_via_public_callable(
-        self, state_access: _LifecycleStateAccess, mock_iface: SimpleNamespace
-    ) -> None:
-        """Test transition_to via public callable."""
-        assert state_access.transition_to(ConnectionState.CONNECTED) is True
-        assert mock_iface._state_manager.transition_calls == [ConnectionState.CONNECTED]
-
-    def test_transition_to_via_legacy_callable(
-        self, state_access: _LifecycleStateAccess, mock_iface: SimpleNamespace
-    ) -> None:
-        """Test transition_to via legacy callable."""
-        mock_iface._state_manager.transition_to = None
-        mock_iface._state_manager._transition_to = MagicMock(return_value=True)
-        assert state_access.transition_to(ConnectionState.DISCONNECTING) is True
-
-    def test_transition_to_raises_when_missing(
-        self, state_access: _LifecycleStateAccess, mock_iface: SimpleNamespace
-    ) -> None:
-        """Test that AttributeError is raised when transition_to not found."""
-        mock_iface._state_manager.transition_to = None
-        mock_iface._state_manager._transition_to = None
-        with pytest.raises(AttributeError, match=STATE_MANAGER_MISSING_TRANSITION_MSG):
-            state_access.transition_to(ConnectionState.DISCONNECTED)
-
-    def test_transition_to_exception_in_callable(
-        self, state_access: _LifecycleStateAccess, mock_iface: SimpleNamespace
-    ) -> None:
-        """Test exception handling in transition_to callable."""
-        mock_iface._state_manager.transition_to = MagicMock(
-            side_effect=RuntimeError("test")
-        )
-        mock_iface._state_manager._transition_to = MagicMock(return_value=True)
-        assert state_access.transition_to(ConnectionState.CONNECTED) is True
-
-    def test_reset_to_disconnected_via_public_callable(
-        self, state_access: _LifecycleStateAccess, mock_iface: SimpleNamespace
-    ) -> None:
-        """Test reset_to_disconnected via public callable."""
-        mock_iface._state_manager.state = ConnectionState.CONNECTED
-        assert state_access.reset_to_disconnected() is True
-        assert mock_iface._state_manager.reset_calls == 1
-
-    def test_reset_to_disconnected_via_legacy_callable(
-        self, state_access: _LifecycleStateAccess, mock_iface: SimpleNamespace
-    ) -> None:
-        """Test reset_to_disconnected via legacy callable."""
-        mock_iface._state_manager.reset_to_disconnected = None
-        mock_iface._state_manager._reset_to_disconnected = MagicMock(return_value=True)
-        assert state_access.reset_to_disconnected() is True
-
-    def test_reset_to_disconnected_raises_when_missing(
-        self, state_access: _LifecycleStateAccess, mock_iface: SimpleNamespace
-    ) -> None:
-        """Test that AttributeError is raised when reset_to_disconnected not found."""
-        mock_iface._state_manager.reset_to_disconnected = None
-        mock_iface._state_manager._reset_to_disconnected = None
-        with pytest.raises(AttributeError, match=STATE_MANAGER_MISSING_RESET_MSG):
-            state_access.reset_to_disconnected()
-
-    def test_reset_to_disconnected_exception_in_callable(
-        self, state_access: _LifecycleStateAccess, mock_iface: SimpleNamespace
-    ) -> None:
-        """Test exception handling in reset_to_disconnected callable."""
-        mock_iface._state_manager.reset_to_disconnected = MagicMock(
-            side_effect=RuntimeError("test")
-        )
-        mock_iface._state_manager._reset_to_disconnected = MagicMock(return_value=True)
-        assert state_access.reset_to_disconnected() is True
-
-    def test_transition_non_bool_public_result_does_not_repeat_mutation(self) -> None:
-        """A successful public transition must not invoke the legacy mutator too."""
-        public_transition = MagicMock(return_value=None)
-        legacy_transition = MagicMock(return_value=True)
+        poisoned_manager = _PoisonedTransitionManager()
         state_access = _LifecycleStateAccess(
-            SimpleNamespace(
-                transition_to=public_transition,
-                _transition_to=legacy_transition,
-            )
+            SimpleNamespace(_state_manager=poisoned_manager)
         )
 
-        assert state_access.transition_to(ConnectionState.CONNECTING) is True
-        public_transition.assert_called_once_with(ConnectionState.CONNECTING)
-        legacy_transition.assert_not_called()
+        with pytest.raises(RuntimeError, match="state lock poisoned"):
+            state_access.transition_to(ConnectionState.CONNECTED)
+        assert poisoned_manager.transition_calls == [ConnectionState.CONNECTED]
 
-    def test_reset_non_bool_public_result_does_not_repeat_mutation(self) -> None:
-        """A successful public reset must not invoke the legacy mutator too."""
-        public_reset = MagicMock(return_value=None)
-        legacy_reset = MagicMock(return_value=True)
-        state_access = _LifecycleStateAccess(
-            SimpleNamespace(
-                reset_to_disconnected=public_reset,
-                _reset_to_disconnected=legacy_reset,
-            )
+    def test_is_closing_graceful_degradation(self) -> None:
+        """A state manager without `_is_closing` degrades is_closing to False."""
+        detached_access = _LifecycleStateAccess(
+            SimpleNamespace(_state_manager=SimpleNamespace())
         )
 
-        assert state_access.reset_to_disconnected() is True
-        public_reset.assert_called_once_with()
-        legacy_reset.assert_not_called()
+        assert detached_access.is_closing() is False
 
-    def test_is_closing_via_public_callable(self) -> None:
-        """Test is_closing via public callable."""
-        probe = MagicMock(return_value=True)
-        state_access = _LifecycleStateAccess(SimpleNamespace(is_closing=probe))
-
-        assert state_access.is_closing() is True
-        probe.assert_called_once_with()
-
-    def test_is_closing_via_public_bool(
-        self, state_access: _LifecycleStateAccess, mock_iface: SimpleNamespace
-    ) -> None:
-        """Test is_closing via public boolean."""
-        mock_iface._state_manager.is_closing = True
-        assert state_access.is_closing() is True
-
-    def test_is_closing_via_legacy_callable(
-        self, state_access: _LifecycleStateAccess, mock_iface: SimpleNamespace
-    ) -> None:
-        """Test is_closing via legacy callable."""
-        mock_iface._state_manager.is_closing = None
-        mock_iface._state_manager._is_closing = MagicMock(return_value=True)
-        assert state_access.is_closing() is True
-
-    def test_is_closing_via_legacy_bool(
-        self, state_access: _LifecycleStateAccess, mock_iface: SimpleNamespace
-    ) -> None:
-        """Test is_closing via legacy boolean."""
-        mock_iface._state_manager.is_closing = None
-        mock_iface._state_manager._is_closing = True
-        assert state_access.is_closing() is True
-
-    def test_is_closing_graceful_degradation(
-        self, state_access: _LifecycleStateAccess, mock_iface: SimpleNamespace
-    ) -> None:
-        """Test that is_closing returns False gracefully when not found."""
-        mock_iface._state_manager.is_closing = None
-        mock_iface._state_manager._is_closing = None
-        # Should NOT raise - returns False gracefully
-        assert state_access.is_closing() is False
-
-    def test_is_closing_exception_in_callable(
-        self, state_access: _LifecycleStateAccess, mock_iface: SimpleNamespace
-    ) -> None:
-        """Test exception handling in is_closing callable."""
-        mock_iface._state_manager.is_closing = MagicMock(
-            side_effect=RuntimeError("test")
-        )
-        mock_iface._state_manager._is_closing = True
-        assert state_access.is_closing() is True
+    @pytest.mark.parametrize(
+        "manager", [MagicMock(), SimpleNamespace(_is_closing="false")]
+    )
+    def test_is_closing_requires_declared_boolean(self, manager: object) -> None:
+        """An absent or invalid flag must not turn a partial manager into a closing one."""
+        assert _LifecycleStateAccess(manager).is_closing() is False
 
     def test_client_is_connected_delegates(
         self, state_access: _LifecycleStateAccess
@@ -2221,23 +1990,21 @@ class TestLifecyclePrimitivesIntegration:
         state_access = _LifecycleStateAccess(full_mock_iface)
 
         # Test all state operations
-        full_mock_iface._state_manager.is_connected = MagicMock(return_value=True)
+        full_mock_iface._state_manager._is_connected = True
         assert state_access.is_connected() is True
 
-        full_mock_iface._state_manager.current_state = MagicMock(
-            return_value=ConnectionState.CONNECTED
-        )
+        full_mock_iface._state_manager._current_state = ConnectionState.CONNECTED
         assert state_access.current_state() == ConnectionState.CONNECTED
 
-        full_mock_iface._state_manager.transition_to = MagicMock(return_value=True)
+        full_mock_iface._state_manager._transition_to = MagicMock(return_value=True)
         assert state_access.transition_to(ConnectionState.DISCONNECTING) is True
 
-        full_mock_iface._state_manager.reset_to_disconnected = MagicMock(
+        full_mock_iface._state_manager._reset_to_disconnected = MagicMock(
             return_value=True
         )
         assert state_access.reset_to_disconnected() is True
 
-        full_mock_iface._state_manager.is_closing = MagicMock(return_value=False)
+        full_mock_iface._state_manager._is_closing = False
         assert state_access.is_closing() is False
 
     def test_thread_access_integration(self, full_mock_iface: MagicMock) -> None:
@@ -2351,15 +2118,13 @@ class TestLifecyclePrimitivesIntegration:
         receive_coordinator = BLEReceiveLifecycleCoordinator(full_mock_iface)
 
         # Setup state manager responses
-        full_mock_iface._state_manager.is_connected = MagicMock(return_value=False)
-        full_mock_iface._state_manager.current_state = MagicMock(
-            return_value=ConnectionState.DISCONNECTED
-        )
-        full_mock_iface._state_manager.transition_to = MagicMock(return_value=True)
-        full_mock_iface._state_manager.reset_to_disconnected = MagicMock(
+        full_mock_iface._state_manager._is_connected = False
+        full_mock_iface._state_manager._current_state = ConnectionState.DISCONNECTED
+        full_mock_iface._state_manager._transition_to = MagicMock(return_value=True)
+        full_mock_iface._state_manager._reset_to_disconnected = MagicMock(
             return_value=True
         )
-        full_mock_iface._state_manager.is_closing = MagicMock(return_value=False)
+        full_mock_iface._state_manager._is_closing = False
 
         # Test state transitions
         assert state_access.is_connected() is False
@@ -2505,17 +2270,6 @@ class TestLifecyclePrimitivesEdgeCases:
         error_access.safe_cleanup(cleanup, "test")
         # Should fall back to direct execution
         assert cleanup_called is True
-
-    def test_state_access_invalid_return_type(self, mock_iface: MagicMock) -> None:
-        """Test _LifecycleStateAccess with invalid return types."""
-        state_access = _LifecycleStateAccess(mock_iface)
-        mock_iface._state_manager.is_connected = "not a bool"
-        mock_iface._state_manager._is_connected = MagicMock(
-            return_value=123
-        )  # Not a bool
-
-        with pytest.raises(AttributeError, match=STATE_MANAGER_MISSING_CONNECTED_MSG):
-            state_access.is_connected()
 
     def test_check_receive_start_conditions_concurrent_modification_race(
         self, mock_iface: MagicMock

@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, cast
 from meshtastic.interfaces.ble.compat_adapter import (
     _get_declared_member,
     _iter_declared_callables,
-    _iter_declared_members,
     _resolve_declared_callable,
 )
 from meshtastic.interfaces.ble.constants import logger
@@ -33,18 +32,6 @@ THREAD_COORDINATOR_MISSING_WAKE_MSG = (
 )
 RECONNECT_SCHEDULER_MISSING_MSG = (
     "Reconnect scheduler is missing schedule_reconnect/_schedule_reconnect"
-)
-STATE_MANAGER_MISSING_CONNECTED_MSG = (
-    "State manager is missing is_connected/_is_connected boolean members"
-)
-STATE_MANAGER_MISSING_CURRENT_STATE_MSG = (
-    "State manager is missing current_state/_current_state members"
-)
-STATE_MANAGER_MISSING_TRANSITION_MSG = (
-    "State manager is missing transition_to/_transition_to"
-)
-STATE_MANAGER_MISSING_RESET_MSG = (
-    "State manager is missing reset_to_disconnected/_reset_to_disconnected"
 )
 CLIENT_MISSING_CONNECTED_MSG = (
     "BLE client is missing isConnected/is_connected/_is_connected members"
@@ -135,102 +122,30 @@ class _LifecycleStateAccess:
 
     def __init__(self, target: _BLEStateManagerPort | object) -> None:
         """Bind compatibility access to a state manager or legacy interface."""
-        self._state_manager = _get_declared_member(target, "_state_manager", target)
-
-    def _read_typed(
-        self,
-        expected_type: type[object],
-        *names: str,
-    ) -> object:
-        """Read a typed value from public/legacy members in precedence order."""
-        for member_name, candidate in _iter_declared_members(
-            self._state_manager, *names
-        ):
-            if callable(candidate):
-                try:
-                    result = candidate()
-                except (
-                    Exception
-                ):  # noqa: BLE001 - compatibility probe must fall through
-                    _log_ble_failure(
-                        _BLEFailureDisposition.COMPATIBILITY_FALLBACK,
-                        "Error probing state manager %s()",
-                        member_name,
-                    )
-                    continue
-            else:
-                result = candidate
-            if isinstance(result, expected_type):
-                return result
-        raise AttributeError
-
-    def _call_bool(
-        self, missing_message: str, names: tuple[str, ...], *args: object
-    ) -> bool:
-        """Call the first successful public/legacy mutating state hook.
-
-        A successful mutation is authoritative even when a legacy-compatible
-        hook returns ``None`` or another non-boolean value. Falling through to
-        the next hook after such a call can apply the same transition twice.
-        Exceptions still fall through to the next declared compatibility hook.
-        """
-        for member_name, candidate in _iter_declared_callables(
-            self._state_manager, *names
-        ):
-            try:
-                result = candidate(*args)
-            except Exception:  # noqa: BLE001 - compatibility probe must fall through
-                _log_ble_failure(
-                    _BLEFailureDisposition.COMPATIBILITY_FALLBACK,
-                    "Error calling state manager %s()",
-                    member_name,
-                )
-                continue
-            if isinstance(result, bool):
-                return result
-            return True
-        raise AttributeError(missing_message)
+        self._state_manager = cast(
+            _BLEStateManagerPort,
+            _get_declared_member(target, "_state_manager", target),
+        )
 
     def is_connected(self) -> bool:
-        """Return connected-state flag from public-first state-manager members."""
-        try:
-            return cast(bool, self._read_typed(bool, "is_connected", "_is_connected"))
-        except AttributeError as exc:
-            raise AttributeError(STATE_MANAGER_MISSING_CONNECTED_MSG) from exc
+        """Return the state manager's connected flag."""
+        return self._state_manager._is_connected
 
     def current_state(self) -> ConnectionState:
-        """Return current connection state from public-first state-manager members."""
-        try:
-            return cast(
-                ConnectionState,
-                self._read_typed(ConnectionState, "current_state", "_current_state"),
-            )
-        except AttributeError as exc:
-            raise AttributeError(STATE_MANAGER_MISSING_CURRENT_STATE_MSG) from exc
+        """Return the state manager's current connection state."""
+        return self._state_manager._current_state
 
     def transition_to(self, new_state: ConnectionState) -> bool:
-        """Transition state manager using public-first compatibility dispatch."""
-        return self._call_bool(
-            STATE_MANAGER_MISSING_TRANSITION_MSG,
-            ("transition_to", "_transition_to"),
-            new_state,
-        )
+        """Transition the state manager through its declared mutator."""
+        return self._state_manager._transition_to(new_state)
 
     def reset_to_disconnected(self) -> bool:
-        """Reset state manager to disconnected using public-first dispatch."""
-        return self._call_bool(
-            STATE_MANAGER_MISSING_RESET_MSG,
-            ("reset_to_disconnected", "_reset_to_disconnected"),
-        )
+        """Reset the state manager to disconnected through its declared mutator."""
+        return self._state_manager._reset_to_disconnected()
 
     def is_closing(self) -> bool:
-        """Return closing-state flag from public-first state-manager members."""
-        try:
-            return cast(bool, self._read_typed(bool, "is_closing", "_is_closing"))
-        except AttributeError:
-            # Close/shutdown paths deliberately degrade when optional state hooks
-            # are absent on legacy or partial collaborators.
-            return False
+        """Return the state manager's closing flag, degrading to ``False``."""
+        return _get_declared_member(self._state_manager, "_is_closing") is True
 
     def client_is_connected(self, client: "BLEClient") -> bool:
         """Return client connectivity using compatibility member probing."""

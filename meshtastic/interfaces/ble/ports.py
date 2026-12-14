@@ -30,22 +30,24 @@ class _LockPort(Protocol):
 class _BLEStateManagerPort(Protocol):
     """Connection-state operations required by lifecycle collaborators."""
 
+    lock: _LockPort
+
     @property
-    def current_state(self) -> ConnectionState:
+    def _current_state(self) -> ConnectionState:
         """Return the current connection state."""
 
     @property
-    def is_connected(self) -> bool:
+    def _is_connected(self) -> bool:
         """Return whether the state is connected."""
 
     @property
-    def is_closing(self) -> bool:
+    def _is_closing(self) -> bool:
         """Return whether the state is disconnecting."""
 
-    def transition_to(self, new_state: ConnectionState) -> bool:
+    def _transition_to(self, new_state: ConnectionState) -> bool:
         """Attempt a validated state transition."""
 
-    def reset_to_disconnected(self) -> bool:
+    def _reset_to_disconnected(self) -> bool:
         """Force the state machine back to disconnected."""
 
 

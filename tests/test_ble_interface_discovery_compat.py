@@ -1293,7 +1293,7 @@ def test_connection_validator_enforces_state() -> None:
 
     state_manager = BLEStateManager()
     validator = ConnectionValidator(
-        state_manager, state_manager._lock, BLEInterface.BLEError
+        state_manager, state_manager.lock, BLEInterface.BLEError
     )
 
     validator._validate_connection_request()
@@ -1317,7 +1317,7 @@ def test_connection_validator_existing_client_checks() -> None:
 
     state_manager = BLEStateManager()
     validator = ConnectionValidator(
-        state_manager, state_manager._lock, BLEInterface.BLEError
+        state_manager, state_manager.lock, BLEInterface.BLEError
     )
     client = DummyClient()
     cast(Any, client).isConnected = lambda: True
