@@ -674,7 +674,7 @@ def test_ble_interface_establish_and_update_client_discards_late_connection_resu
         monkeypatch.setattr(
             iface._client_manager,
             "_safe_close_client",
-            lambda client: cleanup_calls.append(client),
+            lambda client, **_kwargs: cleanup_calls.append(client),
         )
 
         with iface._connect_lock:
@@ -892,7 +892,7 @@ def test_discard_invalidated_connected_client_marks_stale_callbacks_notified(
         raising=True,
     )
 
-    def _safe_close_client(client: BLEClient) -> None:
+    def _safe_close_client(client: BLEClient, **_kwargs: object) -> None:
         callback_results.append(
             iface._handle_disconnect("discarded-client", client=client)
         )
@@ -939,7 +939,7 @@ def test_discard_invalidated_connected_client_clears_pending_when_already_detach
     monkeypatch.setattr(
         iface._client_manager,
         "_safe_close_client",
-        lambda client: closed_clients.append(client),
+        lambda client, **_kwargs: closed_clients.append(client),
         raising=True,
     )
 
@@ -978,7 +978,7 @@ def test_discard_invalidated_connected_client_emits_disconnect_for_retired_sessi
     monkeypatch.setattr(
         iface._client_manager,
         "_safe_close_client",
-        lambda client: closed_clients.append(client),
+        lambda client, **_kwargs: closed_clients.append(client),
         raising=True,
     )
     monkeypatch.setattr(

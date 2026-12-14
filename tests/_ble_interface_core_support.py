@@ -346,7 +346,7 @@ def _build_minimal_connect_test_interface() -> BLEInterface:
     iface._ever_connected = False
     iface._read_retry_count = 0
     cast(Any, iface)._client_manager = SimpleNamespace(
-        _safe_close_client=lambda _client: None
+        _safe_close_client=lambda _client, **_kwargs: None
     )
     return iface
 

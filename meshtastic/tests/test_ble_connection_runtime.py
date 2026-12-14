@@ -273,13 +273,14 @@ def test_stale_cleanup_retry_failure_does_not_fall_through() -> None:
     retry_err = BleakDBusError("org.bluez.Error.Failed", ["Device or resource busy"])
 
     orchestrator._raise_if_interface_closing = MagicMock()  # type: ignore[method-assign]
-    orchestrator._client_manager_create_client = MagicMock(return_value=client)  # type: ignore[method-assign]
-    orchestrator._client_manager_connect_client = MagicMock(  # type: ignore[method-assign]
+    orchestrator.client_manager._create_client = MagicMock(return_value=client)  # type: ignore[method-assign]
+    orchestrator.client_manager._connect_client = MagicMock(  # type: ignore[method-assign]
         side_effect=BleakDBusError(
             "org.bluez.Error.InProgress", ["operation already in progress"]
         )
     )
-    orchestrator._client_manager_safe_close_client = MagicMock()  # type: ignore[method-assign]
+    safe_close_client = MagicMock()
+    orchestrator.client_manager._safe_close_client = safe_close_client  # type: ignore[method-assign]
     orchestrator._should_attempt_stale_bluez_cleanup = MagicMock(return_value=True)  # type: ignore[method-assign]
     orchestrator._attempt_stale_bluez_cleanup = MagicMock(return_value=True)  # type: ignore[method-assign]
     orchestrator._retry_direct_connect_after_cleanup = MagicMock(  # type: ignore[method-assign]
@@ -300,7 +301,7 @@ def test_stale_cleanup_retry_failure_does_not_fall_through() -> None:
         )
 
     # Generic retry path must not be reached.
-    orchestrator._client_manager_safe_close_client.assert_called_once_with(client)
+    safe_close_client.assert_called_once_with(client)
 
 
 def test_stale_cleanup_retry_mismatch_still_propagates() -> None:
@@ -321,11 +322,11 @@ def test_stale_cleanup_retry_mismatch_still_propagates() -> None:
     mismatch = BLEAddressMismatchError("address mismatch")
 
     orchestrator._raise_if_interface_closing = MagicMock()  # type: ignore[method-assign]
-    orchestrator._client_manager_create_client = MagicMock(return_value=client)  # type: ignore[method-assign]
-    orchestrator._client_manager_connect_client = MagicMock(  # type: ignore[method-assign]
+    orchestrator.client_manager._create_client = MagicMock(return_value=client)  # type: ignore[method-assign]
+    orchestrator.client_manager._connect_client = MagicMock(  # type: ignore[method-assign]
         side_effect=BleakDBusError("org.bluez.Error.InProgress", ["in progress"])
     )
-    orchestrator._client_manager_safe_close_client = MagicMock()  # type: ignore[method-assign]
+    orchestrator.client_manager._safe_close_client = MagicMock()  # type: ignore[method-assign]
     orchestrator._should_attempt_stale_bluez_cleanup = MagicMock(return_value=True)  # type: ignore[method-assign]
     orchestrator._attempt_stale_bluez_cleanup = MagicMock(return_value=True)  # type: ignore[method-assign]
     orchestrator._retry_direct_connect_after_cleanup = MagicMock(  # type: ignore[method-assign]

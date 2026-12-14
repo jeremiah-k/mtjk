@@ -53,21 +53,21 @@ class MockBLEError(Exception):
 
 
 def _make_orchestrator_client_manager() -> MagicMock:
-    """Return a client-manager mock configured for public-orchestrator adapters."""
+    """Return a client-manager mock configured for orchestrator collaborators."""
     client_manager = MagicMock(
         spec_set=[
-            "create_client",
-            "connect_client",
-            "safe_close_client",
-            "update_client_reference",
+            "_create_client",
+            "_connect_client",
+            "_safe_close_client",
+            "_update_client_reference",
         ]
     )
-    client_manager.connect_client = MagicMock()
-    client_manager.connect_client.return_value = None
-    client_manager.safe_close_client = MagicMock()
-    client_manager.safe_close_client.return_value = None
-    client_manager.update_client_reference = MagicMock()
-    client_manager.update_client_reference.return_value = None
+    client_manager._connect_client = MagicMock()
+    client_manager._connect_client.return_value = None
+    client_manager._safe_close_client = MagicMock()
+    client_manager._safe_close_client.return_value = None
+    client_manager._update_client_reference = MagicMock()
+    client_manager._update_client_reference.return_value = None
     return client_manager
 
 
@@ -179,7 +179,7 @@ def test_connection_validator_blocks_when_already_connecting() -> None:
 
 @pytest.mark.unit
 def test_connection_validator_check_existing_client_none_request() -> None:
-    """check_existing_client should accept any connected client when request is None."""
+    """_check_existing_client should accept any connected client when request is None."""
     state_manager = BLEStateManager()
     lock = RLock()
 
@@ -196,7 +196,7 @@ def test_connection_validator_check_existing_client_none_request() -> None:
 
 @pytest.mark.unit
 def test_connection_validator_check_existing_client_disconnected() -> None:
-    """check_existing_client should return False for disconnected client."""
+    """_check_existing_client should return False for disconnected client."""
     state_manager = BLEStateManager()
     lock = RLock()
 
@@ -211,7 +211,7 @@ def test_connection_validator_check_existing_client_disconnected() -> None:
 
 @pytest.mark.unit
 def test_connection_validator_check_existing_client_none_client() -> None:
-    """check_existing_client should return False when client is None."""
+    """_check_existing_client should return False when client is None."""
     state_manager = BLEStateManager()
     lock = RLock()
 
@@ -375,7 +375,7 @@ def test_await_timeout_buffer_is_positive() -> None:
 
 @pytest.mark.unit
 def test_connection_validator_check_existing_client_matching_address() -> None:
-    """check_existing_client should return True when addresses match."""
+    """_check_existing_client should return True when addresses match."""
     state_manager = BLEStateManager()
     lock = RLock()
 
@@ -400,7 +400,7 @@ def test_connection_validator_check_existing_client_matching_address() -> None:
 def test_connection_validator_check_existing_client_uses_cached_client_address() -> (
     None
 ):
-    """check_existing_client should match when only client.address is populated."""
+    """_check_existing_client should match when only client.address is populated."""
     state_manager = BLEStateManager()
     lock = RLock()
 
@@ -578,10 +578,10 @@ def test_connection_orchestrator_interrupt_resets_state_and_closes_client() -> N
 
     client_manager = _make_orchestrator_client_manager()
     mock_client = MagicMock()
-    client_manager.create_client = MagicMock()
-    client_manager.create_client.return_value = mock_client
-    client_manager.connect_client = MagicMock()
-    client_manager.connect_client.side_effect = KeyboardInterrupt()
+    client_manager._create_client = MagicMock()
+    client_manager._create_client.return_value = mock_client
+    client_manager._connect_client = MagicMock()
+    client_manager._connect_client.side_effect = KeyboardInterrupt()
 
     interface = MagicMock()
     interface.BLEError = MockBLEError
@@ -606,9 +606,50 @@ def test_connection_orchestrator_interrupt_resets_state_and_closes_client() -> N
         )
 
     assert state_manager._current_state == ConnectionState.DISCONNECTED
-    client_manager.safe_close_client.assert_called_once_with(
-        mock_client, disconnect_timeout=None
+    client_manager._safe_close_client.assert_called_once_with(mock_client)
+
+
+@pytest.mark.unit
+def test_establish_connection_propagates_client_creation_type_error_once() -> None:
+    """An internal client-creation TypeError must propagate without a retry."""
+    state_manager = BLEStateManager()
+    state_lock = RLock()
+    validator = ConnectionValidator(state_manager, state_lock, MockBLEError)
+
+    client_manager = _make_orchestrator_client_manager()
+    client_manager._create_client = MagicMock(
+        side_effect=TypeError(
+            "__init__() got an unexpected keyword argument 'connect_timeout'"
+        )
     )
+
+    interface = MagicMock()
+    interface.BLEError = MockBLEError
+
+    orchestrator = ConnectionOrchestrator(
+        interface=interface,
+        validator=validator,
+        client_manager=client_manager,
+        discovery_manager=MagicMock(),
+        state_manager=state_manager,
+        state_lock=state_lock,
+        thread_coordinator=MagicMock(),
+    )
+
+    with pytest.raises(
+        TypeError,
+        match="unexpected keyword argument 'connect_timeout'",
+    ):
+        orchestrator._establish_connection(
+            address="AA:BB:CC:DD:EE:FF",
+            current_address=None,
+            register_notifications_func=lambda _client: None,
+            on_connected_func=lambda: None,
+            on_disconnect_func=lambda _client: None,
+        )
+
+    assert client_manager._create_client.call_count == 1
+    assert state_manager._current_state == ConnectionState.DISCONNECTED
 
 
 @pytest.mark.unit
@@ -620,8 +661,8 @@ def test_connection_orchestrator_aborts_fallback_when_interface_closing() -> Non
 
     client_manager = _make_orchestrator_client_manager()
     direct_client = MagicMock()
-    client_manager.create_client = MagicMock()
-    client_manager.create_client.return_value = direct_client
+    client_manager._create_client = MagicMock()
+    client_manager._create_client.return_value = direct_client
 
     interface = MagicMock()
     interface.BLEError = MockBLEError
@@ -642,8 +683,8 @@ def test_connection_orchestrator_aborts_fallback_when_interface_closing() -> Non
             raise TimeoutError("direct connect timed out")
         raise AssertionError("fallback connect should not run while closing")
 
-    client_manager.connect_client = MagicMock()
-    client_manager.connect_client.side_effect = _connect_side_effect
+    client_manager._connect_client = MagicMock()
+    client_manager._connect_client.side_effect = _connect_side_effect
 
     orchestrator = ConnectionOrchestrator(
         interface=interface,
@@ -668,9 +709,7 @@ def test_connection_orchestrator_aborts_fallback_when_interface_closing() -> Non
     interface.findDevice.assert_not_called()
     interface.find_device.assert_not_called()
     interface._find_device.assert_not_called()
-    client_manager.safe_close_client.assert_called_once_with(
-        direct_client, disconnect_timeout=None
-    )
+    client_manager._safe_close_client.assert_called_once_with(direct_client)
     assert state_manager._current_state == ConnectionState.DISCONNECTED
 
 
@@ -848,8 +887,8 @@ def test_connection_orchestrator_rejects_direct_connect_when_interface_already_c
             on_disconnect_func=lambda _client: None,
         )
 
-    client_manager.create_client.assert_not_called()
-    client_manager.connect_client.assert_not_called()
+    client_manager._create_client.assert_not_called()
+    client_manager._connect_client.assert_not_called()
     interface.findDevice.assert_not_called()
     interface.find_device.assert_not_called()
     interface._find_device.assert_not_called()
@@ -863,8 +902,8 @@ def test_connection_orchestrator_raises_when_connect_state_transition_fails() ->
     assert state_manager._transition_to(ConnectionState.CONNECTING)
     assert state_manager._transition_to(ConnectionState.CONNECTED)
     validator = MagicMock(spec_set=ConnectionValidator)
-    validator.validate_connection_request = MagicMock()
-    validator.validate_connection_request.return_value = None
+    validator._validate_connection_request = MagicMock()
+    validator._validate_connection_request.return_value = None
     client_manager = _make_orchestrator_client_manager()
     interface = MagicMock()
     interface.BLEError = MockBLEError
@@ -893,8 +932,8 @@ def test_connection_orchestrator_raises_when_connect_state_transition_fails() ->
             on_disconnect_func=lambda _client: None,
         )
 
-    validator.validate_connection_request.assert_called_once()
-    client_manager.create_client.assert_not_called()
+    validator._validate_connection_request.assert_called_once()
+    client_manager._create_client.assert_not_called()
 
 
 @pytest.mark.unit
@@ -908,10 +947,10 @@ def test_connection_orchestrator_reraises_retry_ble_dbus_error(
     client_manager = _make_orchestrator_client_manager()
     direct_client = MagicMock()
     retry_client = MagicMock()
-    client_manager.create_client = MagicMock()
-    client_manager.create_client.side_effect = [direct_client, retry_client]
-    client_manager.connect_client = MagicMock()
-    client_manager.connect_client.side_effect = [
+    client_manager._create_client = MagicMock()
+    client_manager._create_client.side_effect = [direct_client, retry_client]
+    client_manager._connect_client = MagicMock()
+    client_manager._connect_client.side_effect = [
         OSError("direct connect failed"),
         BleakDBusError("org.bluez.Error.Failed", ["retry dbus failure"]),
     ]
@@ -946,12 +985,8 @@ def test_connection_orchestrator_reraises_retry_ble_dbus_error(
             on_disconnect_func=lambda _client: None,
         )
 
-    client_manager.safe_close_client.assert_any_call(
-        direct_client, disconnect_timeout=None
-    )
-    client_manager.safe_close_client.assert_any_call(
-        retry_client, disconnect_timeout=None
-    )
+    client_manager._safe_close_client.assert_any_call(direct_client)
+    client_manager._safe_close_client.assert_any_call(retry_client)
 
 
 @pytest.mark.unit
@@ -962,8 +997,8 @@ def test_connection_orchestrator_returns_after_successful_direct_connect() -> No
     validator = ConnectionValidator(state_manager, state_lock, MockBLEError)
     client_manager = _make_orchestrator_client_manager()
     direct_client = MagicMock()
-    client_manager.create_client = MagicMock()
-    client_manager.create_client.return_value = direct_client
+    client_manager._create_client = MagicMock()
+    client_manager._create_client.return_value = direct_client
 
     interface = MagicMock()
     interface.BLEError = MockBLEError
@@ -1003,8 +1038,8 @@ def test_connection_orchestrator_forwards_pair_on_connect_to_client_creation() -
     validator = ConnectionValidator(state_manager, state_lock, MockBLEError)
     client_manager = _make_orchestrator_client_manager()
     direct_client = MagicMock()
-    client_manager.create_client = MagicMock()
-    client_manager.create_client.return_value = direct_client
+    client_manager._create_client = MagicMock()
+    client_manager._create_client.return_value = direct_client
 
     interface = MagicMock()
     interface.BLEError = MockBLEError
@@ -1033,13 +1068,13 @@ def test_connection_orchestrator_forwards_pair_on_connect_to_client_creation() -
         pair_on_connect=True,
     )
 
-    client_manager.create_client.assert_called_once()
-    assert client_manager.create_client.call_args.kwargs["pair_on_connect"] is True
+    client_manager._create_client.assert_called_once()
+    assert client_manager._create_client.call_args.kwargs["pair_on_connect"] is True
     assert (
-        client_manager.create_client.call_args.kwargs["connect_timeout"]
+        client_manager._create_client.call_args.kwargs["connect_timeout"]
         == BLEConfig.CONNECTION_TIMEOUT
     )
-    client_manager.connect_client.assert_called_once_with(
+    client_manager._connect_client.assert_called_once_with(
         direct_client,
         timeout=BLEConfig.CONNECTION_TIMEOUT,
     )
@@ -1053,8 +1088,8 @@ def test_connection_orchestrator_uses_explicit_connect_timeout_override() -> Non
     validator = ConnectionValidator(state_manager, state_lock, MockBLEError)
     client_manager = _make_orchestrator_client_manager()
     direct_client = MagicMock()
-    client_manager.create_client = MagicMock()
-    client_manager.create_client.return_value = direct_client
+    client_manager._create_client = MagicMock()
+    client_manager._create_client.return_value = direct_client
 
     interface = MagicMock()
     interface.BLEError = MockBLEError
@@ -1082,9 +1117,9 @@ def test_connection_orchestrator_uses_explicit_connect_timeout_override() -> Non
     )
 
     assert result is direct_client
-    client_manager.create_client.assert_called_once()
-    assert client_manager.create_client.call_args.kwargs["connect_timeout"] == 23.5
-    client_manager.connect_client.assert_called_once_with(direct_client, timeout=23.5)
+    client_manager._create_client.assert_called_once()
+    assert client_manager._create_client.call_args.kwargs["connect_timeout"] == 23.5
+    client_manager._connect_client.assert_called_once_with(direct_client, timeout=23.5)
 
 
 @pytest.mark.unit
@@ -1095,8 +1130,8 @@ def test_connection_orchestrator_allows_none_connect_timeout() -> None:
     validator = ConnectionValidator(state_manager, state_lock, MockBLEError)
     client_manager = _make_orchestrator_client_manager()
     direct_client = MagicMock()
-    client_manager.create_client = MagicMock()
-    client_manager.create_client.return_value = direct_client
+    client_manager._create_client = MagicMock()
+    client_manager._create_client.return_value = direct_client
 
     interface = MagicMock()
     interface.BLEError = MockBLEError
@@ -1125,12 +1160,12 @@ def test_connection_orchestrator_allows_none_connect_timeout() -> None:
 
     assert result is direct_client
     direct_timeout = min(DIRECT_CONNECT_TIMEOUT_SECONDS, BLEConfig.CONNECTION_TIMEOUT)
-    client_manager.create_client.assert_called_once()
+    client_manager._create_client.assert_called_once()
     assert (
-        client_manager.create_client.call_args.kwargs["connect_timeout"]
+        client_manager._create_client.call_args.kwargs["connect_timeout"]
         == direct_timeout
     )
-    client_manager.connect_client.assert_called_once_with(
+    client_manager._connect_client.assert_called_once_with(
         direct_client,
         timeout=direct_timeout,
     )
@@ -1175,8 +1210,8 @@ def test_connection_orchestrator_rejects_invalid_connect_timeout_override(
             connect_timeout=cast(Any, invalid_timeout),
         )
 
-    client_manager.create_client.assert_not_called()
-    client_manager.connect_client.assert_not_called()
+    client_manager._create_client.assert_not_called()
+    client_manager._connect_client.assert_not_called()
 
 
 @pytest.mark.unit
@@ -1190,10 +1225,10 @@ def test_connection_orchestrator_preserves_pair_on_connect_across_direct_retry()
     client_manager = _make_orchestrator_client_manager()
     direct_client = MagicMock()
     retry_client = MagicMock()
-    client_manager.create_client = MagicMock()
-    client_manager.create_client.side_effect = [direct_client, retry_client]
-    client_manager.connect_client = MagicMock()
-    client_manager.connect_client.side_effect = [
+    client_manager._create_client = MagicMock()
+    client_manager._create_client.side_effect = [direct_client, retry_client]
+    client_manager._connect_client = MagicMock()
+    client_manager._connect_client.side_effect = [
         BleakDeviceNotFoundError("AA:BB:CC:DD:EE:FF", "not found"),
         None,
     ]
@@ -1223,17 +1258,17 @@ def test_connection_orchestrator_preserves_pair_on_connect_across_direct_retry()
     )
 
     assert result is retry_client
-    assert client_manager.create_client.call_count == 2
+    assert client_manager._create_client.call_count == 2
     assert [
         call.kwargs["pair_on_connect"]
-        for call in client_manager.create_client.call_args_list
+        for call in client_manager._create_client.call_args_list
     ] == [True, True]
     assert [
         call.kwargs["connect_timeout"]
-        for call in client_manager.create_client.call_args_list
+        for call in client_manager._create_client.call_args_list
     ] == [BLEConfig.CONNECTION_TIMEOUT, BLEConfig.CONNECTION_TIMEOUT]
     assert [
-        call.kwargs["timeout"] for call in client_manager.connect_client.call_args_list
+        call.kwargs["timeout"] for call in client_manager._connect_client.call_args_list
     ] == [BLEConfig.CONNECTION_TIMEOUT, BLEConfig.CONNECTION_TIMEOUT]
 
 
@@ -1248,13 +1283,13 @@ def test_connection_orchestrator_preserves_pair_on_connect_across_identifier_fal
     client_manager = _make_orchestrator_client_manager()
     direct_client = MagicMock()
     discovered_client = MagicMock()
-    client_manager.create_client = MagicMock()
-    client_manager.create_client.side_effect = [
+    client_manager._create_client = MagicMock()
+    client_manager._create_client.side_effect = [
         direct_client,
         discovered_client,
     ]
-    client_manager.connect_client = MagicMock()
-    client_manager.connect_client.side_effect = [
+    client_manager._connect_client = MagicMock()
+    client_manager._connect_client.side_effect = [
         BleakDeviceNotFoundError("mesh-node", "not found"),
         None,
     ]
@@ -1287,21 +1322,21 @@ def test_connection_orchestrator_preserves_pair_on_connect_across_identifier_fal
     )
 
     assert result is discovered_client
-    assert client_manager.create_client.call_count == 2
+    assert client_manager._create_client.call_count == 2
     assert [
         call.kwargs["pair_on_connect"]
-        for call in client_manager.create_client.call_args_list
+        for call in client_manager._create_client.call_args_list
     ] == [True, True]
     assert [
         call.kwargs["connect_timeout"]
-        for call in client_manager.create_client.call_args_list
+        for call in client_manager._create_client.call_args_list
     ] == [
         BLEConfig.CONNECTION_TIMEOUT,
         BLEConfig.CONNECTION_TIMEOUT,
     ]
-    assert client_manager.create_client.call_args_list[1].args[0] is discovered_device
+    assert client_manager._create_client.call_args_list[1].args[0] is discovered_device
     assert [
-        call.kwargs["timeout"] for call in client_manager.connect_client.call_args_list
+        call.kwargs["timeout"] for call in client_manager._connect_client.call_args_list
     ] == [
         BLEConfig.CONNECTION_TIMEOUT,
         BLEConfig.CONNECTION_TIMEOUT,
@@ -1316,8 +1351,8 @@ def test_connection_orchestrator_uses_full_timeout_for_non_pairing_fallback() ->
     validator = ConnectionValidator(state_manager, state_lock, MockBLEError)
     client_manager = _make_orchestrator_client_manager()
     fallback_client = MagicMock()
-    client_manager.create_client = MagicMock()
-    client_manager.create_client.return_value = fallback_client
+    client_manager._create_client = MagicMock()
+    client_manager._create_client.return_value = fallback_client
 
     interface = MagicMock()
     interface.BLEError = MockBLEError
@@ -1348,11 +1383,11 @@ def test_connection_orchestrator_uses_full_timeout_for_non_pairing_fallback() ->
 
     assert result is fallback_client
     expected_timeout = BLEConfig.CONNECTION_TIMEOUT
-    assert client_manager.create_client.call_args.args[0] is discovered_device
-    assert client_manager.create_client.call_args.kwargs["connect_timeout"] == (
+    assert client_manager._create_client.call_args.args[0] is discovered_device
+    assert client_manager._create_client.call_args.kwargs["connect_timeout"] == (
         expected_timeout
     )
-    client_manager.connect_client.assert_called_once_with(
+    client_manager._connect_client.assert_called_once_with(
         fallback_client,
         timeout=expected_timeout,
     )
@@ -1369,10 +1404,10 @@ def test_connection_orchestrator_skips_scan_after_direct_device_not_found_for_ex
     client_manager = _make_orchestrator_client_manager()
     direct_client = MagicMock()
     retry_client = MagicMock()
-    client_manager.create_client = MagicMock()
-    client_manager.create_client.side_effect = [direct_client, retry_client]
-    client_manager.connect_client = MagicMock()
-    client_manager.connect_client.side_effect = [
+    client_manager._create_client = MagicMock()
+    client_manager._create_client.side_effect = [direct_client, retry_client]
+    client_manager._connect_client = MagicMock()
+    client_manager._connect_client.side_effect = [
         BleakDeviceNotFoundError("AA:BB:CC:DD:EE:FF", "not found"),
         None,
     ]
@@ -1404,19 +1439,19 @@ def test_connection_orchestrator_skips_scan_after_direct_device_not_found_for_ex
     interface.findDevice.assert_not_called()
     interface.find_device.assert_not_called()
     interface._find_device.assert_not_called()
-    assert client_manager.connect_client.call_count == 2
+    assert client_manager._connect_client.call_count == 2
     direct_timeout = min(DIRECT_CONNECT_TIMEOUT_SECONDS, BLEConfig.CONNECTION_TIMEOUT)
     assert (
-        client_manager.connect_client.call_args_list[0].kwargs["timeout"]
+        client_manager._connect_client.call_args_list[0].kwargs["timeout"]
         == direct_timeout
     )
     assert (
-        client_manager.connect_client.call_args_list[1].kwargs["timeout"]
+        client_manager._connect_client.call_args_list[1].kwargs["timeout"]
         == direct_timeout
     )
     assert [
         call.kwargs["connect_timeout"]
-        for call in client_manager.create_client.call_args_list
+        for call in client_manager._create_client.call_args_list
     ] == [direct_timeout, direct_timeout]
     orchestrator._finalize_connection.assert_called_once_with(
         retry_client,
@@ -1438,10 +1473,10 @@ def test_connection_orchestrator_skips_scan_after_direct_timeout_for_explicit_ad
     client_manager = _make_orchestrator_client_manager()
     direct_client = MagicMock()
     retry_client = MagicMock()
-    client_manager.create_client = MagicMock()
-    client_manager.create_client.side_effect = [direct_client, retry_client]
-    client_manager.connect_client = MagicMock()
-    client_manager.connect_client.side_effect = [
+    client_manager._create_client = MagicMock()
+    client_manager._create_client.side_effect = [direct_client, retry_client]
+    client_manager._connect_client = MagicMock()
+    client_manager._connect_client.side_effect = [
         TimeoutError("direct connect timed out"),
         None,
     ]
@@ -1473,19 +1508,19 @@ def test_connection_orchestrator_skips_scan_after_direct_timeout_for_explicit_ad
     interface.findDevice.assert_not_called()
     interface.find_device.assert_not_called()
     interface._find_device.assert_not_called()
-    assert client_manager.connect_client.call_count == 2
+    assert client_manager._connect_client.call_count == 2
     direct_timeout = min(DIRECT_CONNECT_TIMEOUT_SECONDS, BLEConfig.CONNECTION_TIMEOUT)
     assert (
-        client_manager.connect_client.call_args_list[0].kwargs["timeout"]
+        client_manager._connect_client.call_args_list[0].kwargs["timeout"]
         == direct_timeout
     )
     assert (
-        client_manager.connect_client.call_args_list[1].kwargs["timeout"]
+        client_manager._connect_client.call_args_list[1].kwargs["timeout"]
         == direct_timeout
     )
     assert [
         call.kwargs["connect_timeout"]
-        for call in client_manager.create_client.call_args_list
+        for call in client_manager._create_client.call_args_list
     ] == [direct_timeout, direct_timeout]
     orchestrator._finalize_connection.assert_called_once_with(
         retry_client,
@@ -1507,10 +1542,10 @@ def test_connection_orchestrator_uses_discovery_for_non_address_identifier_after
     client_manager = _make_orchestrator_client_manager()
     direct_client = MagicMock()
     discovered_client = MagicMock()
-    client_manager.create_client = MagicMock()
-    client_manager.create_client.side_effect = [direct_client, discovered_client]
-    client_manager.connect_client = MagicMock()
-    client_manager.connect_client.side_effect = [
+    client_manager._create_client = MagicMock()
+    client_manager._create_client.side_effect = [direct_client, discovered_client]
+    client_manager._connect_client = MagicMock()
+    client_manager._connect_client.side_effect = [
         BleakDeviceNotFoundError("mesh-node", "not found"),
         None,
     ]
@@ -1543,22 +1578,22 @@ def test_connection_orchestrator_uses_discovery_for_non_address_identifier_after
 
     assert result is discovered_client
     interface.findDevice.assert_called_once_with("mesh-node")
-    assert client_manager.connect_client.call_count == 2
+    assert client_manager._connect_client.call_count == 2
     direct_timeout = min(DIRECT_CONNECT_TIMEOUT_SECONDS, BLEConfig.CONNECTION_TIMEOUT)
     discovery_timeout = BLEConfig.CONNECTION_TIMEOUT
     assert (
-        client_manager.connect_client.call_args_list[0].kwargs["timeout"]
+        client_manager._connect_client.call_args_list[0].kwargs["timeout"]
         == direct_timeout
     )
     assert (
-        client_manager.connect_client.call_args_list[1].kwargs["timeout"]
+        client_manager._connect_client.call_args_list[1].kwargs["timeout"]
         == discovery_timeout
     )
     assert [
         call.kwargs["connect_timeout"]
-        for call in client_manager.create_client.call_args_list
+        for call in client_manager._create_client.call_args_list
     ] == [direct_timeout, discovery_timeout]
-    assert client_manager.create_client.call_args_list[1].args[0] is discovered_device
+    assert client_manager._create_client.call_args_list[1].args[0] is discovered_device
     orchestrator._finalize_connection.assert_called_once_with(
         discovered_client,
         "11:22:33:44:55:66",
@@ -1579,10 +1614,10 @@ def test_connection_orchestrator_derived_current_address_uses_discovery_after_di
     client_manager = _make_orchestrator_client_manager()
     direct_client = MagicMock()
     discovered_client = MagicMock()
-    client_manager.create_client = MagicMock()
-    client_manager.create_client.side_effect = [direct_client, discovered_client]
-    client_manager.connect_client = MagicMock()
-    client_manager.connect_client.side_effect = [
+    client_manager._create_client = MagicMock()
+    client_manager._create_client.side_effect = [direct_client, discovered_client]
+    client_manager._connect_client = MagicMock()
+    client_manager._connect_client.side_effect = [
         TimeoutError("direct connect timed out"),
         None,
     ]
@@ -1616,22 +1651,22 @@ def test_connection_orchestrator_derived_current_address_uses_discovery_after_di
 
     assert result is discovered_client
     interface.findDevice.assert_called_once_with(derived_current_address)
-    assert client_manager.connect_client.call_count == 2
+    assert client_manager._connect_client.call_count == 2
     direct_timeout = min(DIRECT_CONNECT_TIMEOUT_SECONDS, BLEConfig.CONNECTION_TIMEOUT)
     discovery_timeout = BLEConfig.CONNECTION_TIMEOUT
     assert (
-        client_manager.connect_client.call_args_list[0].kwargs["timeout"]
+        client_manager._connect_client.call_args_list[0].kwargs["timeout"]
         == direct_timeout
     )
     assert (
-        client_manager.connect_client.call_args_list[1].kwargs["timeout"]
+        client_manager._connect_client.call_args_list[1].kwargs["timeout"]
         == discovery_timeout
     )
     assert [
         call.kwargs["connect_timeout"]
-        for call in client_manager.create_client.call_args_list
+        for call in client_manager._create_client.call_args_list
     ] == [direct_timeout, discovery_timeout]
-    assert client_manager.create_client.call_args_list[1].args[0] is discovered_device
+    assert client_manager._create_client.call_args_list[1].args[0] is discovered_device
     orchestrator._finalize_connection.assert_called_once_with(
         discovered_client,
         "11:22:33:44:55:66",
@@ -1652,13 +1687,13 @@ def test_connection_orchestrator_falls_back_to_find_device_when_findDevice_missi
     client_manager = _make_orchestrator_client_manager()
     direct_client = MagicMock()
     discovered_client = MagicMock()
-    client_manager.create_client = MagicMock()
-    client_manager.create_client.side_effect = [
+    client_manager._create_client = MagicMock()
+    client_manager._create_client.side_effect = [
         direct_client,
         discovered_client,
     ]
-    client_manager.connect_client = MagicMock()
-    client_manager.connect_client.side_effect = [
+    client_manager._connect_client = MagicMock()
+    client_manager._connect_client.side_effect = [
         BleakDeviceNotFoundError("mesh-node", "not found"),
         None,
     ]
@@ -1702,13 +1737,13 @@ def test_connection_orchestrator_falls_back_to_underscore_find_device() -> None:
     client_manager = _make_orchestrator_client_manager()
     direct_client = MagicMock()
     discovered_client = MagicMock()
-    client_manager.create_client = MagicMock()
-    client_manager.create_client.side_effect = [
+    client_manager._create_client = MagicMock()
+    client_manager._create_client.side_effect = [
         direct_client,
         discovered_client,
     ]
-    client_manager.connect_client = MagicMock()
-    client_manager.connect_client.side_effect = [
+    client_manager._connect_client = MagicMock()
+    client_manager._connect_client.side_effect = [
         BleakDeviceNotFoundError("mesh-node", "not found"),
         None,
     ]
@@ -1754,13 +1789,13 @@ def test_connection_orchestrator_raises_after_explicit_address_direct_retry_not_
     client_manager = _make_orchestrator_client_manager()
     direct_client = MagicMock()
     retry_client = MagicMock()
-    client_manager.create_client = MagicMock()
-    client_manager.create_client.side_effect = [
+    client_manager._create_client = MagicMock()
+    client_manager._create_client.side_effect = [
         direct_client,
         retry_client,
     ]
-    client_manager.connect_client = MagicMock()
-    client_manager.connect_client.side_effect = [
+    client_manager._connect_client = MagicMock()
+    client_manager._connect_client.side_effect = [
         BleakDeviceNotFoundError("AA:BB:CC:DD:EE:FF", "not found"),
         BleakDeviceNotFoundError("AA:BB:CC:DD:EE:FF", "not found"),
     ]
@@ -1792,21 +1827,21 @@ def test_connection_orchestrator_raises_after_explicit_address_direct_retry_not_
     interface.findDevice.assert_not_called()
     interface.find_device.assert_not_called()
     interface._find_device.assert_not_called()
-    assert client_manager.connect_client.call_count == 2
+    assert client_manager._connect_client.call_count == 2
     direct_timeout = min(DIRECT_CONNECT_TIMEOUT_SECONDS, BLEConfig.CONNECTION_TIMEOUT)
     assert (
-        client_manager.connect_client.call_args_list[0].kwargs["timeout"]
+        client_manager._connect_client.call_args_list[0].kwargs["timeout"]
         == direct_timeout
     )
     assert (
-        client_manager.connect_client.call_args_list[1].kwargs["timeout"]
+        client_manager._connect_client.call_args_list[1].kwargs["timeout"]
         == direct_timeout
     )
     assert [
         call.kwargs["connect_timeout"]
-        for call in client_manager.create_client.call_args_list
+        for call in client_manager._create_client.call_args_list
     ] == [direct_timeout, direct_timeout]
-    assert client_manager.safe_close_client.call_count == 2
+    assert client_manager._safe_close_client.call_count == 2
     orchestrator._finalize_connection.assert_not_called()
 
 
@@ -1818,10 +1853,10 @@ def test_connection_orchestrator_handles_bleak_dbus_error_during_connect() -> No
     validator = ConnectionValidator(state_manager, state_lock, MockBLEError)
     client_manager = _make_orchestrator_client_manager()
     direct_client = MagicMock()
-    client_manager.create_client = MagicMock()
-    client_manager.create_client.return_value = direct_client
-    client_manager.connect_client = MagicMock()
-    client_manager.connect_client.side_effect = BleakDBusError(
+    client_manager._create_client = MagicMock()
+    client_manager._create_client.return_value = direct_client
+    client_manager._connect_client = MagicMock()
+    client_manager._connect_client.side_effect = BleakDBusError(
         "org.bluez.Error.Failed", []
     )
 
@@ -1851,7 +1886,7 @@ def test_connection_orchestrator_handles_bleak_dbus_error_during_connect() -> No
     assert state_manager._current_state == ConnectionState.DISCONNECTED
     # DBus adapter failures should bypass discovery fallback and use only the
     # dedicated outer cleanup path.
-    assert client_manager.safe_close_client.call_count == 1
+    assert client_manager._safe_close_client.call_count == 1
 
 
 @pytest.mark.unit
@@ -2017,10 +2052,10 @@ def test_retry_direct_connect_cleans_up_retry_client_on_interrupt() -> None:
     validator = ConnectionValidator(state_manager, state_lock, MockBLEError)
     client_manager = _make_orchestrator_client_manager()
     retry_client = MagicMock()
-    client_manager.create_client = MagicMock()
-    client_manager.create_client.return_value = retry_client
-    client_manager.connect_client = MagicMock()
-    client_manager.connect_client.side_effect = KeyboardInterrupt("stop")
+    client_manager._create_client = MagicMock()
+    client_manager._create_client.return_value = retry_client
+    client_manager._connect_client = MagicMock()
+    client_manager._connect_client.side_effect = KeyboardInterrupt("stop")
 
     interface = MagicMock()
     interface.BLEError = MockBLEError
@@ -2047,9 +2082,7 @@ def test_retry_direct_connect_cleans_up_retry_client_on_interrupt() -> None:
             emit_connected_side_effects=True,
         )
 
-    client_manager.safe_close_client.assert_called_once_with(
-        retry_client, disconnect_timeout=None
-    )
+    client_manager._safe_close_client.assert_called_once_with(retry_client)
 
 
 @pytest.mark.unit
@@ -2060,8 +2093,8 @@ def test_retry_direct_connect_skips_cleanup_on_successful_return() -> None:
     validator = ConnectionValidator(state_manager, state_lock, MockBLEError)
     client_manager = _make_orchestrator_client_manager()
     retry_client = MagicMock()
-    client_manager.create_client = MagicMock()
-    client_manager.create_client.return_value = retry_client
+    client_manager._create_client = MagicMock()
+    client_manager._create_client.return_value = retry_client
 
     interface = MagicMock()
     interface.BLEError = MockBLEError
@@ -2093,7 +2126,7 @@ def test_retry_direct_connect_skips_cleanup_on_successful_return() -> None:
     )
 
     assert result is retry_client
-    client_manager.safe_close_client.assert_not_called()
+    client_manager._safe_close_client.assert_not_called()
 
 
 @pytest.mark.unit
@@ -2109,10 +2142,10 @@ def test_stale_cleanup_retry_propagates_address_mismatch(
     client_manager = _make_orchestrator_client_manager()
     direct_client = MagicMock()
     retry_client = MagicMock()
-    client_manager.create_client = MagicMock()
-    client_manager.create_client.side_effect = [direct_client, retry_client]
-    client_manager.connect_client = MagicMock()
-    client_manager.connect_client.side_effect = [
+    client_manager._create_client = MagicMock()
+    client_manager._create_client.side_effect = [direct_client, retry_client]
+    client_manager._connect_client = MagicMock()
+    client_manager._connect_client.side_effect = [
         OSError("stale bluez"),
         None,
     ]
@@ -2171,12 +2204,8 @@ def test_stale_cleanup_retry_propagates_address_mismatch(
             on_disconnect_func=lambda _client: None,
         )
 
-    client_manager.safe_close_client.assert_any_call(
-        direct_client, disconnect_timeout=None
-    )
-    client_manager.safe_close_client.assert_any_call(
-        retry_client, disconnect_timeout=None
-    )
+    client_manager._safe_close_client.assert_any_call(direct_client)
+    client_manager._safe_close_client.assert_any_call(retry_client)
 
 
 @pytest.mark.unit
@@ -2190,13 +2219,13 @@ def test_stale_cleanup_retry_fallback_on_generic_retry_failure(
     client_manager = _make_orchestrator_client_manager()
     direct_client = MagicMock()
     retry_client = MagicMock()
-    client_manager.create_client = MagicMock()
-    client_manager.create_client.side_effect = [
+    client_manager._create_client = MagicMock()
+    client_manager._create_client.side_effect = [
         direct_client,
         retry_client,
     ]
-    client_manager.connect_client = MagicMock()
-    client_manager.connect_client.side_effect = [
+    client_manager._connect_client = MagicMock()
+    client_manager._connect_client.side_effect = [
         OSError("stale bluez"),
         BleakError("retry failed"),
     ]
@@ -2240,9 +2269,5 @@ def test_stale_cleanup_retry_fallback_on_generic_retry_failure(
             on_disconnect_func=lambda _client: None,
         )
 
-    client_manager.safe_close_client.assert_any_call(
-        direct_client, disconnect_timeout=None
-    )
-    client_manager.safe_close_client.assert_any_call(
-        retry_client, disconnect_timeout=None
-    )
+    client_manager._safe_close_client.assert_any_call(direct_client)
+    client_manager._safe_close_client.assert_any_call(retry_client)

@@ -73,7 +73,6 @@ _CONNECT_TIMEOUT_INVALID_MSG: str = (
     "connect_timeout must be a finite positive number of seconds."
 )
 _CONNECT_TIMEOUT_FALLBACK_SECONDS: float = 10.0
-_DISPATCH_MISSING: object = object()
 _DIRECT_CONNECT_DBUS_TRANSPORT_ERROR_MESSAGE: str = (
     "BLE DBus transport error during direct connect."
 )
@@ -242,33 +241,6 @@ class ConnectionValidator:
                     raise self.BLEError(BLECLIENT_ERROR_CANNOT_CONNECT_WHILE_CLOSING)
                 raise self.BLEError(BLECLIENT_ERROR_ALREADY_CONNECTED)
 
-    def validate_connection_request(self) -> None:
-        # Internal adapter alias for collaborator migration; delegates to _validate_connection_request.
-        """Validate whether a BLE connection request may proceed.
-
-        Parameters
-        ----------
-        None
-            This compatibility wrapper does not accept additional parameters.
-
-        Returns
-        -------
-        None
-            Returns ``None`` when validation passes.
-
-        Raises
-        ------
-        BLEError
-            Propagated from :meth:`_validate_connection_request` when the
-            interface cannot accept a new connection request.
-
-        See Also
-        --------
-        _validate_connection_request
-            Internal validation implementation.
-        """
-        self._validate_connection_request()
-
     @staticmethod
     def _client_is_connected(client: BLEClient | None) -> bool:
         """Resolve connected state from public/legacy BLEClient compatibility members."""
@@ -325,41 +297,6 @@ class ConnectionValidator:
             or normalized_request_key in normalized_known_targets
         )
 
-    def check_existing_client(
-        self,
-        client: BLEClient | None,
-        normalized_request: str | None,
-        last_connection_request: str | None,
-    ) -> bool:
-        # Internal adapter alias for collaborator migration; delegates to _check_existing_client.
-        """Check whether an existing client still matches the requested target.
-
-        Parameters
-        ----------
-        client : BLEClient | None
-            Client candidate to validate.
-        normalized_request : str | None
-            Normalized requested target identifier.
-        last_connection_request : str | None
-            Last normalized target requested by the interface.
-
-        Returns
-        -------
-        bool
-            ``True`` when the candidate is connected and matches the request
-            context; otherwise ``False``.
-
-        See Also
-        --------
-        _check_existing_client
-            Internal compatibility-aware matching implementation.
-        """
-        return self._check_existing_client(
-            client,
-            normalized_request,
-            last_connection_request,
-        )
-
 
 class ClientManager:
     """Helper for creating, connecting, and closing BLEClient instances."""
@@ -400,52 +337,25 @@ class ClientManager:
         name: str,
         daemon: bool,
     ) -> ThreadLike:
-        """Create thread via public API with underscore fallback for test doubles."""
-        valid_create_thread = _get_declared_callable(
-            self.thread_coordinator, "create_thread"
-        )
-        valid_legacy_create_thread = _get_declared_callable(
+        """Create thread via the coordinator's declared create hook."""
+        create_thread: Callable[..., ThreadLike] | None = _get_declared_callable(
             self.thread_coordinator, "_create_thread"
         )
-        if valid_create_thread is not None:
-            return cast(
-                ThreadLike,
-                valid_create_thread(
-                    target=target,
-                    args=args,
-                    name=name,
-                    daemon=daemon,
-                ),
-            )
-        if valid_legacy_create_thread is not None:
-            return cast(
-                ThreadLike,
-                valid_legacy_create_thread(
-                    target=target,
-                    args=args,
-                    name=name,
-                    daemon=daemon,
-                ),
-            )
-        raise AttributeError(
-            "Thread coordinator is missing create_thread/_create_thread"
+        if create_thread is None:
+            raise AttributeError("Thread coordinator is missing _create_thread")
+        return create_thread(
+            target=target,
+            args=args,
+            name=name,
+            daemon=daemon,
         )
 
     def _thread_start_thread(self, thread: ThreadLike) -> None:
-        """Start thread via public API with underscore fallback for test doubles."""
-        valid_start_thread = _get_declared_callable(
-            self.thread_coordinator, "start_thread"
-        )
-        valid_legacy_start_thread = _get_declared_callable(
-            self.thread_coordinator, "_start_thread"
-        )
-        if valid_start_thread is not None:
-            valid_start_thread(thread)
-            return
-        if valid_legacy_start_thread is not None:
-            valid_legacy_start_thread(thread)
-            return
-        raise AttributeError("Thread coordinator is missing start_thread/_start_thread")
+        """Start thread via the coordinator's declared start hook."""
+        start_thread = _get_declared_callable(self.thread_coordinator, "_start_thread")
+        if start_thread is None:
+            raise AttributeError("Thread coordinator is missing _start_thread")
+        start_thread(thread)
 
     def _create_client(
         self,
@@ -490,45 +400,6 @@ class ClientManager:
             **transport_options,
         )
 
-    def create_client(
-        self,
-        device: BLEDevice | str,
-        disconnect_callback: Callable[["BleakRootClient"], None],
-        *,
-        pair_on_connect: bool = False,
-        connect_timeout: float | None = None,
-    ) -> BLEClient:
-        # Internal adapter alias for collaborator migration; delegates to _create_client.
-        """Create a BLE client through the compatibility wrapper surface.
-
-        Parameters
-        ----------
-        device : BLEDevice | str
-            Target BLE device object or address string.
-        disconnect_callback : Callable[[BleakRootClient], None]
-            Callback invoked when the underlying Bleak client disconnects.
-        pair_on_connect : bool
-            Whether the created client should request pairing on connect.
-        connect_timeout : float | None
-            Optional connect timeout forwarded to the BLE client constructor.
-
-        Returns
-        -------
-        BLEClient
-            Newly created BLE client instance.
-
-        See Also
-        --------
-        _create_client
-            Internal client-construction implementation.
-        """
-        return self._create_client(
-            device,
-            disconnect_callback,
-            pair_on_connect=pair_on_connect,
-            connect_timeout=connect_timeout,
-        )
-
     def _connect_client(self, client: BLEClient, timeout: float | None = None) -> None:
         """Connect the provided BLEClient and ensure its GATT services are populated.
 
@@ -565,34 +436,6 @@ class ClientManager:
                 "BLE services not available immediately after connect; getting services"
             )
             client._get_services()
-
-    def connect_client(self, client: BLEClient, timeout: float | None = None) -> None:
-        # Internal adapter alias for collaborator migration; delegates to _connect_client.
-        """Connect a BLE client and ensure service readiness.
-
-        Parameters
-        ----------
-        client : BLEClient
-            Client instance to connect.
-        timeout : float | None
-            Optional connect timeout in seconds.
-
-        Returns
-        -------
-        None
-            Returns ``None`` when connection preparation succeeds.
-
-        Raises
-        ------
-        BLEError
-            Propagated from the underlying client connect/discovery flow.
-
-        See Also
-        --------
-        _connect_client
-            Internal connect implementation with service-readiness checks.
-        """
-        self._connect_client(client, timeout=timeout)
 
     def _update_client_reference(
         self,
@@ -646,34 +489,6 @@ class ClientManager:
                     exc_info=True,
                 )
                 self._safe_close_client(client_to_close)
-
-    def update_client_reference(
-        self,
-        new_client: BLEClient,
-        old_client: BLEClient | None,
-    ) -> None:
-        # Internal adapter alias for collaborator migration; delegates to _update_client_reference.
-        """Update active-client reference and schedule old-client cleanup.
-
-        Parameters
-        ----------
-        new_client : BLEClient
-            Client that should remain active.
-        old_client : BLEClient | None
-            Previous client to close asynchronously when different from
-            ``new_client``.
-
-        Returns
-        -------
-        None
-            Returns ``None`` after scheduling or performing cleanup.
-
-        See Also
-        --------
-        _update_client_reference
-            Internal implementation handling async close scheduling.
-        """
-        self._update_client_reference(new_client, old_client)
 
     def _safe_close_client(
         self,
@@ -730,58 +545,6 @@ class ClientManager:
             if event:
                 event.set()
 
-    def safe_close_client(
-        self,
-        client: BLEClient,
-        event: Event | None = None,
-        *,
-        disconnect_timeout: float | None = None,
-    ) -> None:
-        # Internal adapter alias for collaborator migration; delegates to _safe_close_client.
-        """Close a BLE client using best-effort shutdown semantics.
-
-        Parameters
-        ----------
-        client : BLEClient
-            Client instance to close.
-        event : Event | None
-            Optional completion event set after cleanup finishes.
-        disconnect_timeout : float | None
-            Optional maximum seconds passed to disconnect and close-time
-            disconnect operations.
-
-        Returns
-        -------
-        None
-            Returns ``None`` after best-effort cleanup.
-
-        See Also
-        --------
-        _safe_close_client
-            Internal close implementation with guarded cleanup.
-        """
-        if event is None:
-            try:
-                self._safe_close_client(
-                    client,
-                    disconnect_timeout=disconnect_timeout,
-                )
-            except TypeError as exc:
-                if not _is_unexpected_keyword_error(exc, "disconnect_timeout"):
-                    raise
-                self._safe_close_client(client)
-            return
-        try:
-            self._safe_close_client(
-                client,
-                event=event,
-                disconnect_timeout=disconnect_timeout,
-            )
-        except TypeError as exc:
-            if not _is_unexpected_keyword_error(exc, "disconnect_timeout"):
-                raise
-            self._safe_close_client(client, event=event)
-
 
 class ConnectionOrchestrator:
     """Coordinate discovery, validation, and notification setup for new connections."""
@@ -824,284 +587,6 @@ class ConnectionOrchestrator:
         self.state_manager = state_manager
         self.state_lock = state_lock
         self.thread_coordinator = thread_coordinator
-
-    def _dispatch_public_or_underscore(
-        self,
-        *,
-        target: object,
-        public_name: str,
-        underscore_name: str,
-        prefer_instance_type: type[object] | None = None,
-        call_member: bool,
-        args: tuple[object, ...] = (),
-        kwargs: dict[str, object] | None = None,
-        underscore_attr_type: type[object] | None = None,
-        default_if_missing: object = _DISPATCH_MISSING,
-    ) -> object:
-        """Dispatch to public/underscore members with compatibility fallback.
-
-        Parameters
-        ----------
-        target : object
-            Object from which the member will be read.
-        public_name : str
-            Canonical public member name.
-        underscore_name : str
-            Compatibility underscore-prefixed member name.
-        prefer_instance_type : type[object] | None
-            When target matches this type, require the public member.
-        call_member : bool
-            Whether to call the resolved member.
-        args : tuple[object, ...]
-            Positional arguments used when ``call_member`` is True.
-        kwargs : dict[str, object] | None
-            Keyword arguments used when ``call_member`` is True.
-        underscore_attr_type : type[object] | None
-            Type guard used for attribute-return mode. The public member is
-            checked first; underscore member is used as fallback when available.
-        default_if_missing : object
-            Default value returned when neither member is available.
-
-        Returns
-        -------
-        object
-            The called member result or resolved attribute value.
-
-        Raises
-        ------
-        AttributeError
-            If no supported member exists and no default is provided.
-        """
-        # Use the function's own default sentinel rather than module globals so
-        # behavior remains stable even if this module is reloaded in tests.
-        dispatch_kwdefaults = (
-            type(self)._dispatch_public_or_underscore.__kwdefaults__ or {}
-        )
-        missing_sentinel = cast(
-            object,
-            dispatch_kwdefaults.get("default_if_missing", _DISPATCH_MISSING),
-        )
-        kwargs = {} if kwargs is None else kwargs
-        public_member = _get_declared_member(target, public_name, missing_sentinel)
-        underscore_member = _get_declared_member(
-            target, underscore_name, missing_sentinel
-        )
-        resolved_member: object = missing_sentinel
-
-        if prefer_instance_type is not None and issubclass(
-            type(target), prefer_instance_type
-        ):
-            if public_member is missing_sentinel:
-                raise AttributeError(
-                    f"{type(target).__name__} is missing required member '{public_name}'"
-                )
-            if call_member:
-                if not callable(public_member):
-                    raise AttributeError(
-                        f"{type(target).__name__}.{public_name} is not callable"
-                    )
-                resolved_member = public_member(*args, **kwargs)
-            else:
-                resolved_member = public_member
-        elif call_member:
-            if callable(public_member):
-                resolved_member = public_member(*args, **kwargs)
-            elif callable(underscore_member):
-                resolved_member = underscore_member(*args, **kwargs)
-        else:
-            if public_member is not missing_sentinel and (
-                underscore_attr_type is None
-                or isinstance(public_member, underscore_attr_type)
-            ):
-                resolved_member = public_member
-            elif underscore_member is not missing_sentinel and (
-                underscore_attr_type is None
-                or isinstance(underscore_member, underscore_attr_type)
-            ):
-                resolved_member = underscore_member
-
-        if resolved_member is not missing_sentinel:
-            return resolved_member
-        if default_if_missing is not missing_sentinel:
-            return default_if_missing
-
-        raise AttributeError(
-            f"{type(target).__name__} has neither '{public_name}' nor '{underscore_name}'"
-        )
-
-    def _validator_validate_connection_request(self) -> None:
-        """Call validator pre-check with underscore-compatible fallback for test doubles."""
-        self._dispatch_public_or_underscore(
-            target=self.validator,
-            public_name="validate_connection_request",
-            underscore_name="_validate_connection_request",
-            prefer_instance_type=ConnectionValidator,
-            call_member=True,
-        )
-
-    def _state_current_state(self) -> ConnectionState:
-        """Read current state with fallback for underscore/mocked state managers."""
-        state_value = self._dispatch_public_or_underscore(
-            target=self.state_manager,
-            public_name="current_state",
-            underscore_name="_current_state",
-            call_member=False,
-            underscore_attr_type=ConnectionState,
-        )
-        return cast(ConnectionState, state_value)
-
-    def _state_is_closing(self) -> bool:
-        """Read closing-state flag with fallback for underscore/mocked state managers."""
-        is_closing = self._dispatch_public_or_underscore(
-            target=self.state_manager,
-            public_name="is_closing",
-            underscore_name="_is_closing",
-            call_member=False,
-            underscore_attr_type=bool,
-            default_if_missing=False,
-        )
-        return bool(is_closing)
-
-    def _state_transition_to(self, new_state: ConnectionState) -> bool:
-        """Transition helper with fallback for underscore/mocked state managers."""
-        return bool(
-            self._dispatch_public_or_underscore(
-                target=self.state_manager,
-                public_name="transition_to",
-                underscore_name="_transition_to",
-                call_member=True,
-                args=(new_state,),
-            )
-        )
-
-    def _state_reset_to_disconnected(self) -> bool:
-        """Reset helper with fallback for underscore/mocked state managers."""
-        return bool(
-            self._dispatch_public_or_underscore(
-                target=self.state_manager,
-                public_name="reset_to_disconnected",
-                underscore_name="_reset_to_disconnected",
-                call_member=True,
-            )
-        )
-
-    def _thread_set_event(self, name: str) -> None:
-        """Set thread-coordinator event with underscore-compatible fallback for test doubles."""
-        missing_event_dispatch = object()
-        try:
-            result = self._dispatch_public_or_underscore(
-                target=self.thread_coordinator,
-                public_name="set_event",
-                underscore_name="_set_event",
-                call_member=True,
-                args=(name,),
-                default_if_missing=missing_event_dispatch,
-            )
-        except Exception:  # noqa: BLE001 - reconnect signaling is best effort
-            logger.debug(
-                "Failed to signal thread event %s via set_event/_set_event.",
-                name,
-                exc_info=True,
-            )
-            return
-        if result is missing_event_dispatch:
-            logger.debug(
-                "Thread coordinator is missing set_event/_set_event; skipping %s.",
-                name,
-            )
-
-    def _client_manager_create_client(
-        self,
-        device: BLEDevice | str,
-        on_disconnect_func: Callable[["BleakRootClient"], None],
-        *,
-        pair_on_connect: bool,
-        connect_timeout: float | None,
-    ) -> BLEClient:
-        """Create client via public API with underscore-compatible fallback for mocks/test doubles."""
-        retry_kwargs: dict[str, object] = {
-            "pair_on_connect": pair_on_connect,
-            "connect_timeout": connect_timeout,
-        }
-        while True:
-            try:
-                created_client = self._dispatch_public_or_underscore(
-                    target=self.client_manager,
-                    public_name="create_client",
-                    underscore_name="_create_client",
-                    prefer_instance_type=ClientManager,
-                    call_member=True,
-                    args=(device, on_disconnect_func),
-                    kwargs=retry_kwargs,
-                )
-                return cast(BLEClient, created_client)
-            except TypeError as exc:
-                removed_kwarg = False
-                for kwarg_name in ("pair_on_connect", "connect_timeout"):
-                    if kwarg_name in retry_kwargs and _is_unexpected_keyword_error(
-                        exc, kwarg_name
-                    ):
-                        retry_kwargs.pop(kwarg_name)
-                        removed_kwarg = True
-                if not removed_kwarg:
-                    raise
-
-    def _client_manager_connect_client(
-        self, client: BLEClient, *, timeout: float | None
-    ) -> None:
-        """Connect client via public API with underscore-compatible fallback for mocks/test doubles."""
-        try:
-            self._dispatch_public_or_underscore(
-                target=self.client_manager,
-                public_name="connect_client",
-                underscore_name="_connect_client",
-                prefer_instance_type=ClientManager,
-                call_member=True,
-                args=(client,),
-                kwargs={"timeout": timeout},
-            )
-        except TypeError as exc:
-            if not _is_unexpected_keyword_error(exc, "timeout"):
-                raise
-            self._dispatch_public_or_underscore(
-                target=self.client_manager,
-                public_name="connect_client",
-                underscore_name="_connect_client",
-                prefer_instance_type=ClientManager,
-                call_member=True,
-                args=(client,),
-                kwargs={},
-            )
-
-    def _client_manager_safe_close_client(
-        self,
-        client: BLEClient,
-        *,
-        disconnect_timeout: float | None = None,
-    ) -> None:
-        """Close client via public API with underscore-compatible fallback for mocks/test doubles."""
-        try:
-            self._dispatch_public_or_underscore(
-                target=self.client_manager,
-                public_name="safe_close_client",
-                underscore_name="_safe_close_client",
-                prefer_instance_type=ClientManager,
-                call_member=True,
-                args=(client,),
-                kwargs={"disconnect_timeout": disconnect_timeout},
-            )
-        except TypeError as exc:
-            if not _is_unexpected_keyword_error(exc, "disconnect_timeout"):
-                raise
-            self._dispatch_public_or_underscore(
-                target=self.client_manager,
-                public_name="safe_close_client",
-                underscore_name="_safe_close_client",
-                prefer_instance_type=ClientManager,
-                call_member=True,
-                args=(client,),
-                kwargs={},
-            )
 
     @staticmethod
     def _get_connect_timeout(*, pair_on_connect: bool) -> float:
@@ -1403,13 +888,13 @@ class ConnectionOrchestrator:
         cleanup_client: BLEClient | None = None
         disconnect_timeout = min(connect_timeout, DISCONNECT_TIMEOUT_SECONDS)
         try:
-            cleanup_client = self._client_manager_create_client(
+            cleanup_client = self.client_manager._create_client(
                 target_address,
                 on_disconnect_func,
                 pair_on_connect=False,
                 connect_timeout=connect_timeout,
             )
-            self._client_manager_connect_client(
+            self.client_manager._connect_client(
                 cleanup_client,
                 timeout=connect_timeout,
             )
@@ -1435,7 +920,7 @@ class ConnectionOrchestrator:
             return False
         finally:
             if cleanup_client is not None:
-                self._client_manager_safe_close_client(
+                self.client_manager._safe_close_client(
                     cleanup_client,
                     disconnect_timeout=disconnect_timeout,
                 )
@@ -1454,7 +939,7 @@ class ConnectionOrchestrator:
     ) -> BLEClient:
         """Retry one explicit-address direct connect after stale cleanup."""
         self._raise_if_interface_closing()
-        retry_client = self._client_manager_create_client(
+        retry_client = self.client_manager._create_client(
             target_address,
             on_disconnect_func,
             pair_on_connect=pair_on_connect,
@@ -1463,7 +948,7 @@ class ConnectionOrchestrator:
         _retry_succeeded = False
         try:
             self._raise_if_interface_closing()
-            self._client_manager_connect_client(
+            self.client_manager._connect_client(
                 retry_client,
                 timeout=direct_connect_timeout,
             )
@@ -1484,7 +969,7 @@ class ConnectionOrchestrator:
             return retry_client
         finally:
             if not _retry_succeeded:
-                self._client_manager_safe_close_client(retry_client)
+                self.client_manager._safe_close_client(retry_client)
 
     def _attempt_direct_connect(
         self,
@@ -1548,7 +1033,7 @@ class ConnectionOrchestrator:
             return None, False
 
         self._raise_if_interface_closing()
-        client = self._client_manager_create_client(
+        client = self.client_manager._create_client(
             target_address,
             on_disconnect_func,
             pair_on_connect=pair_on_connect,
@@ -1564,9 +1049,9 @@ class ConnectionOrchestrator:
         ) | None = None
         try:
             self._raise_if_interface_closing()
-            self._client_manager_connect_client(client, timeout=direct_connect_timeout)
+            self.client_manager._connect_client(client, timeout=direct_connect_timeout)
         except (SystemExit, KeyboardInterrupt):  # pylint: disable=W0706
-            self._client_manager_safe_close_client(client)
+            self.client_manager._safe_close_client(client)
             raise
         except (
             BleakDBusError,
@@ -1577,7 +1062,7 @@ class ConnectionOrchestrator:
             TimeoutError,
         ) as direct_err:
             error_for_fallback = direct_err
-            self._client_manager_safe_close_client(client)
+            self.client_manager._safe_close_client(client)
             logger.debug(
                 "Direct connect to %s failed; preparing retry path: %s",
                 normalized_target,
@@ -1666,7 +1151,7 @@ class ConnectionOrchestrator:
                 )
             return None, skip_discovery_scan
         except Exception:
-            self._client_manager_safe_close_client(client)
+            self.client_manager._safe_close_client(client)
             raise
 
         try:
@@ -1684,7 +1169,7 @@ class ConnectionOrchestrator:
                 emit_connected_side_effects=emit_connected_side_effects,
             )
         except BaseException:
-            self._client_manager_safe_close_client(client)
+            self.client_manager._safe_close_client(client)
             raise
         return client, False
 
@@ -1786,7 +1271,7 @@ class ConnectionOrchestrator:
             Propagated for non-recoverable timeout failures.
         """
         self._raise_if_interface_closing()
-        client = self._client_manager_create_client(
+        client = self.client_manager._create_client(
             connection_target,
             on_disconnect_func,
             pair_on_connect=pair_on_connect,
@@ -1794,12 +1279,12 @@ class ConnectionOrchestrator:
         )
         try:
             self._raise_if_interface_closing()
-            self._client_manager_connect_client(client, timeout=retry_connect_timeout)
+            self.client_manager._connect_client(client, timeout=retry_connect_timeout)
         except (SystemExit, KeyboardInterrupt):  # pylint: disable=W0706
-            self._client_manager_safe_close_client(client)
+            self.client_manager._safe_close_client(client)
             raise
         except (BleakDBusError, EOFError) as dbus_err:
-            self._client_manager_safe_close_client(client)
+            self.client_manager._safe_close_client(client)
             raise _normalize_dbus_transport_error(
                 dbus_err,
                 message=_RETRY_CONNECT_DBUS_TRANSPORT_ERROR_MESSAGE,
@@ -1807,7 +1292,7 @@ class ConnectionOrchestrator:
                 address=resolved_address,
             ) from dbus_err
         except TimeoutError as timeout_err:
-            self._client_manager_safe_close_client(client)
+            self.client_manager._safe_close_client(client)
             raise BLEConnectionTimeoutError.from_exception(
                 timeout_err,
                 message="BLE connection timed out during retry connect.",
@@ -1828,10 +1313,10 @@ class ConnectionOrchestrator:
                     "Direct retry also reported device-not-found for %s; explicit-address mode does not use discovery fallback.",
                     sanitize_address(target_address),
                 )
-            self._client_manager_safe_close_client(client)
+            self.client_manager._safe_close_client(client)
             raise
         except Exception:
-            self._client_manager_safe_close_client(client)
+            self.client_manager._safe_close_client(client)
             raise
 
         return client, resolved_address
@@ -1900,7 +1385,7 @@ class ConnectionOrchestrator:
         """
         # Initial state check under lock before performing blocking I/O
         with self.state_lock:
-            current_state = self._state_current_state()
+            current_state = self.state_manager._current_state
             if current_state != ConnectionState.CONNECTING:
                 logger.debug(
                     "Connection finalization aborted: state changed from CONNECTING to %s during connect",
@@ -1917,7 +1402,7 @@ class ConnectionOrchestrator:
 
         # Re-check state after registration under lock for atomic state transition
         with self.state_lock:
-            if self._state_current_state() != ConnectionState.CONNECTING:
+            if self.state_manager._current_state != ConnectionState.CONNECTING:
                 logger.debug(
                     "Connection finalization aborted: state changed during notification registration"
                 )
@@ -1936,7 +1421,7 @@ class ConnectionOrchestrator:
                     CONNECTION_ERROR_CLIENT_DISCONNECTED_DURING_FINALIZATION
                 )
 
-            if not self._state_transition_to(ConnectionState.CONNECTED):
+            if not self.state_manager._transition_to(ConnectionState.CONNECTED):
                 raise self.interface.BLEError(
                     CONNECTION_ERROR_STATE_TRANSITION_INVALIDATED
                 )
@@ -1950,7 +1435,14 @@ class ConnectionOrchestrator:
             )
             on_connected_func()
             if prior_ever_connected:
-                self._thread_set_event(RECONNECTED_EVENT)
+                try:
+                    self.thread_coordinator._set_event(RECONNECTED_EVENT)
+                except Exception:  # noqa: BLE001 - reconnect signaling is best effort
+                    logger.debug(
+                        "Failed to signal thread event %s.",
+                        RECONNECTED_EVENT,
+                        exc_info=True,
+                    )
             normalized_device_address = sanitize_address(device_address)
             logger.info(
                 "Connection successful to %s",
@@ -1968,27 +1460,27 @@ class ConnectionOrchestrator:
         error_context : str
             Context string used in log messages to identify the failure context.
         """
-        if not self._state_transition_to(ConnectionState.ERROR):
+        if not self.state_manager._transition_to(ConnectionState.ERROR):
             logger.warning(
                 "Failed state transition to %s during %s (current=%s)",
                 ConnectionState.ERROR.value,
                 error_context,
-                self._state_current_state().value,
+                self.state_manager._current_state.value,
             )
-        if not self._state_transition_to(ConnectionState.DISCONNECTED):
+        if not self.state_manager._transition_to(ConnectionState.DISCONNECTED):
             logger.warning(
                 "Failed state transition to %s during %s (current=%s); forcing reset",
                 ConnectionState.DISCONNECTED.value,
                 error_context,
-                self._state_current_state().value,
+                self.state_manager._current_state.value,
             )
-            self._state_reset_to_disconnected()
+            self.state_manager._reset_to_disconnected()
 
     def _raise_if_interface_closing(self) -> None:
         """Abort connection work when shutdown is already in progress."""
         _check_cancelled()
         with self.state_lock:
-            is_closing = self._state_is_closing()
+            is_closing = self.state_manager._is_closing
         raw_closed = getattr(self.interface, "_closed", False)
         is_closed = raw_closed is True
         if is_closing or is_closed:
@@ -2046,7 +1538,7 @@ class ConnectionOrchestrator:
         Exception
             If any other error occurs during the connection process.
         """
-        self._validator_validate_connection_request()
+        self.validator._validate_connection_request()
         self._raise_if_interface_closing()
 
         target_address, normalized_target, explicit_address = (
@@ -2063,7 +1555,7 @@ class ConnectionOrchestrator:
         )
 
         with self.state_lock:
-            if not self._state_transition_to(ConnectionState.CONNECTING):
+            if not self.state_manager._transition_to(ConnectionState.CONNECTING):
                 raise self.interface.BLEError(BLECLIENT_ERROR_ALREADY_CONNECTED)
         client: BLEClient | None = None
         skip_discovery_scan = False
@@ -2119,17 +1611,17 @@ class ConnectionOrchestrator:
             return client
         except ConnectionCancelledError:
             if client:
-                self._client_manager_safe_close_client(client)
+                self.client_manager._safe_close_client(client)
             self._transition_failure_to_disconnected("Connection cancelled")
             raise
         except BLEConnectionTimeoutError:
             if client:
-                self._client_manager_safe_close_client(client)
+                self.client_manager._safe_close_client(client)
             self._transition_failure_to_disconnected("Timeout during connect")
             raise
         except TimeoutError as timeout_err:
             if client:
-                self._client_manager_safe_close_client(client)
+                self.client_manager._safe_close_client(client)
             self._transition_failure_to_disconnected("Timeout during connect")
             raise BLEConnectionTimeoutError.from_exception(
                 timeout_err,
@@ -2139,7 +1631,7 @@ class ConnectionOrchestrator:
             ) from timeout_err
         except BleakDBusError:
             if client:
-                self._client_manager_safe_close_client(client)
+                self.client_manager._safe_close_client(client)
             self._transition_failure_to_disconnected("BleakDBusError during connect")
             raise
         except (SystemExit, KeyboardInterrupt):  # pylint: disable=W0706
@@ -2150,76 +1642,13 @@ class ConnectionOrchestrator:
             )
             # Clean up client before re-raising to avoid resource leak
             if client:
-                self._client_manager_safe_close_client(client)
+                self.client_manager._safe_close_client(client)
             raise
         except Exception:
             logger.warning(
                 "Failed to connect, closing BLEClient thread.", exc_info=True
             )
             if client:
-                self._client_manager_safe_close_client(client)
+                self.client_manager._safe_close_client(client)
             self._transition_failure_to_disconnected("unexpected connect failure")
             raise
-
-    def establish_connection(
-        self,
-        address: str | None,
-        current_address: str | None,
-        register_notifications_func: Callable[[BLEClient], None],
-        on_connected_func: Callable[[], None],
-        on_disconnect_func: Callable[["BleakRootClient"], None],
-        *,
-        pair_on_connect: bool = False,
-        connect_timeout: float | None = None,
-        emit_connected_side_effects: bool = True,
-    ) -> BLEClient:
-        # Internal adapter alias for collaborator migration; delegates to _establish_connection.
-        """Establish a BLE connection through the public compatibility surface.
-
-        Parameters
-        ----------
-        address : str | None
-            Requested target address or identifier.
-        current_address : str | None
-            Currently bound interface address, if any.
-        register_notifications_func : Callable[[BLEClient], None]
-            Callback used to register post-connect notifications.
-        on_connected_func : Callable[[], None]
-            Callback executed after successful connection finalization.
-        on_disconnect_func : Callable[[BleakRootClient], None]
-            Callback invoked when the underlying Bleak client disconnects.
-        pair_on_connect : bool
-            Whether pairing should be requested during connect.
-        connect_timeout : float | None
-            Optional connect timeout in seconds.
-        emit_connected_side_effects : bool
-            Whether connected side effects should be emitted during finalization.
-
-        Returns
-        -------
-        BLEClient
-            Connected client returned by the orchestrator flow.
-
-        Raises
-        ------
-        BLEError
-            Propagated from connection validation and connect/finalization
-            failures.
-        AttributeError
-            If a required compatibility collaborator hook is unavailable.
-
-        See Also
-        --------
-        _establish_connection
-            Internal connection orchestration implementation.
-        """
-        return self._establish_connection(
-            address=address,
-            current_address=current_address,
-            register_notifications_func=register_notifications_func,
-            on_connected_func=on_connected_func,
-            on_disconnect_func=on_disconnect_func,
-            pair_on_connect=pair_on_connect,
-            connect_timeout=connect_timeout,
-            emit_connected_side_effects=emit_connected_side_effects,
-        )

@@ -517,7 +517,7 @@ def test_ble_interface_pair_uses_temporary_client_when_disconnected(
     monkeypatch.setattr(
         iface._client_manager,
         "_safe_close_client",
-        lambda client: cleanup_calls.append(client),
+        lambda client, **_kwargs: cleanup_calls.append(client),
     )
 
     iface.pair("mesh-node", confirm=True, await_timeout=7.0)
@@ -566,7 +566,7 @@ def test_ble_interface_close_waits_for_temporary_pair_operation(
     monkeypatch.setattr(
         iface._client_manager,
         "_safe_close_client",
-        lambda client: cleanup_calls.append(client),
+        lambda client, **_kwargs: cleanup_calls.append(client),
     )
     management_wait_entered = _capture_management_wait_event(monkeypatch, iface)
 
@@ -648,7 +648,7 @@ def test_ble_interface_unpair_uses_temporary_client_when_disconnected(
     monkeypatch.setattr(
         iface._client_manager,
         "_safe_close_client",
-        lambda client: cleanup_calls.append(client),
+        lambda client, **_kwargs: cleanup_calls.append(client),
     )
 
     iface.unpair("mesh-node", await_timeout=7.0)
