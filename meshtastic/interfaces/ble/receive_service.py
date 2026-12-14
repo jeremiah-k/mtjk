@@ -14,7 +14,6 @@ from meshtastic.interfaces.ble.client import BLEClient
 from meshtastic.interfaces.ble.compat_adapter import (
     _get_declared_callable,
     _get_declared_member,
-    _iter_declared_members,
     _load_runtime_module,
 )
 from meshtastic.interfaces.ble.constants import (
@@ -143,8 +142,6 @@ class BLEReceiveRecoveryController:
                     "BLE lifecycle controller probe failed",
                 )
                 return None
-            if controller is None:
-                return None
             return controller
         return None
 
@@ -173,54 +170,24 @@ class BLEReceiveRecoveryController:
                     )
         return self._session.ever_connected is True
 
-    @staticmethod
-    def _normalize_bool_probe(raw_value: object) -> bool:
-        """Normalize a bool-like compatibility probe."""
-        if callable(raw_value):
-            try:
-                result = raw_value()
-                return result if isinstance(result, bool) else False
-            except Exception:  # noqa: BLE001 - compatibility probe falls back
-                _log_ble_failure(
-                    _BLEFailureDisposition.COMPATIBILITY_FALLBACK,
-                    "BLE boolean compatibility probe failed",
-                )
-                return False
-        if isinstance(raw_value, bool):
-            return raw_value
-        return False
+    def _probe_state_flag(self, name: str) -> bool:
+        """Read one declared state flag without holding the session lock."""
+        try:
+            state_manager = _get_declared_member(self._iface, "_state_manager")
+            member = _get_declared_member(state_manager, name)
+            result = member() if callable(member) else member
+        except Exception:  # noqa: BLE001 - state probes must remain best effort
+            _log_ble_failure(
+                _BLEFailureDisposition.COMPATIBILITY_FALLBACK,
+                "Error probing state manager %s",
+                name,
+            )
+            return False
+        return result is True
 
     def _probe_connection_closing_compat(self) -> bool:
-        """Return best-effort compatibility closing state without holding session lock."""
-        iface = self._iface
-        state_manager = _get_declared_member(iface, "_state_manager")
-        state_is_closing: bool | None = None
-        if state_manager is None:
-            raw_is_closing = _get_declared_member(
-                iface, "_is_connection_closing", False
-            )
-            state_is_closing = self._normalize_bool_probe(raw_is_closing)
-        else:
-            raw_is_closing = _get_declared_member(state_manager, "is_closing")
-            if callable(raw_is_closing):
-                try:
-                    result = raw_is_closing()
-                    if isinstance(result, bool):
-                        state_is_closing = result
-                except (
-                    Exception
-                ):  # noqa: BLE001 - closing probe must remain best effort
-                    _log_ble_failure(
-                        _BLEFailureDisposition.COMPATIBILITY_FALLBACK,
-                        "State manager is_closing() probe failed",
-                    )
-                    state_is_closing = None
-            elif isinstance(raw_is_closing, bool):
-                state_is_closing = raw_is_closing
-            if state_is_closing is None:
-                legacy_is_closing = _get_declared_member(state_manager, "_is_closing")
-                state_is_closing = self._normalize_bool_probe(legacy_is_closing)
-        return bool(state_is_closing)
+        """Return best-effort closing state without holding the session lock."""
+        return self._probe_state_flag("_is_closing")
 
     def _is_connection_closing_locked(self, *, compatibility_is_closing: bool) -> bool:
         """Combine a compatibility snapshot with session-owned closing state."""
@@ -633,26 +600,7 @@ class BLEReceiveRecoveryController:
     def _snapshot_client_state(self) -> tuple[BLEClient | None, bool, bool, bool]:
         """Snapshot client and gating flags needed by the read loop."""
         iface = self._iface
-        state_manager = _get_declared_member(iface, "_state_manager")
-        is_connecting = False
-        for member_name, candidate in _iter_declared_members(
-            state_manager, "is_connecting", "_is_connecting"
-        ):
-            if callable(candidate):
-                try:
-                    connecting_result = candidate()
-                except Exception:  # noqa: BLE001 - snapshot probe stays best effort
-                    _log_ble_failure(
-                        _BLEFailureDisposition.COMPATIBILITY_FALLBACK,
-                        "Error probing state manager %s()",
-                        member_name,
-                    )
-                    continue
-            else:
-                connecting_result = candidate
-            if isinstance(connecting_result, bool):
-                is_connecting = connecting_result
-                break
+        is_connecting = self._probe_state_flag("_is_connecting")
         compatibility_is_closing = self._probe_connection_closing_compat()
         with self._session.lock:
             client = iface.client

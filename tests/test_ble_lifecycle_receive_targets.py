@@ -190,16 +190,15 @@ def test_lifecycle_error_handler_cleanup_and_execute_branches(
         iface.close()
 
 
-def test_lifecycle_thread_dispatch_helpers_cover_legacy_and_missing(
+def test_lifecycle_thread_dispatch_helpers_cover_declared_and_missing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Lifecycle thread dispatch helpers should exercise public/legacy/missing paths."""
+    """Lifecycle thread dispatch helpers should exercise declared/missing paths."""
     iface = _make_iface(monkeypatch)
     try:
         created_thread = SimpleNamespace(name="created-thread")
         iface.thread_coordinator = SimpleNamespace(
-            create_thread=lambda **_kwargs: created_thread,
-            _create_thread=None,
+            _create_thread=lambda **_kwargs: created_thread,
         )
         assert _LifecycleThreadAccess(iface).create_thread(
             target=lambda: None,
@@ -691,11 +690,7 @@ def test_lifecycle_finalize_and_cleanup_thread_paths(
     iface = _make_iface(monkeypatch)
     try:
         iface.thread_coordinator = SimpleNamespace(
-            cleanup=lambda: (_ for _ in ()).throw(RuntimeError("cleanup"))
-        )
-        BLEShutdownLifecycleCoordinator(iface)._cleanup_thread_coordinator()
-        iface.thread_coordinator = SimpleNamespace(
-            _cleanup=lambda: (_ for _ in ()).throw(RuntimeError("legacy-cleanup"))
+            _cleanup=lambda: (_ for _ in ()).throw(RuntimeError("cleanup"))
         )
         BLEShutdownLifecycleCoordinator(iface)._cleanup_thread_coordinator()
         iface.thread_coordinator = SimpleNamespace()
@@ -836,10 +831,10 @@ def test_lifecycle_shutdown_and_finalize_close_paths(
         unsubscribe_calls: list[str] = []
         cleanup_calls: list[str] = []
         iface._notification_manager = SimpleNamespace(
-            unsubscribe_all=lambda *_args, **_kwargs: unsubscribe_calls.append(
+            _unsubscribe_all=lambda *_args, **_kwargs: unsubscribe_calls.append(
                 "unsubscribe"
             ),
-            cleanup_all=lambda: cleanup_calls.append("cleanup"),
+            _cleanup_all=lambda: cleanup_calls.append("cleanup"),
         )
         iface._management_target_gate = lambda _address: contextlib.nullcontext()
         iface._disconnect_and_close_client = lambda _client: None
@@ -1279,8 +1274,8 @@ def test_receive_controller_has_ever_connected_session_fallback(
         iface.close()
 
 
-def test_receive_controller_is_connection_closing_fallback_branches() -> None:
-    """Receive controller should cover state-manager and legacy closing fallbacks."""
+def test_receive_controller_closing_degrades_false_without_state_manager() -> None:
+    """Closing probe should degrade to False without a declared state manager."""
     receive_service_mod = importlib.import_module(
         "meshtastic.interfaces.ble.receive_service"
     )
@@ -1288,52 +1283,11 @@ def test_receive_controller_is_connection_closing_fallback_branches() -> None:
         _state_lock=threading.RLock(),
         _state_manager=None,
         _closed=False,
-        _is_connection_closing=MagicMock(),
         _get_lifecycle_controller=lambda: None,
     )
     fallback_controller = receive_service_mod.BLEReceiveRecoveryController(
         fallback_iface
     )
-    assert fallback_controller._is_connection_closing() is False
-
-    fallback_iface._is_connection_closing = lambda: True
-    assert fallback_controller._is_connection_closing() is True
-
-    state_manager = SimpleNamespace()
-    fallback_iface._state_manager = state_manager
-
-    state_manager.is_closing = MagicMock()
-    assert fallback_controller._is_connection_closing() is False
-
-    state_manager.is_closing = lambda: True
-    assert fallback_controller._is_connection_closing() is True
-
-    def _raise_is_closing() -> bool:
-        raise RuntimeError("closing probe failed")
-
-    state_manager.is_closing = _raise_is_closing
-    assert fallback_controller._is_connection_closing() is False
-
-    state_manager.is_closing = True
-    assert fallback_controller._is_connection_closing() is True
-
-    state_manager.is_closing = "invalid"
-    state_manager._is_closing = MagicMock()
-    assert fallback_controller._is_connection_closing() is False
-
-    state_manager._is_closing = lambda: True
-    assert fallback_controller._is_connection_closing() is True
-
-    def _raise_legacy_is_closing() -> bool:
-        raise RuntimeError("legacy closing probe failed")
-
-    state_manager._is_closing = _raise_legacy_is_closing
-    assert fallback_controller._is_connection_closing() is False
-
-    state_manager._is_closing = True
-    assert fallback_controller._is_connection_closing() is True
-
-    state_manager._is_closing = object()
     assert fallback_controller._is_connection_closing() is False
 
 
@@ -1519,10 +1473,7 @@ def test_receive_service_branch_targets_disconnect_and_wait_paths(
         ) == (True, False)
         assert cleared
 
-        iface._state_manager = SimpleNamespace(
-            is_connecting=None,
-            _is_connecting=True,
-        )
+        iface._state_manager = SimpleNamespace(_is_connecting=lambda: True)
         client, is_connecting, publish_pending, is_closing = (
             iface._get_receive_recovery_controller()._snapshot_client_state()
         )
@@ -1899,11 +1850,11 @@ def test_lifecycle_remaining_thread_and_disconnect_target_branches(
         clear_calls: list[str] = []
         wake_calls: list[str] = []
         iface.thread_coordinator = SimpleNamespace(
-            start_thread=lambda thread: start_calls.append(thread),
-            join_thread=lambda _thread, timeout=None: join_calls.append(timeout),
-            set_event=lambda name: set_calls.append(name),
-            clear_events=lambda *names: clear_calls.extend(names),
-            wake_waiting_threads=lambda *names: wake_calls.extend(names),
+            _start_thread=lambda thread: start_calls.append(thread),
+            _join_thread=lambda _thread, timeout=None: join_calls.append(timeout),
+            _set_event=lambda name: set_calls.append(name),
+            _clear_events=lambda *names: clear_calls.extend(names),
+            _wake_waiting_threads=lambda *names: wake_calls.extend(names),
         )
         thread_marker = SimpleNamespace(name="thread-marker")
         _LifecycleThreadAccess(iface).start_thread(thread_marker)
@@ -1919,11 +1870,12 @@ def test_lifecycle_remaining_thread_and_disconnect_target_branches(
 
         fallback_set_calls: list[str] = []
         iface.thread_coordinator = SimpleNamespace(
-            wake_waiting_threads=lambda *_names: (_ for _ in ()).throw(
+            _wake_waiting_threads=lambda *_names: (_ for _ in ()).throw(
                 RuntimeError("wake failed")
             ),
-            set_event=lambda name: fallback_set_calls.append(name),
+            _set_event=lambda name: fallback_set_calls.append(name),
         )
+
         _LifecycleThreadAccess(iface).wake_waiting_threads("wake-a", "wake-b")
         assert fallback_set_calls == ["wake-a", "wake-b"]
 
@@ -2230,17 +2182,6 @@ def test_receive_service_remaining_coordinator_and_snapshot_branches(
         )
         assert single_clear_calls == ["single-event"]
 
-        iface._state_manager = SimpleNamespace(is_connecting=lambda: True)
-        assert (
-            iface._get_receive_recovery_controller()._snapshot_client_state()[1] is True
-        )
-        iface._state_manager = SimpleNamespace(
-            is_connecting=lambda: (_ for _ in ()).throw(RuntimeError("boom"))
-        )
-        assert (
-            iface._get_receive_recovery_controller()._snapshot_client_state()[1]
-            is False
-        )
         iface._state_manager = SimpleNamespace(_is_connecting=lambda: True)
         assert (
             iface._get_receive_recovery_controller()._snapshot_client_state()[1] is True
@@ -3020,7 +2961,7 @@ def test_shutdown_cleanup_thread_skips_stage_when_start_fails_with_timeout(
     cleanup_calls: list[str] = []
 
     iface.thread_coordinator = SimpleNamespace(
-        cleanup=lambda: cleanup_calls.append("cleanup")
+        _cleanup=lambda: cleanup_calls.append("cleanup")
     )
 
     original_thread = threading.Thread
@@ -3089,7 +3030,7 @@ def test_shutdown_cleanup_thread_not_duplicated_when_previous_alive(
     """A stuck bounded cleanup thread should suppress later cleanup spawns."""
     iface = _make_iface(monkeypatch)
     coordinator = BLEShutdownLifecycleCoordinator(iface)
-    iface.thread_coordinator = SimpleNamespace(cleanup=lambda: None)
+    iface.thread_coordinator = SimpleNamespace(_cleanup=lambda: None)
     started_threads: list[object] = []
 
     class _AliveThread:
@@ -3173,7 +3114,7 @@ def test_shutdown_bounded_thread_references_clear_after_completion(
     """Bounded cleanup and mesh-close thread references should clear on completion."""
     iface = _make_iface(monkeypatch)
     coordinator = BLEShutdownLifecycleCoordinator(iface)
-    iface.thread_coordinator = SimpleNamespace(cleanup=lambda: None)
+    iface.thread_coordinator = SimpleNamespace(_cleanup=lambda: None)
     monkeypatch.setattr(
         "meshtastic.interfaces.ble.lifecycle_shutdown_runtime.MeshInterface.close",
         lambda _iface: None,

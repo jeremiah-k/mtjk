@@ -788,11 +788,6 @@ def test_discovery_manager_prefers_configured_underscore_discover_when_public_mi
     assert devices == [filtered_device]
     client._discover.assert_called_once()
 
-    client._discover.reset_mock()
-    devices = manager.discover_devices(address=None)
-    assert devices == [filtered_device]
-    client._discover.assert_called_once()
-
 
 def test_discovery_manager_ignores_synthesized_await_bridge() -> None:
     """Declared legacy await bridges should beat synthesized preferred members."""

@@ -1,6 +1,6 @@
 """Tests for BLE shutdown lifecycle runtime behavior.
 
-Covers unsubscribe_all legacy fallback, bounded-thread TOCTOU fixes,
+Covers _unsubscribe_all timeout degradation, bounded-thread TOCTOU fixes,
 and shutdown client teardown paths.
 """
 
@@ -59,11 +59,13 @@ class _ImmediateThread:
         pass
 
 
-class TestShutdownClientUnsubscribeFallback:
-    """Test legacy unsubscribe_all fallback in _shutdown_client."""
+class TestShutdownClientUnsubscribeTimeout:
+    """Test _unsubscribe_all timeout degradation in _shutdown_client."""
 
-    def test_legacy_unsubscribe_all_with_finite_timeout_is_skipped(self) -> None:
-        """When timeout is finite, do not retry legacy unsubscribe inline."""
+    def test_unsubscribe_all_rejecting_timeout_is_skipped_under_finite_budget(
+        self,
+    ) -> None:
+        """With a finite close budget, skip _unsubscribe_all instead of retrying."""
         iface = MagicMock()
         iface.client = None
         iface._management_inflight = 0
@@ -78,12 +80,11 @@ class TestShutdownClientUnsubscribeFallback:
 
         called_with: list[tuple[Any, ...]] = []
 
-        def legacy_unsubscribe(client: Any) -> None:
+        def unsubscribing(client: Any) -> None:
             called_with.append((client,))
 
         notification_manager = MagicMock()
-        notification_manager._unsubscribe_all = None
-        notification_manager.unsubscribe_all = legacy_unsubscribe
+        notification_manager._unsubscribe_all = unsubscribing
         iface._notification_manager = notification_manager
 
         with patch.object(
@@ -99,8 +100,10 @@ class TestShutdownClientUnsubscribeFallback:
 
         assert called_with == []
 
-    def test_legacy_unsubscribe_all_without_timeout_is_called(self) -> None:
-        """When no timeout is active, retry legacy unsubscribe without it."""
+    def test_unsubscribe_all_rejecting_timeout_is_retried_without_timeout(
+        self,
+    ) -> None:
+        """Without an active budget, retry _unsubscribe_all without the argument."""
         iface = MagicMock()
         iface.client = None
         iface._management_inflight = 0
@@ -115,12 +118,11 @@ class TestShutdownClientUnsubscribeFallback:
 
         called_with: list[tuple[Any, ...]] = []
 
-        def legacy_unsubscribe(client: Any) -> None:
+        def unsubscribing(client: Any) -> None:
             called_with.append((client,))
 
         notification_manager = MagicMock()
-        notification_manager._unsubscribe_all = None
-        notification_manager.unsubscribe_all = legacy_unsubscribe
+        notification_manager._unsubscribe_all = unsubscribing
         iface._notification_manager = notification_manager
 
         with patch.object(
@@ -139,7 +141,7 @@ class TestShutdownClientUnsubscribeFallback:
         assert len(called_with[0]) == 1
 
     def test_unsubscribe_all_unrelated_typeerror_propagates(self) -> None:
-        """Unrelated TypeError from unsubscribe_all should propagate through safe-cleanup."""
+        """Unrelated TypeError from _unsubscribe_all should propagate through safe-cleanup."""
         iface = MagicMock()
         iface.client = None
         iface._management_inflight = 0
@@ -156,8 +158,7 @@ class TestShutdownClientUnsubscribeFallback:
             raise TypeError("unexpected type problem")
 
         notification_manager = MagicMock()
-        notification_manager._unsubscribe_all = None
-        notification_manager.unsubscribe_all = bad_unsubscribe
+        notification_manager._unsubscribe_all = bad_unsubscribe
         iface._notification_manager = notification_manager
 
         with patch.object(
@@ -189,7 +190,7 @@ class TestBoundedThreadTOCTOU:
         def slow_cleanup() -> None:
             blocker.wait()
 
-        iface.thread_coordinator = SimpleNamespace(cleanup=slow_cleanup)
+        iface.thread_coordinator = SimpleNamespace(_cleanup=slow_cleanup)
 
         coordinator = BLEShutdownLifecycleCoordinator(iface)
         started_threads: list[threading.Thread] = []
@@ -228,7 +229,7 @@ class TestBoundedThreadTOCTOU:
         def real_cleanup() -> None:
             pass
 
-        iface.thread_coordinator = SimpleNamespace(cleanup=real_cleanup)
+        iface.thread_coordinator = SimpleNamespace(_cleanup=real_cleanup)
 
         coordinator = BLEShutdownLifecycleCoordinator(iface)
 
@@ -252,7 +253,7 @@ class TestBoundedThreadTOCTOU:
         def real_cleanup() -> None:
             pass
 
-        iface.thread_coordinator = SimpleNamespace(cleanup=real_cleanup)
+        iface.thread_coordinator = SimpleNamespace(_cleanup=real_cleanup)
 
         coordinator = BLEShutdownLifecycleCoordinator(iface)
 

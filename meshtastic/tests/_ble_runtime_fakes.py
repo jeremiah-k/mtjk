@@ -100,7 +100,7 @@ class _FakeThread:
 
 
 class _FakeThreadCoordinator:
-    """Thread-coordinator fake implementing current lifecycle hooks explicitly."""
+    """Thread-coordinator fake implementing declared lifecycle hooks explicitly."""
 
     def __init__(self) -> None:
         self.created: list[tuple[str, bool, _FakeThread]] = []
@@ -111,7 +111,7 @@ class _FakeThreadCoordinator:
         self.wake_calls = 0
         self.wake_events: list[tuple[str, ...]] = []
 
-    def create_thread(
+    def _create_thread(
         self,
         *,
         target: Callable[..., object],
@@ -126,29 +126,29 @@ class _FakeThreadCoordinator:
         self.created.append((name, daemon, thread))
         return thread
 
-    def start_thread(self, thread: object) -> None:
+    def _start_thread(self, thread: object) -> None:
         """Record and start a thread-like object when possible."""
         self.started.append(thread)
         start = getattr(thread, "start", None)
         if callable(start):
             start()
 
-    def join_thread(self, thread: object, *, timeout: float | None = None) -> None:
+    def _join_thread(self, thread: object, *, timeout: float | None = None) -> None:
         """Record and join a thread-like object when possible."""
         self.joined.append((thread, timeout))
         join = getattr(thread, "join", None)
         if callable(join):
             join(timeout=timeout)
 
-    def set_event(self, event_name: str) -> None:
+    def _set_event(self, event_name: str) -> None:
         """Record an event set operation."""
         self.events.append(event_name)
 
-    def clear_events(self, *event_names: str) -> None:
+    def _clear_events(self, *event_names: str) -> None:
         """Record an event clear operation."""
         self.cleared_events.append(tuple(event_names))
 
-    def wake_waiting_threads(self, *event_names: str) -> None:
+    def _wake_waiting_threads(self, *event_names: str) -> None:
         """Record a wake request and its requested event names."""
         self.wake_calls += 1
         self.wake_events.append(tuple(event_names))

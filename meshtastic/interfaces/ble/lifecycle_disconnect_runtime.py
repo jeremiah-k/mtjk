@@ -7,8 +7,8 @@ from typing import TYPE_CHECKING, cast
 from bleak import BleakClient as BleakRootClient
 
 from meshtastic.interfaces.ble.compat_adapter import (
+    _get_declared_callable,
     _get_declared_member,
-    _resolve_declared_callable,
 )
 from meshtastic.interfaces.ble.constants import (
     READ_TRIGGER_EVENT,
@@ -113,8 +113,8 @@ class BLEDisconnectLifecycleCoordinator:
                 return
             iface._shutdown_event.clear()
         reconnect_scheduler = _get_declared_member(iface, "_reconnect_scheduler")
-        schedule_reconnect = _resolve_declared_callable(
-            reconnect_scheduler, "schedule_reconnect", "_schedule_reconnect"
+        schedule_reconnect = _get_declared_callable(
+            reconnect_scheduler, "_schedule_reconnect"
         )
         if schedule_reconnect is None:
             raise AttributeError(RECONNECT_SCHEDULER_MISSING_MSG)
@@ -135,7 +135,7 @@ class BLEDisconnectLifecycleCoordinator:
         timeout : float | None, optional
             Optional maximum seconds to wait for client disconnect/close.
         """
-        closer = self._client_closer or _resolve_declared_callable(
+        closer = self._client_closer or _get_declared_callable(
             self._iface,
             "_client_manager_safe_close_client",
         )

@@ -104,7 +104,7 @@ def test_retry_policy_get_delay_rejects_invalid_numeric_outputs(
     """Retry delay helper should clamp invalid bool/non-finite/negative/non-numeric results to 0.0."""
 
     class InvalidDelayPolicy:
-        def get_delay(self, _attempt: int) -> object:
+        def _get_delay(self, _attempt: int) -> object:
             return invalid_delay
 
     assert BLEInterface._retry_policy_get_delay(InvalidDelayPolicy(), attempt=0) == 0.0

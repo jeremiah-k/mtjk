@@ -5,8 +5,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
 from meshtastic.interfaces.ble.compat_adapter import (
+    _get_declared_callable,
     _get_declared_member,
-    _iter_declared_callables,
     _resolve_declared_callable,
 )
 from meshtastic.interfaces.ble.constants import logger
@@ -25,14 +25,11 @@ if TYPE_CHECKING:
     from meshtastic.interfaces.ble.client import BLEClient
     from meshtastic.interfaces.ble.interface import BLEInterface
 
-THREAD_COORDINATOR_MISSING_FMT = "Thread coordinator is missing %s/%s"
+THREAD_COORDINATOR_MISSING_FMT = "Thread coordinator is missing %s"
 THREAD_COORDINATOR_MISSING_WAKE_MSG = (
-    "Thread coordinator is missing "
-    "wake_waiting_threads/_wake_waiting_threads/set_event/_set_event"
+    "Thread coordinator is missing _wake_waiting_threads/_set_event"
 )
-RECONNECT_SCHEDULER_MISSING_MSG = (
-    "Reconnect scheduler is missing schedule_reconnect/_schedule_reconnect"
-)
+RECONNECT_SCHEDULER_MISSING_MSG = "Reconnect scheduler is missing _schedule_reconnect"
 CLIENT_MISSING_CONNECTED_MSG = (
     "BLE client is missing isConnected/is_connected/_is_connected members"
 )
@@ -156,8 +153,8 @@ class _LifecycleThreadAccess:
     """Thread/event compatibility access owned by lifecycle collaborators.
 
     Critical operations (thread creation/start) propagate collaborator failures.
-    Shutdown/recovery operations are best effort and fall through from current
-    to legacy hook names before logging a missing-hook message.
+    Shutdown/recovery operations are best effort: they tolerate a missing
+    coordinator or hook and log a missing-hook message instead of raising.
     """
 
     def __init__(self, iface: "BLEInterface | object") -> None:
@@ -168,43 +165,37 @@ class _LifecycleThreadAccess:
         """Return the explicitly declared thread coordinator when available."""
         return _get_declared_member(self._iface, "thread_coordinator")
 
-    def _required_callable(
-        self, public_name: str, legacy_name: str
-    ) -> Callable[..., object]:
-        """Resolve a required current/legacy coordinator callable."""
+    def _required_callable(self, name: str) -> Callable[..., object]:
+        """Resolve a required declared coordinator callable."""
         coordinator = self._coordinator()
-        resolved = _resolve_declared_callable(coordinator, public_name, legacy_name)
+        resolved = _get_declared_callable(coordinator, name)
         if resolved is None:
-            raise AttributeError(
-                THREAD_COORDINATOR_MISSING_FMT % (public_name, legacy_name)
-            )
+            raise AttributeError(THREAD_COORDINATOR_MISSING_FMT % name)
         return cast(Callable[..., object], resolved)
 
     def _best_effort_call(
         self,
-        public_name: str,
-        legacy_name: str,
+        name: str,
         *args: object,
         **kwargs: object,
     ) -> bool:
-        """Try current/legacy coordinator hooks, logging and falling through."""
+        """Call a declared coordinator hook, tolerating absence and failure."""
         coordinator = self._coordinator()
         if coordinator is None:
             return False
-        for member_name, hook in _iter_declared_callables(
-            coordinator, public_name, legacy_name
-        ):
-            try:
-                hook(*args, **kwargs)
-            except Exception:  # noqa: BLE001 - non-critical lifecycle hook
-                _log_ble_failure(
-                    _BLEFailureDisposition.BEST_EFFORT,
-                    "Error in thread_coordinator.%s",
-                    member_name,
-                )
-                continue
-            return True
-        return False
+        hook = _get_declared_callable(coordinator, name)
+        if hook is None:
+            return False
+        try:
+            hook(*args, **kwargs)
+        except Exception:  # noqa: BLE001 - non-critical lifecycle hook
+            _log_ble_failure(
+                _BLEFailureDisposition.BEST_EFFORT,
+                "Error in thread_coordinator.%s",
+                name,
+            )
+            return False
+        return True
 
     def create_thread(
         self,
@@ -215,8 +206,8 @@ class _LifecycleThreadAccess:
         args: tuple[object, ...] = (),
         kwargs: dict[str, object] | None = None,
     ) -> ThreadLike:
-        """Create a thread through the current/legacy coordinator contract."""
-        create_thread = self._required_callable("create_thread", "_create_thread")
+        """Create a thread through the declared coordinator contract."""
+        create_thread = self._required_callable("_create_thread")
         return cast(
             ThreadLike,
             create_thread(
@@ -229,16 +220,14 @@ class _LifecycleThreadAccess:
         )
 
     def start_thread(self, thread: object) -> None:
-        """Start a thread through the current/legacy coordinator contract."""
-        self._required_callable("start_thread", "_start_thread")(thread)
+        """Start a thread through the declared coordinator contract."""
+        self._required_callable("_start_thread")(thread)
 
     def join_thread(self, thread: object, *, timeout: float | None) -> None:
-        """Join a thread through coordinator hooks with direct-thread fallback."""
-        if self._best_effort_call(
-            "join_thread", "_join_thread", thread, timeout=timeout
-        ):
+        """Join a thread through the coordinator hook with direct-thread fallback."""
+        if self._best_effort_call("_join_thread", thread, timeout=timeout):
             return
-        thread_join = _resolve_declared_callable(thread, "join")
+        thread_join = _get_declared_callable(thread, "join")
         if thread_join is not None:
             try:
                 thread_join(timeout=timeout)
@@ -249,51 +238,44 @@ class _LifecycleThreadAccess:
                     thread,
                 )
             return
-        logger.debug(THREAD_COORDINATOR_MISSING_FMT, "join_thread", "_join_thread")
+        logger.debug(THREAD_COORDINATOR_MISSING_FMT, "_join_thread")
 
     def set_event(self, event_name: str) -> None:
-        """Set a coordinator event using current/legacy hooks."""
-        if not self._best_effort_call("set_event", "_set_event", event_name):
-            logger.debug(THREAD_COORDINATOR_MISSING_FMT, "set_event", "_set_event")
+        """Set a coordinator event through its declared hook."""
+        if not self._best_effort_call("_set_event", event_name):
+            logger.debug(THREAD_COORDINATOR_MISSING_FMT, "_set_event")
 
     def clear_events(self, *event_names: str) -> None:
-        """Clear coordinator events using current/legacy hooks."""
-        if not self._best_effort_call("clear_events", "_clear_events", *event_names):
-            logger.debug(
-                THREAD_COORDINATOR_MISSING_FMT, "clear_events", "_clear_events"
-            )
+        """Clear coordinator events through their declared hook."""
+        if not self._best_effort_call("_clear_events", *event_names):
+            logger.debug(THREAD_COORDINATOR_MISSING_FMT, "_clear_events")
 
     def wake_waiting_threads(self, *event_names: str) -> None:
-        """Wake waiters with bulk hooks, then fall back to per-event hooks."""
+        """Wake waiters with the bulk hook, then fall back to per-event hooks."""
         coordinator = self._coordinator()
         if coordinator is None:
             logger.debug(THREAD_COORDINATOR_MISSING_WAKE_MSG)
             return
-        if self._best_effort_call(
-            "wake_waiting_threads", "_wake_waiting_threads", *event_names
-        ):
+        if self._best_effort_call("_wake_waiting_threads", *event_names):
             return
 
-        remaining = list(event_names)
-        for member_name, set_event in _iter_declared_callables(
-            coordinator, "set_event", "_set_event"
-        ):
-            failed: list[str] = []
-            for event_name in remaining:
-                try:
-                    set_event(event_name)
-                except Exception:  # noqa: BLE001 - non-critical wake stays best effort
-                    _log_ble_failure(
-                        _BLEFailureDisposition.BEST_EFFORT,
-                        "Error in thread_coordinator.%s fallback for %s",
-                        member_name,
-                        event_name,
-                    )
-                    failed.append(event_name)
-            if not failed:
-                return
-            remaining = failed
-        logger.debug(THREAD_COORDINATOR_MISSING_WAKE_MSG)
+        set_event = _get_declared_callable(coordinator, "_set_event")
+        if set_event is None:
+            logger.debug(THREAD_COORDINATOR_MISSING_WAKE_MSG)
+            return
+        per_event_failed = False
+        for event_name in event_names:
+            try:
+                set_event(event_name)
+            except Exception:  # noqa: BLE001 - non-critical wake stays best effort
+                _log_ble_failure(
+                    _BLEFailureDisposition.BEST_EFFORT,
+                    "Error in thread_coordinator._set_event fallback for %s",
+                    event_name,
+                )
+                per_event_failed = True
+        if per_event_failed:
+            logger.debug(THREAD_COORDINATOR_MISSING_WAKE_MSG)
 
 
 class _LifecycleErrorAccess:

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from bleak.exc import BleakDBusError, BleakDeviceNotFoundError, BleakError
 
-from meshtastic.interfaces.ble.compat_adapter import _resolve_declared_callable
+from meshtastic.interfaces.ble.compat_adapter import _get_declared_callable
 from meshtastic.interfaces.ble.constants import DBUS_ERROR_RECONNECT_DELAY, BLEConfig
 from meshtastic.interfaces.ble.coordination import ThreadCoordinator, ThreadLike
 from meshtastic.interfaces.ble.errors import BLEDBusTransportError
@@ -43,11 +43,11 @@ class ReconnectPolicyMissingMethodError(AttributeError):
 
 
 class ThreadCoordinatorMissingMethodError(AttributeError):
-    """Raised when required thread-coordinator methods are unavailable."""
+    """Raised when a required thread-coordinator method is unavailable."""
 
-    def __init__(self, methods: str) -> None:
-        """Initialize with the missing thread-coordinator method names."""
-        super().__init__(f"Thread coordinator is missing {methods}")
+    def __init__(self, method_name: str) -> None:
+        """Initialize with the missing thread-coordinator method name."""
+        super().__init__(f"Thread coordinator is missing {method_name}")
 
 
 class NextAttempt(NamedTuple):
@@ -96,19 +96,13 @@ class ReconnectScheduler:
         self._reconnect_worker = ReconnectWorker(interface, self._reconnect_policy)
         self._reconnect_thread: ThreadLike | None = None
 
-    def _resolve_thread_coordinator_hook(
-        self,
-        public_name: str,
-        legacy_name: str,
-    ) -> Callable[..., object]:
-        """Resolve a coordinator hook with public-first, underscore fallback.
+    def _resolve_thread_coordinator_hook(self, name: str) -> Callable[..., object]:
+        """Resolve a coordinator hook by its declared name.
 
         Parameters
         ----------
-        public_name : str
-            Public hook name to try first on ``thread_coordinator``.
-        legacy_name : str
-            Underscored fallback hook name to try when public hook is missing.
+        name : str
+            Hook name to resolve on ``thread_coordinator``.
 
         Returns
         -------
@@ -118,14 +112,12 @@ class ReconnectScheduler:
         Raises
         ------
         ThreadCoordinatorMissingMethodError
-            If neither hook is available and callable.
+            If the hook is not available and callable.
         """
-        hook = _resolve_declared_callable(
-            self.thread_coordinator, public_name, legacy_name
-        )
+        hook = _get_declared_callable(self.thread_coordinator, name)
         if hook is not None:
             return cast(Callable[..., object], hook)
-        raise ThreadCoordinatorMissingMethodError(f"{public_name}/{legacy_name}")
+        raise ThreadCoordinatorMissingMethodError(name)
 
     def _thread_create_thread(
         self,
@@ -136,7 +128,7 @@ class ReconnectScheduler:
         name: str,
         daemon: bool,
     ) -> ThreadLike:
-        """Create a thread via public coordinator API with underscore fallback.
+        """Create a thread via the coordinator's declared create hook.
 
         Parameters
         ----------
@@ -159,13 +151,11 @@ class ReconnectScheduler:
         Raises
         ------
         ThreadCoordinatorMissingMethodError
-            If neither create hook is available.
+            If the create hook is not available.
         Exception
             Any exception raised by the coordinator's create hook.
         """
-        create_thread = self._resolve_thread_coordinator_hook(
-            "create_thread", "_create_thread"
-        )
+        create_thread = self._resolve_thread_coordinator_hook("_create_thread")
         return cast(
             ThreadLike,
             create_thread(
@@ -178,7 +168,7 @@ class ReconnectScheduler:
         )
 
     def _thread_start_thread(self, thread: ThreadLike) -> None:
-        """Start a thread via public coordinator API with underscore fallback.
+        """Start a thread via the coordinator's declared start hook.
 
         Parameters
         ----------
@@ -192,13 +182,13 @@ class ReconnectScheduler:
         Raises
         ------
         ThreadCoordinatorMissingMethodError
-            If neither start hook is available.
+            If the start hook is not available.
         Exception
             Any exception raised by the coordinator's start hook.
         """
         start_thread = cast(
             Callable[[ThreadLike], None],
-            self._resolve_thread_coordinator_hook("start_thread", "_start_thread"),
+            self._resolve_thread_coordinator_hook("_start_thread"),
         )
         start_thread(thread)
 
@@ -329,9 +319,7 @@ class ReconnectWorker:
         Any
             The return value from the policy method.
         """
-        candidate_method = _resolve_declared_callable(
-            self.reconnect_policy, method_name
-        )
+        candidate_method = _get_declared_callable(self.reconnect_policy, method_name)
         if candidate_method is not None:
             return candidate_method(*args)
         raise ReconnectPolicyMissingMethodError(method_name)

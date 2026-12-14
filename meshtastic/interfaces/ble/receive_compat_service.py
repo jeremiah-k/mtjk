@@ -234,17 +234,17 @@ class BLEReceiveRecoveryService:
     def _coordinator_wait_for_event(
         coordinator: "ThreadCoordinator", event_name: str, timeout: float | None
     ) -> bool:
-        """Wait for a coordinator event using compatibility dispatch.
+        """Wait for a coordinator event through its declared wait hook.
 
         Parameters
         ----------
         coordinator : ThreadCoordinator
-            Coordinator instance exposing public or underscore wait helpers.
+            Coordinator instance exposing the ``_wait_for_event`` helper.
         event_name : str
             Event name to wait on.
         timeout : float | None
             Maximum wait time in seconds. ``None`` waits indefinitely when the
-            coordinator exposes ``wait_for_event``/``_wait_for_event``; when no
+            coordinator exposes ``_wait_for_event``; when no
             wait hook is available, fallback behavior sleeps briefly using
             ``_sleep(COORDINATOR_WAIT_FALLBACK_SLEEP_SEC)`` and returns.
 
@@ -265,12 +265,12 @@ class BLEReceiveRecoveryService:
     def _coordinator_check_and_clear_event(
         coordinator: "ThreadCoordinator", event_name: str
     ) -> bool:
-        """Check and clear a coordinator event using compatibility dispatch.
+        """Check and clear a coordinator event through its declared hook.
 
         Parameters
         ----------
         coordinator : ThreadCoordinator
-            Coordinator instance exposing public or underscore clear helpers.
+            Coordinator instance exposing the ``_check_and_clear_event`` helper.
         event_name : str
             Event name to check and clear.
 
@@ -289,12 +289,12 @@ class BLEReceiveRecoveryService:
     def _coordinator_clear_event(
         coordinator: "ThreadCoordinator", event_name: str
     ) -> None:
-        """Clear a coordinator event using compatibility dispatch.
+        """Clear a coordinator event through its declared clear hook.
 
         Parameters
         ----------
         coordinator : ThreadCoordinator
-            Coordinator instance exposing public or underscore clear helpers.
+            Coordinator instance exposing ``_clear_events`` or ``_clear_event``.
         event_name : str
             Event name to clear.
 

@@ -553,8 +553,8 @@ def test_reconnection_error_types_and_hook_resolution() -> None:
     assert "ReconnectPolicy missing method 'next_attempt'" in str(
         ReconnectPolicyMissingMethodError("next_attempt")
     )
-    assert "Thread coordinator is missing start_thread/_start_thread" in str(
-        ThreadCoordinatorMissingMethodError("start_thread/_start_thread")
+    assert "Thread coordinator is missing _start_thread" in str(
+        ThreadCoordinatorMissingMethodError("_start_thread")
     )
 
     scheduler = ReconnectScheduler(
@@ -563,10 +563,10 @@ def test_reconnection_error_types_and_hook_resolution() -> None:
         thread_coordinator=cast(
             Any,
             SimpleNamespace(
-                create_thread=lambda **_kwargs: SimpleNamespace(
+                _create_thread=lambda **_kwargs: SimpleNamespace(
                     ident=None, is_alive=lambda: False
                 ),
-                start_thread=lambda _thread: None,
+                _start_thread=lambda _thread: None,
             ),
         ),
         interface=cast(
@@ -576,12 +576,12 @@ def test_reconnection_error_types_and_hook_resolution() -> None:
             ),
         ),
     )
-    hook = scheduler._resolve_thread_coordinator_hook("create_thread", "_create_thread")
+    hook = scheduler._resolve_thread_coordinator_hook("_create_thread")
     assert callable(hook)
 
     scheduler.thread_coordinator = cast(Any, SimpleNamespace())
     with pytest.raises(ThreadCoordinatorMissingMethodError):
-        scheduler._resolve_thread_coordinator_hook("create_thread", "_create_thread")
+        scheduler._resolve_thread_coordinator_hook("_create_thread")
 
 
 def test_reconnection_schedule_thread_not_started_and_policy_missing_method() -> None:
@@ -592,10 +592,10 @@ def test_reconnection_schedule_thread_not_started_and_policy_missing_method() ->
         thread_coordinator=cast(
             Any,
             SimpleNamespace(
-                create_thread=lambda **_kwargs: SimpleNamespace(
+                _create_thread=lambda **_kwargs: SimpleNamespace(
                     ident=None, is_alive=lambda: False
                 ),
-                start_thread=lambda _thread: None,
+                _start_thread=lambda _thread: None,
             ),
         ),
         interface=cast(
@@ -1587,10 +1587,10 @@ def test_reconnect_scheduler_start_exception_and_management_trust_truncation(
         thread_coordinator=cast(
             Any,
             SimpleNamespace(
-                create_thread=lambda **_kwargs: SimpleNamespace(
+                _create_thread=lambda **_kwargs: SimpleNamespace(
                     ident=1, is_alive=lambda: True
                 ),
-                start_thread=lambda _thread: (_ for _ in ()).throw(
+                _start_thread=lambda _thread: (_ for _ in ()).throw(
                     RuntimeError("start failed")
                 ),
             ),
