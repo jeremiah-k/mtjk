@@ -285,15 +285,6 @@ def test_client_manager_safe_close_client_hook_and_wrapper_paths() -> None:
     assert event.is_set()
 
 
-def test_orchestrator_thread_set_event_missing_hook_is_noop(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Missing thread-event hooks should be skipped without raising."""
-    with _make_orchestrator(monkeypatch) as (_iface, orchestrator):
-        orchestrator.thread_coordinator = cast(Any, SimpleNamespace())
-        orchestrator._thread_set_event("reconnected_event")
-
-
 def test_connection_orchestrator_direct_and_retry_exception_paths(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -428,8 +419,8 @@ def test_connection_orchestrator_finalize_and_establish_error_paths(
         orchestrator.state_manager = cast(
             Any,
             SimpleNamespace(
-                current_state=ConnectionState.DISCONNECTED,
-                transition_to=lambda _state: False,
+                _current_state=ConnectionState.DISCONNECTED,
+                _transition_to=lambda _state: True,
             ),
         )
 
@@ -445,9 +436,6 @@ def test_connection_orchestrator_finalize_and_establish_error_paths(
         orchestrator._raise_if_interface_closing = lambda: None  # type: ignore[method-assign]
         orchestrator._prepare_connection_target = lambda **_kwargs: ("AA", "aa", True)  # type: ignore[method-assign]
         orchestrator._resolve_connection_timeouts = lambda **_kwargs: (1.0, 1.0)  # type: ignore[method-assign]
-        orchestrator._state_transition_to = cast(  # type: ignore[method-assign]
-            Any, lambda _state: True
-        )
         client = DummyClient()
         orchestrator._attempt_direct_connect = lambda **_kwargs: (None, False)  # type: ignore[method-assign]
         orchestrator._resolve_retry_target = lambda **_kwargs: ("AA", "AA", 1.0)  # type: ignore[method-assign]
@@ -653,39 +641,38 @@ def test_connection_validator_client_wrapper_and_manager_remaining_branches() ->
     manager_cleanup._safe_close_client(cast(BLEClient, runtime_hook_client))
 
 
-def test_orchestrator_dispatch_and_event_remaining_branches(
+def test_finalize_connection_swallows_reconnect_signal_failures(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Connection orchestrator dispatch helper should cover remaining guard branches."""
-    with _make_orchestrator(monkeypatch) as (_iface, orchestrator):
-        assert (
-            orchestrator._dispatch_public_or_underscore(
-                target=SimpleNamespace(),
-                public_name="public",
-                underscore_name="_legacy",
-                call_member=False,
-                default_if_missing="fallback",
-            )
-            == "fallback"
+    """A failing reconnect-signal hook must not fail connection finalization."""
+    with _make_orchestrator(monkeypatch) as (iface, orchestrator):
+        orchestrator.state_manager = cast(
+            Any,
+            SimpleNamespace(
+                _current_state=ConnectionState.CONNECTING,
+                _transition_to=lambda _state: True,
+            ),
         )
-
-        with pytest.raises(AttributeError):
-            orchestrator._dispatch_public_or_underscore(
-                target=SimpleNamespace(),
-                public_name="missing",
-                underscore_name="_missing",
-                call_member=False,
-            )
-
+        iface._ever_connected = True
         orchestrator.thread_coordinator = cast(
             Any,
             SimpleNamespace(
-                set_event=lambda _name: (_ for _ in ()).throw(
+                _set_event=lambda _name: (_ for _ in ()).throw(
                     RuntimeError("event failed")
                 )
             ),
         )
-        orchestrator._thread_set_event("evt")
+        connected_client = SimpleNamespace(isConnected=lambda: True)
+        on_connected = MagicMock()
+
+        orchestrator._finalize_connection(
+            cast(BLEClient, connected_client),
+            TEST_BLE_ADDRESS,
+            lambda _client: None,
+            on_connected,
+        )
+
+        on_connected.assert_called_once_with()
 
 
 def test_orchestrator_create_connect_direct_retry_remaining_branches(
@@ -1283,8 +1270,9 @@ def test_establish_connection_preserves_typed_timeout_without_rewrapping(
             True,
         )
         orchestrator._resolve_connection_timeouts = lambda **_kwargs: (1.5, 1.5)  # type: ignore[method-assign]
-        orchestrator._state_transition_to = cast(  # type: ignore[method-assign]
-            Any, lambda _state: True
+        orchestrator.state_manager = cast(
+            Any,
+            SimpleNamespace(_transition_to=lambda _state: True),
         )
         orchestrator._attempt_direct_connect = lambda **_kwargs: (_ for _ in ()).throw(  # type: ignore[method-assign]
             timeout_error
@@ -1315,17 +1303,25 @@ def test_orchestrator_finalize_and_establish_remaining_branches(
     with _make_orchestrator(monkeypatch) as (iface, orchestrator):
         connected_client = SimpleNamespace(isConnected=lambda: True)
 
-        state_values = iter([ConnectionState.CONNECTING, ConnectionState.DISCONNECTED])
-        orchestrator._state_current_state = lambda: next(state_values)  # type: ignore[method-assign]
+        state_manager = SimpleNamespace(_current_state=ConnectionState.CONNECTING)
+        orchestrator.state_manager = cast(Any, state_manager)
+
+        def _flip_to_disconnected(_client: object) -> None:
+            state_manager._current_state = ConnectionState.DISCONNECTED
+
         with pytest.raises(iface.BLEError):
             orchestrator._finalize_connection(
                 cast(BLEClient, connected_client),
                 TEST_BLE_ADDRESS,
-                lambda _client: None,
+                _flip_to_disconnected,
                 lambda: None,
             )
 
-        orchestrator._state_current_state = lambda: ConnectionState.CONNECTING  # type: ignore[method-assign]
+        orchestrator.state_manager = cast(
+            Any,
+            SimpleNamespace(_current_state=ConnectionState.CONNECTING),
+        )
+        disconnected_client = SimpleNamespace(isConnected=lambda: False)
         monkeypatch.setattr(
             ConnectionValidator,
             "_client_is_connected",
@@ -1333,7 +1329,7 @@ def test_orchestrator_finalize_and_establish_remaining_branches(
         )
         with pytest.raises(iface.BLEError):
             orchestrator._finalize_connection(
-                cast(BLEClient, connected_client),
+                cast(BLEClient, disconnected_client),
                 TEST_BLE_ADDRESS,
                 lambda _client: None,
                 lambda: None,
@@ -1344,8 +1340,12 @@ def test_orchestrator_finalize_and_establish_remaining_branches(
             "_client_is_connected",
             staticmethod(lambda _client: True),
         )
-        orchestrator._state_transition_to = cast(  # type: ignore[method-assign]
-            Any, lambda _state: False
+        orchestrator.state_manager = cast(
+            Any,
+            SimpleNamespace(
+                _current_state=ConnectionState.CONNECTING,
+                _transition_to=lambda _state: False,
+            ),
         )
         with pytest.raises(iface.BLEError):
             orchestrator._finalize_connection(
@@ -1361,8 +1361,9 @@ def test_orchestrator_finalize_and_establish_remaining_branches(
         orchestrator._raise_if_interface_closing = lambda: None  # type: ignore[method-assign]
         orchestrator._prepare_connection_target = lambda **_kwargs: ("AA", "aa", True)  # type: ignore[method-assign]
         orchestrator._resolve_connection_timeouts = lambda **_kwargs: (1.0, 1.0)  # type: ignore[method-assign]
-        orchestrator._state_transition_to = cast(  # type: ignore[method-assign]
-            Any, lambda _state: True
+        orchestrator.state_manager = cast(
+            Any,
+            SimpleNamespace(_transition_to=lambda _state: True),
         )
         orchestrator._attempt_direct_connect = lambda **_kwargs: (None, False)  # type: ignore[method-assign]
         orchestrator._resolve_retry_target = lambda **_kwargs: ("AA", "AA", 1.0)  # type: ignore[method-assign]

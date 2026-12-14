@@ -224,9 +224,6 @@ ERROR_DISCOVERY_MANAGER_MISSING_DISCOVER_DEVICES: str = (
 ERROR_STATE_MANAGER_MISSING_BOOL_IS_CONNECTED: str = (
     "State manager is missing is_connected/_is_connected boolean members"
 )
-ERROR_CONNECTION_ORCHESTRATOR_MISSING_ESTABLISH_CONNECTION: str = (
-    "Connection orchestrator is missing establish_connection/_establish_connection"
-)
 
 
 # The facade owns runtime collaborators; mutable session state itself lives in BLESessionState.
@@ -1980,9 +1977,7 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
         pair_on_connect: bool = False,
         connect_timeout: float | None = None,
     ) -> BLEClient:
-        # Transitional collaborator wrapper; see docs/compatibility.md
-        # (Non-Public and Boundary Rules).
-        """Establish a BLE connection through orchestrator compatibility dispatch.
+        """Establish a BLE connection through the connection orchestrator.
 
         Parameters
         ----------
@@ -2000,12 +1995,10 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
 
         Raises
         ------
-        AttributeError
-            If no supported orchestrator connect entrypoint is available.
         BLEError
             Propagated from orchestrator connection flow on failure.
         """
-        args = (
+        return self._connection_orchestrator._establish_connection(
             address,
             self.address,
             self._register_notifications,
@@ -2013,39 +2006,10 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
             # has been committed and verified.
             lambda: None,
             self._on_ble_disconnect,
+            pair_on_connect=pair_on_connect,
+            connect_timeout=connect_timeout,
+            emit_connected_side_effects=False,
         )
-        kwargs: dict[str, object] = {
-            "pair_on_connect": pair_on_connect,
-            "connect_timeout": connect_timeout,
-            "emit_connected_side_effects": False,
-        }
-        try:
-            result = self._compat_dispatch_callable(
-                self._connection_orchestrator,
-                public_name="establish_connection",
-                legacy_name="_establish_connection",
-                fallback_attr_name=None,
-                error_message=ERROR_CONNECTION_ORCHESTRATOR_MISSING_ESTABLISH_CONNECTION,
-                args=args,
-                kwargs=kwargs,
-            )
-        except TypeError as exc:
-            if not _is_unexpected_keyword_error(exc, "emit_connected_side_effects"):
-                raise
-            legacy_kwargs: dict[str, object] = {
-                "pair_on_connect": pair_on_connect,
-                "connect_timeout": connect_timeout,
-            }
-            result = self._compat_dispatch_callable(
-                self._connection_orchestrator,
-                public_name="establish_connection",
-                legacy_name="_establish_connection",
-                fallback_attr_name=None,
-                error_message=ERROR_CONNECTION_ORCHESTRATOR_MISSING_ESTABLISH_CONNECTION,
-                args=args,
-                kwargs=legacy_kwargs,
-            )
-        return cast(BLEClient, result)
 
     def _client_manager_safe_close_client(
         self,

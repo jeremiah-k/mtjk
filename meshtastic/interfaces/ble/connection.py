@@ -73,7 +73,6 @@ _CONNECT_TIMEOUT_INVALID_MSG: str = (
     "connect_timeout must be a finite positive number of seconds."
 )
 _CONNECT_TIMEOUT_FALLBACK_SECONDS: float = 10.0
-_DISPATCH_MISSING: object = object()
 _DIRECT_CONNECT_DBUS_TRANSPORT_ERROR_MESSAGE: str = (
     "BLE DBus transport error during direct connect."
 )
@@ -588,181 +587,6 @@ class ConnectionOrchestrator:
         self.state_manager = state_manager
         self.state_lock = state_lock
         self.thread_coordinator = thread_coordinator
-
-    def _dispatch_public_or_underscore(
-        self,
-        *,
-        target: object,
-        public_name: str,
-        underscore_name: str,
-        prefer_instance_type: type[object] | None = None,
-        call_member: bool,
-        args: tuple[object, ...] = (),
-        kwargs: dict[str, object] | None = None,
-        underscore_attr_type: type[object] | None = None,
-        default_if_missing: object = _DISPATCH_MISSING,
-    ) -> object:
-        """Dispatch to public/underscore members with compatibility fallback.
-
-        Parameters
-        ----------
-        target : object
-            Object from which the member will be read.
-        public_name : str
-            Canonical public member name.
-        underscore_name : str
-            Compatibility underscore-prefixed member name.
-        prefer_instance_type : type[object] | None
-            When target matches this type, require the public member.
-        call_member : bool
-            Whether to call the resolved member.
-        args : tuple[object, ...]
-            Positional arguments used when ``call_member`` is True.
-        kwargs : dict[str, object] | None
-            Keyword arguments used when ``call_member`` is True.
-        underscore_attr_type : type[object] | None
-            Type guard used for attribute-return mode. The public member is
-            checked first; underscore member is used as fallback when available.
-        default_if_missing : object
-            Default value returned when neither member is available.
-
-        Returns
-        -------
-        object
-            The called member result or resolved attribute value.
-
-        Raises
-        ------
-        AttributeError
-            If no supported member exists and no default is provided.
-        """
-        # Use the function's own default sentinel rather than module globals so
-        # behavior remains stable even if this module is reloaded in tests.
-        dispatch_kwdefaults = (
-            type(self)._dispatch_public_or_underscore.__kwdefaults__ or {}
-        )
-        missing_sentinel = cast(
-            object,
-            dispatch_kwdefaults.get("default_if_missing", _DISPATCH_MISSING),
-        )
-        kwargs = {} if kwargs is None else kwargs
-        public_member = _get_declared_member(target, public_name, missing_sentinel)
-        underscore_member = _get_declared_member(
-            target, underscore_name, missing_sentinel
-        )
-        resolved_member: object = missing_sentinel
-
-        if prefer_instance_type is not None and issubclass(
-            type(target), prefer_instance_type
-        ):
-            if public_member is missing_sentinel:
-                raise AttributeError(
-                    f"{type(target).__name__} is missing required member '{public_name}'"
-                )
-            if call_member:
-                if not callable(public_member):
-                    raise AttributeError(
-                        f"{type(target).__name__}.{public_name} is not callable"
-                    )
-                resolved_member = public_member(*args, **kwargs)
-            else:
-                resolved_member = public_member
-        elif call_member:
-            if callable(public_member):
-                resolved_member = public_member(*args, **kwargs)
-            elif callable(underscore_member):
-                resolved_member = underscore_member(*args, **kwargs)
-        else:
-            if public_member is not missing_sentinel and (
-                underscore_attr_type is None
-                or isinstance(public_member, underscore_attr_type)
-            ):
-                resolved_member = public_member
-            elif underscore_member is not missing_sentinel and (
-                underscore_attr_type is None
-                or isinstance(underscore_member, underscore_attr_type)
-            ):
-                resolved_member = underscore_member
-
-        if resolved_member is not missing_sentinel:
-            return resolved_member
-        if default_if_missing is not missing_sentinel:
-            return default_if_missing
-
-        raise AttributeError(
-            f"{type(target).__name__} has neither '{public_name}' nor '{underscore_name}'"
-        )
-
-    def _state_current_state(self) -> ConnectionState:
-        """Read current state with fallback for underscore/mocked state managers."""
-        state_value = self._dispatch_public_or_underscore(
-            target=self.state_manager,
-            public_name="current_state",
-            underscore_name="_current_state",
-            call_member=False,
-            underscore_attr_type=ConnectionState,
-        )
-        return cast(ConnectionState, state_value)
-
-    def _state_is_closing(self) -> bool:
-        """Read closing-state flag with fallback for underscore/mocked state managers."""
-        is_closing = self._dispatch_public_or_underscore(
-            target=self.state_manager,
-            public_name="is_closing",
-            underscore_name="_is_closing",
-            call_member=False,
-            underscore_attr_type=bool,
-            default_if_missing=False,
-        )
-        return bool(is_closing)
-
-    def _state_transition_to(self, new_state: ConnectionState) -> bool:
-        """Transition helper with fallback for underscore/mocked state managers."""
-        return bool(
-            self._dispatch_public_or_underscore(
-                target=self.state_manager,
-                public_name="transition_to",
-                underscore_name="_transition_to",
-                call_member=True,
-                args=(new_state,),
-            )
-        )
-
-    def _state_reset_to_disconnected(self) -> bool:
-        """Reset helper with fallback for underscore/mocked state managers."""
-        return bool(
-            self._dispatch_public_or_underscore(
-                target=self.state_manager,
-                public_name="reset_to_disconnected",
-                underscore_name="_reset_to_disconnected",
-                call_member=True,
-            )
-        )
-
-    def _thread_set_event(self, name: str) -> None:
-        """Set thread-coordinator event with underscore-compatible fallback for test doubles."""
-        missing_event_dispatch = object()
-        try:
-            result = self._dispatch_public_or_underscore(
-                target=self.thread_coordinator,
-                public_name="set_event",
-                underscore_name="_set_event",
-                call_member=True,
-                args=(name,),
-                default_if_missing=missing_event_dispatch,
-            )
-        except Exception:  # noqa: BLE001 - reconnect signaling is best effort
-            logger.debug(
-                "Failed to signal thread event %s via set_event/_set_event.",
-                name,
-                exc_info=True,
-            )
-            return
-        if result is missing_event_dispatch:
-            logger.debug(
-                "Thread coordinator is missing set_event/_set_event; skipping %s.",
-                name,
-            )
 
     @staticmethod
     def _get_connect_timeout(*, pair_on_connect: bool) -> float:
@@ -1561,7 +1385,7 @@ class ConnectionOrchestrator:
         """
         # Initial state check under lock before performing blocking I/O
         with self.state_lock:
-            current_state = self._state_current_state()
+            current_state = self.state_manager._current_state
             if current_state != ConnectionState.CONNECTING:
                 logger.debug(
                     "Connection finalization aborted: state changed from CONNECTING to %s during connect",
@@ -1578,7 +1402,7 @@ class ConnectionOrchestrator:
 
         # Re-check state after registration under lock for atomic state transition
         with self.state_lock:
-            if self._state_current_state() != ConnectionState.CONNECTING:
+            if self.state_manager._current_state != ConnectionState.CONNECTING:
                 logger.debug(
                     "Connection finalization aborted: state changed during notification registration"
                 )
@@ -1597,7 +1421,7 @@ class ConnectionOrchestrator:
                     CONNECTION_ERROR_CLIENT_DISCONNECTED_DURING_FINALIZATION
                 )
 
-            if not self._state_transition_to(ConnectionState.CONNECTED):
+            if not self.state_manager._transition_to(ConnectionState.CONNECTED):
                 raise self.interface.BLEError(
                     CONNECTION_ERROR_STATE_TRANSITION_INVALIDATED
                 )
@@ -1611,7 +1435,14 @@ class ConnectionOrchestrator:
             )
             on_connected_func()
             if prior_ever_connected:
-                self._thread_set_event(RECONNECTED_EVENT)
+                try:
+                    self.thread_coordinator._set_event(RECONNECTED_EVENT)
+                except Exception:  # noqa: BLE001 - reconnect signaling is best effort
+                    logger.debug(
+                        "Failed to signal thread event %s.",
+                        RECONNECTED_EVENT,
+                        exc_info=True,
+                    )
             normalized_device_address = sanitize_address(device_address)
             logger.info(
                 "Connection successful to %s",
@@ -1629,27 +1460,27 @@ class ConnectionOrchestrator:
         error_context : str
             Context string used in log messages to identify the failure context.
         """
-        if not self._state_transition_to(ConnectionState.ERROR):
+        if not self.state_manager._transition_to(ConnectionState.ERROR):
             logger.warning(
                 "Failed state transition to %s during %s (current=%s)",
                 ConnectionState.ERROR.value,
                 error_context,
-                self._state_current_state().value,
+                self.state_manager._current_state.value,
             )
-        if not self._state_transition_to(ConnectionState.DISCONNECTED):
+        if not self.state_manager._transition_to(ConnectionState.DISCONNECTED):
             logger.warning(
                 "Failed state transition to %s during %s (current=%s); forcing reset",
                 ConnectionState.DISCONNECTED.value,
                 error_context,
-                self._state_current_state().value,
+                self.state_manager._current_state.value,
             )
-            self._state_reset_to_disconnected()
+            self.state_manager._reset_to_disconnected()
 
     def _raise_if_interface_closing(self) -> None:
         """Abort connection work when shutdown is already in progress."""
         _check_cancelled()
         with self.state_lock:
-            is_closing = self._state_is_closing()
+            is_closing = self.state_manager._is_closing
         raw_closed = getattr(self.interface, "_closed", False)
         is_closed = raw_closed is True
         if is_closing or is_closed:
@@ -1724,7 +1555,7 @@ class ConnectionOrchestrator:
         )
 
         with self.state_lock:
-            if not self._state_transition_to(ConnectionState.CONNECTING):
+            if not self.state_manager._transition_to(ConnectionState.CONNECTING):
                 raise self.interface.BLEError(BLECLIENT_ERROR_ALREADY_CONNECTED)
         client: BLEClient | None = None
         skip_discovery_scan = False
@@ -1821,66 +1652,3 @@ class ConnectionOrchestrator:
                 self.client_manager._safe_close_client(client)
             self._transition_failure_to_disconnected("unexpected connect failure")
             raise
-
-    def establish_connection(
-        self,
-        address: str | None,
-        current_address: str | None,
-        register_notifications_func: Callable[[BLEClient], None],
-        on_connected_func: Callable[[], None],
-        on_disconnect_func: Callable[["BleakRootClient"], None],
-        *,
-        pair_on_connect: bool = False,
-        connect_timeout: float | None = None,
-        emit_connected_side_effects: bool = True,
-    ) -> BLEClient:
-        # Internal adapter alias for collaborator migration; delegates to _establish_connection.
-        """Establish a BLE connection through the public compatibility surface.
-
-        Parameters
-        ----------
-        address : str | None
-            Requested target address or identifier.
-        current_address : str | None
-            Currently bound interface address, if any.
-        register_notifications_func : Callable[[BLEClient], None]
-            Callback used to register post-connect notifications.
-        on_connected_func : Callable[[], None]
-            Callback executed after successful connection finalization.
-        on_disconnect_func : Callable[[BleakRootClient], None]
-            Callback invoked when the underlying Bleak client disconnects.
-        pair_on_connect : bool
-            Whether pairing should be requested during connect.
-        connect_timeout : float | None
-            Optional connect timeout in seconds.
-        emit_connected_side_effects : bool
-            Whether connected side effects should be emitted during finalization.
-
-        Returns
-        -------
-        BLEClient
-            Connected client returned by the orchestrator flow.
-
-        Raises
-        ------
-        BLEError
-            Propagated from connection validation and connect/finalization
-            failures.
-        AttributeError
-            If a required compatibility collaborator hook is unavailable.
-
-        See Also
-        --------
-        _establish_connection
-            Internal connection orchestration implementation.
-        """
-        return self._establish_connection(
-            address=address,
-            current_address=current_address,
-            register_notifications_func=register_notifications_func,
-            on_connected_func=on_connected_func,
-            on_disconnect_func=on_disconnect_func,
-            pair_on_connect=pair_on_connect,
-            connect_timeout=connect_timeout,
-            emit_connected_side_effects=emit_connected_side_effects,
-        )

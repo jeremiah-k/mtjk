@@ -610,6 +610,49 @@ def test_connection_orchestrator_interrupt_resets_state_and_closes_client() -> N
 
 
 @pytest.mark.unit
+def test_establish_connection_propagates_client_creation_type_error_once() -> None:
+    """An internal client-creation TypeError must propagate without a retry."""
+    state_manager = BLEStateManager()
+    state_lock = RLock()
+    validator = ConnectionValidator(state_manager, state_lock, MockBLEError)
+
+    client_manager = _make_orchestrator_client_manager()
+    client_manager._create_client = MagicMock(
+        side_effect=TypeError(
+            "__init__() got an unexpected keyword argument 'connect_timeout'"
+        )
+    )
+
+    interface = MagicMock()
+    interface.BLEError = MockBLEError
+
+    orchestrator = ConnectionOrchestrator(
+        interface=interface,
+        validator=validator,
+        client_manager=client_manager,
+        discovery_manager=MagicMock(),
+        state_manager=state_manager,
+        state_lock=state_lock,
+        thread_coordinator=MagicMock(),
+    )
+
+    with pytest.raises(
+        TypeError,
+        match="unexpected keyword argument 'connect_timeout'",
+    ):
+        orchestrator._establish_connection(
+            address="AA:BB:CC:DD:EE:FF",
+            current_address=None,
+            register_notifications_func=lambda _client: None,
+            on_connected_func=lambda: None,
+            on_disconnect_func=lambda _client: None,
+        )
+
+    assert client_manager._create_client.call_count == 1
+    assert state_manager._current_state == ConnectionState.DISCONNECTED
+
+
+@pytest.mark.unit
 def test_connection_orchestrator_aborts_fallback_when_interface_closing() -> None:
     """Shutdown during direct-connect failure should abort discovery fallback."""
     state_manager = BLEStateManager()

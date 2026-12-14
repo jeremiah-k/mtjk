@@ -2006,53 +2006,6 @@ def test_validator_check_existing_client_dispatches() -> None:
     assert result is True
 
 
-def test_establish_connection_dispatches_to_orchestrator(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """_establish_connection should dispatch to connection orchestrator."""
-    iface = _build_minimal_interface()
-
-    expected_client = DummyClient()
-    iface._connection_orchestrator = MagicMock()
-    iface._connection_orchestrator.establish_connection = MagicMock(
-        return_value=expected_client
-    )
-
-    result = iface._establish_connection("test-address")
-
-    assert result is cast(Any, expected_client)
-
-
-def test_establish_connection_handles_typeerror_for_legacy_kwargs(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """_establish_connection should handle TypeError and retry with legacy kwargs."""
-    iface = _build_minimal_interface()
-
-    expected_client = DummyClient()
-    iface._connection_orchestrator = MagicMock()
-
-    # First call raises TypeError for emit_connected_side_effects
-    # Second call succeeds
-    call_count = 0
-
-    def _side_effect(*args: Any, **kwargs: Any) -> DummyClient:
-        nonlocal call_count
-        call_count += 1
-        if call_count == 1:
-            raise TypeError("unexpected keyword argument 'emit_connected_side_effects'")
-        return expected_client
-
-    iface._connection_orchestrator.establish_connection = MagicMock(
-        side_effect=_side_effect
-    )
-
-    result = iface._establish_connection("test-address")
-
-    assert result is cast(Any, expected_client)
-    assert call_count == 2
-
-
 # ============================================================================
 # Client Manager Tests
 # ============================================================================
