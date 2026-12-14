@@ -456,23 +456,6 @@ class DiscoveryManager:
         _close_discovery_client_best_effort(discarded_client)
         return True
 
-    def discover_devices(self, address: str | None) -> list[BLEDevice]:
-        """Discover BLE devices advertising the configured service UUID.
-
-        Parameters
-        ----------
-        address : str | None
-            Bluetooth address or device name to filter results.
-
-        Returns
-        -------
-        list[BLEDevice]
-            Devices found by the scan, possibly an empty list.
-        """
-        return self._discover_devices(address)
-
-    # Transitional: internal alias for callers still using underscore-prefixed
-    # discovery manager APIs; see docs/compatibility.md (Non-Public rules).
     def _discover_devices(self, address: str | None) -> list[BLEDevice]:
         """Discover BLE devices advertising the configured service UUID.
 

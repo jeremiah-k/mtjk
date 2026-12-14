@@ -1028,7 +1028,7 @@ def test_should_run_receive_loop_uses_explicit_controller_hook() -> None:
     iface = _build_minimal_interface()
 
     cast(Any, iface)._lifecycle_controller = SimpleNamespace(
-        should_run_receive_loop=lambda: False
+        _should_run_receive_loop=lambda: False
     )
     result = iface._should_run_receive_loop()
     assert result is False
@@ -1040,7 +1040,7 @@ def test_start_receive_thread_uses_explicit_controller_hook() -> None:
 
     start_receive_thread = MagicMock(side_effect=lambda **kwargs: None)
     cast(Any, iface)._lifecycle_controller = SimpleNamespace(
-        start_receive_thread=start_receive_thread
+        _start_receive_thread=start_receive_thread
     )
 
     iface._start_receive_thread(name="TestThread")
@@ -1301,7 +1301,7 @@ def test_notification_registration_compat_state_probe_revalidates_outside_lock()
 def test_retry_policy_get_delay_handles_non_numeric_result() -> None:
     """_retry_policy_get_delay should handle non-numeric policy results."""
     policy = MagicMock()
-    policy.get_delay = MagicMock(return_value="not-a-number")
+    policy._get_delay = MagicMock(return_value="not-a-number")
 
     result = BLEInterface._retry_policy_get_delay(policy, 0)
     assert result == 0.0
@@ -1311,10 +1311,7 @@ def test_retry_policy_get_delay_handles_exception_result() -> None:
     """_retry_policy_get_delay should propagate exceptions from policy."""
     policy = MagicMock()
     policy._get_delay = MagicMock(side_effect=Exception("Policy error"))
-    policy.get_delay = MagicMock(side_effect=Exception("Policy error"))
 
-    # The method calls _compat_dispatch_callable which will raise AttributeError
-    # when both get_delay and _get_delay raise exceptions
     with pytest.raises(Exception, match="Policy error"):
         BLEInterface._retry_policy_get_delay(policy, 0)
 
@@ -1322,7 +1319,7 @@ def test_retry_policy_get_delay_handles_exception_result() -> None:
 def test_retry_policy_get_delay_returns_valid_delay() -> None:
     """_retry_policy_get_delay should return valid delay from policy."""
     policy = MagicMock()
-    policy.get_delay = MagicMock(return_value=1.5)
+    policy._get_delay = MagicMock(return_value=1.5)
 
     result = BLEInterface._retry_policy_get_delay(policy, 1)
     assert result == 1.5
@@ -1596,176 +1593,6 @@ def test_get_existing_client_if_valid_returns_none_on_publish_pending() -> None:
 
 
 # ============================================================================
-# Compatibility Dispatch Tests
-# ============================================================================
-
-
-def test_compat_dispatch_callable_prefers_public_name() -> None:
-    """_compat_dispatch_callable should prefer public name over legacy."""
-    target = MagicMock()
-    target.public_method = MagicMock(return_value="public-result")
-    target.legacy_method = MagicMock(return_value="legacy-result")
-
-    result = BLEInterface._compat_dispatch_callable(
-        target,
-        public_name="public_method",
-        legacy_name="legacy_method",
-        fallback_attr_name=None,
-        error_message="Method not found",
-    )
-
-    assert result == "public-result"
-    target.public_method.assert_called_once()
-
-
-def test_compat_dispatch_callable_ignores_synthesized_preferred_name() -> None:
-    """Compatibility dispatch should prefer declared legacy hooks over dynamic proxies."""
-
-    class _DynamicCompatibilityTarget:
-        def __getattr__(self, _name: str) -> object:
-            return lambda: "dynamic-result"
-
-        def legacy_method(self) -> str:
-            return "legacy-result"
-
-    result = BLEInterface._compat_dispatch_callable(
-        _DynamicCompatibilityTarget(),
-        public_name="public_method",
-        legacy_name="legacy_method",
-        fallback_attr_name=None,
-        error_message="Method not found",
-    )
-
-    assert result == "legacy-result"
-
-
-def test_lifecycle_wrapper_ignores_synthesized_private_hook() -> None:
-    """Lifecycle wrappers should fall through to a declared public hook."""
-    calls: list[str] = []
-
-    class _DynamicLifecycleController:
-        def __getattr__(self, _name: str) -> object:
-            return lambda *_args, **_kwargs: False
-
-        def handle_disconnect(
-            self,
-            source: str,
-            *,
-            client: object | None = None,
-            bleak_client: object | None = None,
-        ) -> bool:
-            del client, bleak_client
-            calls.append(source)
-            return True
-
-    iface = _build_minimal_interface()
-    cast(Any, iface)._get_lifecycle_controller = lambda: _DynamicLifecycleController()
-
-    assert iface._handle_disconnect("declared-fallback") is True
-    assert calls == ["declared-fallback"]
-
-
-def test_compat_dispatch_callable_falls_back_to_legacy() -> None:
-    """_compat_dispatch_callable should fall back to legacy name."""
-    target = MagicMock()
-    target.public_method = None
-    target.legacy_method = MagicMock(return_value="legacy-result")
-
-    result = BLEInterface._compat_dispatch_callable(
-        target,
-        public_name="public_method",
-        legacy_name="legacy_method",
-        fallback_attr_name=None,
-        error_message="Method not found",
-    )
-
-    assert result == "legacy-result"
-    target.legacy_method.assert_called_once()
-
-
-def test_compat_dispatch_callable_falls_back_to_fallback() -> None:
-    """_compat_dispatch_callable should fall back to fallback name."""
-    target = MagicMock()
-    target.public_method = None
-    target.legacy_method = None
-    target.fallback_method = MagicMock(return_value="fallback-result")
-
-    result = BLEInterface._compat_dispatch_callable(
-        target,
-        public_name="public_method",
-        legacy_name="legacy_method",
-        fallback_attr_name="fallback_method",
-        error_message="Method not found",
-    )
-
-    assert result == "fallback-result"
-
-
-def test_compat_dispatch_callable_raises_when_not_found() -> None:
-    """_compat_dispatch_callable should raise when method not found."""
-    target = MagicMock()
-    target.public_method = None
-    target.legacy_method = None
-
-    with pytest.raises(AttributeError, match="Method not found"):
-        BLEInterface._compat_dispatch_callable(
-            target,
-            public_name="public_method",
-            legacy_name="legacy_method",
-            fallback_attr_name=None,
-            error_message="Method not found",
-        )
-
-
-def test_compat_get_bool_member_prefers_callable_public() -> None:
-    """_compat_get_bool_member should prefer callable public member."""
-    target = MagicMock()
-    target.public_method = MagicMock(return_value=True)
-
-    result = BLEInterface._compat_get_bool_member(
-        target,
-        public_name="public_method",
-        legacy_name="legacy_method",
-        fallback_attr_name=None,
-        error_message="Member not found",
-    )
-
-    assert result is True
-
-
-def test_compat_get_bool_member_prefers_bool_public() -> None:
-    """_compat_get_bool_member should prefer bool public member."""
-    target = MagicMock()
-    target.public_method = True
-
-    result = BLEInterface._compat_get_bool_member(
-        target,
-        public_name="public_method",
-        legacy_name="legacy_method",
-        fallback_attr_name=None,
-        error_message="Member not found",
-    )
-
-    assert result is True
-
-
-def test_compat_get_bool_member_raises_when_not_found() -> None:
-    """_compat_get_bool_member should raise when member not found."""
-    target = MagicMock()
-    target.public_method = None
-    target.legacy_method = None
-
-    with pytest.raises(AttributeError, match="Member not found"):
-        BLEInterface._compat_get_bool_member(
-            target,
-            public_name="public_method",
-            legacy_name="legacy_method",
-            fallback_attr_name=None,
-            error_message="Member not found",
-        )
-
-
-# ============================================================================
 # Thread Event Tests
 # ============================================================================
 
@@ -1938,7 +1765,9 @@ def test_discover_devices_dispatches_to_manager() -> None:
 
     expected_devices = [_create_ble_device("11:22:33:44:55:66", "Test")]
     iface._discovery_manager = MagicMock()
-    iface._discovery_manager.discover_devices = MagicMock(return_value=expected_devices)
+    iface._discovery_manager._discover_devices = MagicMock(
+        return_value=expected_devices
+    )
 
     result = iface._discover_devices("test-address")
     assert result == expected_devices

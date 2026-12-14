@@ -288,7 +288,7 @@ def test_ble_adapter_survives_client_creation_and_repeated_scans(
         client_factory=lambda **_kw: scan_client, adapter="hci7"
     )
     for _ in range(2):
-        discovery.discover_devices("missing")
+        discovery._discover_devices("missing")
     assert len(scan_client.calls) == 2
     assert all(call["bluez"] == {"adapter": "hci7"} for call in scan_client.calls)
     discovery.close()

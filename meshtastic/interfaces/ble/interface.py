@@ -60,7 +60,6 @@ from meshtastic.interfaces.ble.compat_adapter import (
     _get_declared_callable,
     _get_declared_lock,
     _get_declared_member,
-    _iter_declared_members,
     _resolve_declared_callable,
 )
 from meshtastic.interfaces.ble.compatibility_service import (
@@ -119,10 +118,6 @@ from meshtastic.interfaces.ble.errors import (
     BLEDiscoveryError,
     BLEErrorHandler,
     MeshtasticBLEError,
-)
-from meshtastic.interfaces.ble.failure_policy import (
-    _BLEFailureDisposition,
-    _log_ble_failure,
 )
 from meshtastic.interfaces.ble.gating import (
     _addr_key,
@@ -213,16 +208,6 @@ ERROR_PAIR_ON_CONNECT_BOOL: str = "pair_on_connect must be a bool."
 ERROR_PAIR_BOOL: str = "pair must be a bool when provided."
 ERROR_CLOSE_TIMEOUT: str = (
     "close() timeout must be a finite non-negative number of seconds."
-)
-ERROR_RETRY_POLICY_MISSING_SHOULD_RETRY: str = (
-    "Retry policy missing should_retry/_should_retry"
-)
-ERROR_RETRY_POLICY_MISSING_GET_DELAY: str = "Retry policy missing get_delay/_get_delay"
-ERROR_DISCOVERY_MANAGER_MISSING_DISCOVER_DEVICES: str = (
-    "Discovery manager is missing discover_devices/_discover_devices"
-)
-ERROR_STATE_MANAGER_MISSING_BOOL_IS_CONNECTED: str = (
-    "State manager is missing is_connected/_is_connected boolean members"
 )
 
 
@@ -515,8 +500,8 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
             True to request the receive loop to run, False to stop it.
         """
         lifecycle_controller = self._get_lifecycle_controller()
-        set_receive_wanted = _resolve_declared_callable(
-            lifecycle_controller, "_set_receive_wanted", "set_receive_wanted"
+        set_receive_wanted = _get_declared_callable(
+            lifecycle_controller, "_set_receive_wanted"
         )
         if set_receive_wanted is not None:
             set_receive_wanted(want_receive=want_receive)
@@ -530,10 +515,9 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
             `True` if the receive loop is desired and the interface is not closed, `False` otherwise.
         """
         lifecycle_controller = self._get_lifecycle_controller()
-        should_run_receive_loop = _resolve_declared_callable(
+        should_run_receive_loop = _get_declared_callable(
             lifecycle_controller,
             "_should_run_receive_loop",
-            "should_run_receive_loop",
         )
         if should_run_receive_loop is not None:
             result = should_run_receive_loop()
@@ -553,8 +537,8 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
             backoff tracking. Defaults to True.
         """
         lifecycle_controller = self._get_lifecycle_controller()
-        start_receive_thread = _resolve_declared_callable(
-            lifecycle_controller, "_start_receive_thread", "start_receive_thread"
+        start_receive_thread = _get_declared_callable(
+            lifecycle_controller, "_start_receive_thread"
         )
         if start_receive_thread is not None:
             start_receive_thread(
@@ -790,8 +774,8 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
             are unavailable on compatibility doubles.
         """
         lifecycle_controller = self._get_lifecycle_controller()
-        handle_disconnect = _resolve_declared_callable(
-            lifecycle_controller, "_handle_disconnect", "handle_disconnect"
+        handle_disconnect = _get_declared_callable(
+            lifecycle_controller, "_handle_disconnect"
         )
         if handle_disconnect is not None:
             result = handle_disconnect(
@@ -811,8 +795,8 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
             The Bleak client instance that disconnected.
         """
         lifecycle_controller = self._get_lifecycle_controller()
-        on_ble_disconnect = _resolve_declared_callable(
-            lifecycle_controller, "_on_ble_disconnect", "on_ble_disconnect"
+        on_ble_disconnect = _get_declared_callable(
+            lifecycle_controller, "_on_ble_disconnect"
         )
         if on_ble_disconnect is not None:
             on_ble_disconnect(client)
@@ -823,8 +807,8 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
         Does nothing if automatic reconnection is disabled or the interface is closing or already closed.
         """
         lifecycle_controller = self._get_lifecycle_controller()
-        schedule_auto_reconnect = _resolve_declared_callable(
-            lifecycle_controller, "_schedule_auto_reconnect", "schedule_auto_reconnect"
+        schedule_auto_reconnect = _get_declared_callable(
+            lifecycle_controller, "_schedule_auto_reconnect"
         )
         if schedule_auto_reconnect is not None:
             schedule_auto_reconnect()
@@ -1819,65 +1803,8 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
         """
         return sanitize_address(address)
 
-    @staticmethod
-    def _compat_dispatch_callable(
-        target: object,
-        *,
-        public_name: str,
-        legacy_name: str,
-        fallback_attr_name: str | None,
-        error_message: str,
-        args: tuple[object, ...] = (),
-        kwargs: dict[str, object] | None = None,
-    ) -> object:
-        """Dispatch a callable through public/legacy/fallback compatibility names."""
-        kwargs = {} if kwargs is None else kwargs
-        names = (
-            (public_name, legacy_name)
-            if fallback_attr_name is None
-            else (public_name, legacy_name, fallback_attr_name)
-        )
-        member = _resolve_declared_callable(target, *names)
-        if member is None:
-            raise AttributeError(error_message)
-        return member(*args, **kwargs)
-
-    @staticmethod
-    def _compat_get_bool_member(
-        target: object,
-        *,
-        public_name: str,
-        legacy_name: str,
-        fallback_attr_name: str | None,
-        error_message: str,
-    ) -> bool:
-        """Resolve bool members via public/legacy/fallback compatibility names."""
-        names = (
-            (public_name, legacy_name)
-            if fallback_attr_name is None
-            else (public_name, legacy_name, fallback_attr_name)
-        )
-        for member_name, member in _iter_declared_members(target, *names):
-            if callable(member):
-                try:
-                    resolved = member()
-                except Exception:  # noqa: BLE001 - probe dispatch stays best effort
-                    _log_ble_failure(
-                        _BLEFailureDisposition.COMPATIBILITY_FALLBACK,
-                        "Error probing BLE compatibility member %s()",
-                        member_name,
-                    )
-                    continue
-            else:
-                resolved = member
-            if isinstance(resolved, bool):
-                return resolved
-        raise AttributeError(error_message)
-
     def _discover_devices(self, address: str | None) -> list[BLEDevice]:
-        # Transitional collaborator wrapper; see docs/compatibility.md
-        # (Non-Public and Boundary Rules).
-        """Discover devices via discovery-manager compatibility dispatch.
+        """Discover devices through the discovery manager's declared scanner.
 
         Parameters
         ----------
@@ -1892,28 +1819,15 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
         Raises
         ------
         AttributeError
-            If no supported discovery entrypoint exists on the configured
-            discovery manager.
+            If the discovery manager lacks its discovery entrypoint.
         """
         discovery_manager = self._discovery_manager
         if discovery_manager is None:
             return []
-        return cast(
-            list[BLEDevice],
-            self._compat_dispatch_callable(
-                discovery_manager,
-                public_name="discover_devices",
-                legacy_name="_discover_devices",
-                fallback_attr_name=None,
-                error_message=ERROR_DISCOVERY_MANAGER_MISSING_DISCOVER_DEVICES,
-                args=(address,),
-            ),
-        )
+        return discovery_manager._discover_devices(address)
 
     def _state_manager_is_connected(self) -> bool:
-        # Transitional collaborator wrapper; see docs/compatibility.md
-        # (Non-Public and Boundary Rules).
-        """Read connected-state flag through compatibility member dispatch.
+        """Read connected-state flag through lifecycle state access.
 
         Returns
         -------
@@ -1923,15 +1837,9 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
         Raises
         ------
         AttributeError
-            If no supported connected-state member exists on the state manager.
+            If the state manager lacks its connected-state member.
         """
-        return self._compat_get_bool_member(
-            self._state_manager,
-            public_name="is_connected",
-            legacy_name="_is_connected",
-            fallback_attr_name=None,
-            error_message=ERROR_STATE_MANAGER_MISSING_BOOL_IS_CONNECTED,
-        )
+        return _LifecycleStateAccess(self._state_manager).is_connected()
 
     def _state_manager_current_state(self) -> ConnectionState:
         """Read current state through lifecycle state-access compatibility dispatch."""
@@ -2055,14 +1963,12 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
 
     @staticmethod
     def _retry_policy_should_retry(policy: object, attempt: int) -> bool:
-        # Transitional collaborator wrapper; see docs/compatibility.md
-        # (Non-Public and Boundary Rules).
-        """Evaluate retry permission via policy compatibility dispatch.
+        """Evaluate retry permission by calling the policy's retry helper.
 
         Parameters
         ----------
         policy : object
-            Retry-policy object exposing public or underscore retry helpers.
+            Retry-policy object exposing an underscore retry helper.
         attempt : int
             Retry attempt index to evaluate.
 
@@ -2074,29 +1980,21 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
         Raises
         ------
         AttributeError
-            If no supported retry helper exists on ``policy``.
+            If the policy lacks its retry helper.
         """
-        return bool(
-            BLEInterface._compat_dispatch_callable(
-                policy,
-                public_name="should_retry",
-                legacy_name="_should_retry",
-                fallback_attr_name=None,
-                error_message=ERROR_RETRY_POLICY_MISSING_SHOULD_RETRY,
-                args=(attempt,),
-            )
-        )
+        policy_should_retry = _get_declared_callable(policy, "_should_retry")
+        if policy_should_retry is None:
+            raise AttributeError("Retry policy is missing _should_retry")
+        return bool(policy_should_retry(attempt))
 
     @staticmethod
     def _retry_policy_get_delay(policy: object, attempt: int) -> float:
-        # Transitional collaborator wrapper; see docs/compatibility.md
-        # (Non-Public and Boundary Rules).
-        """Resolve retry delay via policy compatibility dispatch.
+        """Resolve retry delay from the policy's delay helper.
 
         Parameters
         ----------
         policy : object
-            Retry-policy object exposing public or underscore delay helpers.
+            Retry-policy object exposing an underscore delay helper.
         attempt : int
             Retry attempt index used for delay calculation.
 
@@ -2108,16 +2006,12 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
         Raises
         ------
         AttributeError
-            If no supported delay helper exists on ``policy``.
+            If the policy lacks its delay helper.
         """
-        result = BLEInterface._compat_dispatch_callable(
-            policy,
-            public_name="get_delay",
-            legacy_name="_get_delay",
-            fallback_attr_name=None,
-            error_message=ERROR_RETRY_POLICY_MISSING_GET_DELAY,
-            args=(attempt,),
-        )
+        policy_get_delay = _get_declared_callable(policy, "_get_delay")
+        if policy_get_delay is None:
+            raise AttributeError("Retry policy is missing _get_delay")
+        result = policy_get_delay(attempt)
         if isinstance(result, numbers.Real) and not isinstance(result, bool):
             try:
                 normalized_result = float(result)
