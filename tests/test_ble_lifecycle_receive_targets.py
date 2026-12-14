@@ -562,29 +562,22 @@ def test_lifecycle_state_manager_helper_paths(
     """State-manager compatibility helpers should cover callable/member/missing paths."""
     iface = _make_iface(monkeypatch)
     try:
-        current_state_public = MagicMock(return_value=ConnectionState.CONNECTED)
-        transition_to_public = MagicMock(return_value=True)
-        reset_to_disconnected_public = MagicMock(return_value=True)
+        transition_to_underscore = MagicMock(return_value=True)
+        reset_to_disconnected_underscore = MagicMock(return_value=True)
         iface._state_manager = SimpleNamespace(
-            is_connected=True,
-            _is_connected=False,
-            current_state=current_state_public,
-            _current_state=ConnectionState.DISCONNECTED,
-            transition_to=transition_to_public,
-            _transition_to=lambda _state: False,
-            reset_to_disconnected=reset_to_disconnected_public,
-            _reset_to_disconnected=lambda: False,
-            is_closing=True,
-            _is_closing=False,
+            _is_connected=True,
+            _current_state=ConnectionState.CONNECTED,
+            _transition_to=transition_to_underscore,
+            _reset_to_disconnected=reset_to_disconnected_underscore,
+            _is_closing=True,
         )
         assert _LifecycleStateAccess(iface).is_connected() is True
         assert _LifecycleStateAccess(iface).current_state() == ConnectionState.CONNECTED
         assert _LifecycleStateAccess(iface).transition_to(ConnectionState.CONNECTED)
         assert _LifecycleStateAccess(iface).reset_to_disconnected()
         assert _LifecycleStateAccess(iface).is_closing() is True
-        current_state_public.assert_called_once_with()
-        transition_to_public.assert_called_once_with(ConnectionState.CONNECTED)
-        reset_to_disconnected_public.assert_called_once_with()
+        transition_to_underscore.assert_called_once_with(ConnectionState.CONNECTED)
+        reset_to_disconnected_underscore.assert_called_once_with()
 
         iface._state_manager = SimpleNamespace()
         with pytest.raises(AttributeError):
@@ -2063,21 +2056,15 @@ def test_lifecycle_remaining_invalidation_and_state_helper_branches(
             )
 
         iface._state_manager = SimpleNamespace(
-            is_connected=True,
-            current_state=lambda: ConnectionState.CONNECTED,
-            _current_state=lambda: ConnectionState.DISCONNECTED,
-            is_closing=True,
+            _is_connected=True,
+            _current_state=ConnectionState.CONNECTED,
+            _is_closing=True,
         )
         assert _LifecycleStateAccess(iface).is_connected() is True
         assert _LifecycleStateAccess(iface).current_state() == ConnectionState.CONNECTED
         assert _LifecycleStateAccess(iface).is_closing() is True
 
-        iface._state_manager = SimpleNamespace(current_state=ConnectionState.CONNECTED)
-        assert _LifecycleStateAccess(iface).current_state() == ConnectionState.CONNECTED
-
-        iface._state_manager = SimpleNamespace(
-            _current_state=lambda: ConnectionState.CONNECTED
-        )
+        iface._state_manager = SimpleNamespace(_current_state=ConnectionState.CONNECTED)
         assert _LifecycleStateAccess(iface).current_state() == ConnectionState.CONNECTED
 
         client_member = SimpleNamespace(_is_connected=True)

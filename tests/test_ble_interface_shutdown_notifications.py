@@ -1493,7 +1493,7 @@ def test_reconnect_scheduler_tracks_threads() -> None:
     coordinator = StubCoordinator()
     scheduler = ReconnectScheduler(
         state_manager,
-        state_manager._lock,
+        state_manager.lock,
         coordinator,  # type: ignore[arg-type]
         interface_stub,  # type: ignore[arg-type]
     )

@@ -369,15 +369,6 @@ Additional approved BLE compatibility and promotions:
 | `BLENotificationDispatcher._legacy_log_radio_handler`             | `COMPAT_STABLE_SHIM` | Silent         | Preserved compatibility entrypoint (shim).                                         |
 | `BLEClient._discover`                                             | `COMPAT_STABLE_SHIM` | Silent         | Historical internal discovery entrypoint.                                          |
 | `BLEReceiveRecoveryService`                                       | `COMPAT_STABLE_SHIM` | Silent         | Legacy receive-service class alias re-exported from `receive_service`.             |
-| `BLEStateManager.current_state`                                   | `INTERNAL_COMPAT`    | Silent         | Compatibility alias for `_current_state`.                                          |
-| `BLEStateManager.is_connected`                                    | `INTERNAL_COMPAT`    | Silent         | Compatibility alias for `_is_connected`.                                           |
-| `BLEStateManager.is_closing`                                      | `INTERNAL_COMPAT`    | Silent         | Compatibility alias for `_is_closing`.                                             |
-| `BLEStateManager.can_connect`                                     | `INTERNAL_COMPAT`    | Silent         | Compatibility alias for `_can_connect`.                                            |
-| `BLEStateManager.is_connecting`                                   | `INTERNAL_COMPAT`    | Silent         | Public property alias for `_is_connecting`.                                        |
-| `BLEStateManager.is_active`                                       | `INTERNAL_COMPAT`    | Silent         | Compatibility alias for `_is_active`.                                              |
-| `BLEStateManager.transition_to()`                                 | `INTERNAL_COMPAT`    | Silent         | Compatibility wrapper for `_transition_to()`.                                      |
-| `BLEStateManager.reset_to_disconnected()`                         | `INTERNAL_COMPAT`    | Silent         | Compatibility wrapper for `_reset_to_disconnected()`.                              |
-| `BLEStateManager._lock`                                           | `INTERNAL_COMPAT`    | Silent         | Legacy alias for `lock` property.                                                  |
 | `BLEManagementCommandHandler._start_management_phase()`           | `INTERNAL_COMPAT`    | Silent         | Internal compatibility alias for `start_management_phase()`.                       |
 | `BLEManagementCommandHandler._resolve_management_target()`        | `INTERNAL_COMPAT`    | Silent         | Internal compatibility alias for `resolve_management_target()`.                    |
 | `BLEManagementCommandHandler._acquire_client_for_target()`        | `INTERNAL_COMPAT`    | Silent         | Internal compatibility alias for `acquire_client_for_target()`.                    |
@@ -396,6 +387,16 @@ Approved BLE deprecation:
 | Symbol                                                      | Status             | Warning policy                | Notes                            |
 | ----------------------------------------------------------- | ------------------ | ----------------------------- | -------------------------------- |
 | `BLECoroutineRunner._run_coroutine_threadsafe(timeout=...)` | `COMPAT_DEPRECATE` | Warn-once per runner instance | Alias for `startup_timeout=...`. |
+
+The `BLEStateManager` internal-compat aliases were removed (2026-12). Where
+the state manager historically carried a public/underscore member pair, only
+the underscore member survives; `lock` stays public and `_lock` is gone with
+the rest. `_BLEStateManagerPort` declares the members its lifecycle consumers read
+directly: `_current_state`, `_is_connected`, `_is_closing`,
+`_transition_to()`, `_reset_to_disconnected()`, and `lock`. The connection
+validator reads `_can_connect` directly on the state manager. The receive
+snapshot still probes `is_connecting` before `_is_connecting`, accepting a
+boolean property or callable returning a boolean.
 
 ## Additional Public API Promotions
 
@@ -641,15 +642,6 @@ forward packets from the bound interface.
 | `meshtastic.interfaces.ble.management_runtime`    | `BLEManagementCommandHandler._execute_with_client()`                | `BLEManagementCommandHandler.execute_with_client()`          |
 | `meshtastic.interfaces.ble.compatibility_service` | `BLECompatibilityEventService.publish_connection_status_legacy()`   | `BLECompatibilityEventService.publish_connection_status()`   |
 | `meshtastic.interfaces.ble.receive_service`       | `BLEReceiveRecoveryService`                                         | `BLEReceiveRecoveryController`                               |
-| `meshtastic.interfaces.ble.state`                 | `current_state`                                                     | `_current_state`                                             |
-| `meshtastic.interfaces.ble.state`                 | `is_connected`                                                      | `_is_connected`                                              |
-| `meshtastic.interfaces.ble.state`                 | `is_closing`                                                        | `_is_closing`                                                |
-| `meshtastic.interfaces.ble.state`                 | `can_connect`                                                       | `_can_connect`                                               |
-| `meshtastic.interfaces.ble.state`                 | `is_connecting`                                                     | `_is_connecting`                                             |
-| `meshtastic.interfaces.ble.state`                 | `is_active`                                                         | `_is_active`                                                 |
-| `meshtastic.interfaces.ble.state`                 | `transition_to()`                                                   | `_transition_to()`                                           |
-| `meshtastic.interfaces.ble.state`                 | `reset_to_disconnected()`                                           | `_reset_to_disconnected()`                                   |
-| `meshtastic.interfaces.ble.state`                 | `_lock` property (internal compatibility alias)                     | `lock` property                                              |
 
 ### Powermon and Slog
 

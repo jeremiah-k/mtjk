@@ -950,20 +950,27 @@ def test_shutdown_closing_probe_runs_outside_session_lock() -> None:
 
     lock = _TrackingRLock()
     state = BLESessionState(lock=lock)
-    probe_lock_states: list[bool] = []
 
-    def _is_closing() -> bool:
-        probe_lock_states.append(lock.held)
-        return False
+    class _ClosingProbeManager:
+        """State-manager double whose closing probe records session-lock state."""
 
+        def __init__(self) -> None:
+            self.probe_lock_states: list[bool] = []
+
+        @property
+        def _is_closing(self) -> bool:
+            self.probe_lock_states.append(lock.held)
+            return False
+
+    probe_manager = _ClosingProbeManager()
     iface = cast(
         BLEInterface,
-        SimpleNamespace(_state_manager=SimpleNamespace(is_closing=_is_closing)),
+        SimpleNamespace(_state_manager=probe_manager),
     )
     coordinator = BLEShutdownLifecycleCoordinator(iface, session_state=state)
 
     assert coordinator.is_connection_closing() is False
-    assert probe_lock_states == [False]
+    assert probe_manager.probe_lock_states == [False]
 
 
 def test_ownership_invalidation_closing_probe_runs_outside_session_lock() -> None:
@@ -1222,8 +1229,8 @@ def test_disconnect_canonical_state_manager_keeps_state_and_session_atomic() -> 
     )
 
     state_manager = BLEStateManager()
-    assert state_manager.transition_to(ConnectionState.CONNECTING)
-    assert state_manager.transition_to(ConnectionState.CONNECTED)
+    assert state_manager._transition_to(ConnectionState.CONNECTING)
+    assert state_manager._transition_to(ConnectionState.CONNECTED)
     state = BLESessionState(lock=state_manager.lock)
     previous_client: Any = SimpleNamespace(address="AA:BB:CC:DD:EE:FF")
     iface = cast(
@@ -1258,7 +1265,7 @@ def test_disconnect_canonical_state_manager_keeps_state_and_session_atomic() -> 
     assert plan.early_return is None
     assert iface.client is None
     assert state.disconnect_notified is True
-    assert state_manager.current_state == ConnectionState.DISCONNECTED
+    assert state_manager._current_state == ConnectionState.DISCONNECTED
 
 
 def test_transient_retry_revalidation_is_bounded_under_continuous_churn(

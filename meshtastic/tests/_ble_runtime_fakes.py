@@ -26,33 +26,33 @@ class _FakeStateManager:
         self.reset_calls = 0
 
     @property
-    def is_connected(self) -> bool:
+    def _is_connected(self) -> bool:
         """Return the configured connected state."""
         return self.connected
 
-    @is_connected.setter
-    def is_connected(self, value: bool) -> None:
+    @_is_connected.setter
+    def _is_connected(self, value: bool) -> None:
         """Update the configured connected state."""
         self.connected = value
 
     @property
-    def current_state(self) -> ConnectionState:
+    def _current_state(self) -> ConnectionState:
         """Return the configured connection state."""
         return self.state
 
-    @current_state.setter
-    def current_state(self, value: ConnectionState) -> None:
+    @_current_state.setter
+    def _current_state(self, value: ConnectionState) -> None:
         """Update the configured connection state."""
         self.state = value
 
-    def transition_to(self, new_state: ConnectionState) -> bool:
+    def _transition_to(self, new_state: ConnectionState) -> bool:
         """Record and apply a state transition."""
         self.transition_calls.append(new_state)
         self.state = new_state
         self.connected = new_state is ConnectionState.CONNECTED
         return True
 
-    def reset_to_disconnected(self) -> bool:
+    def _reset_to_disconnected(self) -> bool:
         """Record and apply a reset to disconnected state."""
         self.reset_calls += 1
         self.state = ConnectionState.DISCONNECTED
@@ -60,12 +60,12 @@ class _FakeStateManager:
         return True
 
     @property
-    def is_closing(self) -> bool:
+    def _is_closing(self) -> bool:
         """Return the configured closing state."""
         return self.closing
 
-    @is_closing.setter
-    def is_closing(self, value: bool) -> None:
+    @_is_closing.setter
+    def _is_closing(self, value: bool) -> None:
         """Update the configured closing state."""
         self.closing = value
 

@@ -37,14 +37,11 @@ patterns for code that embeds `mtjk` through the `meshtastic` package namespace.
   paths through bound collaborator instances.
 - Lifecycle runtime ownership is partitioned under `BLELifecycleController`
   into receive, disconnect, connection-ownership, and shutdown coordinators.
-- Underscore-prefixed methods are canonical for internal orchestration
-  collaborators (`state`, `coordination`);
-  runtime ownership is in controllers/coordinators/dispatchers.
-- `BLEInterface` uses collaborator APIs for state/notification interactions
-  (for example `NotificationManager._get_callback()/_subscribe()` and
-  `BLEStateManager` accessors such as `current_state`, `is_connected`,
-  `is_closing`, `can_connect`, `transition_to()`, `reset_to_disconnected()`) instead
-  of direct collaborator-private member reach-through.
+- Internal collaborator members have exactly one spelling: where a member was
+  historically doubled, the underscore name is canonical, while `lock`,
+  documented ports, and historical 2.7.7 names keep the spelling their
+  contract declares. Runtime ownership is in
+  controllers/coordinators/dispatchers.
 - Notification execution/registration paths are owned by
   `BLENotificationDispatcher`; `BLEInterface` wrappers call dispatcher APIs
   (`register_notifications`, `from_num_handler`,

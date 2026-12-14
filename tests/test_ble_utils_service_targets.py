@@ -503,7 +503,7 @@ def test_status_publish_closing_probe_failure_is_best_effort(
 
     class _RaisingStateManager:
         @property
-        def is_closing(self) -> bool:
+        def _is_closing(self) -> bool:
             raise RuntimeError("closing probe failed")
 
     class _ImmediateThread:
