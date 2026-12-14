@@ -154,9 +154,7 @@ class BLEConnectionOwnershipLifecycleCoordinator:
         elif canonical_state_owned:
             is_closing = False
         else:
-            is_closing = self._probe_bool_member(
-                state_manager, "is_closing", "_is_closing"
-            )
+            is_closing = self._probe_bool_member(state_manager, "_is_closing")
 
         if state_connected_getter is not None:
             result = state_connected_getter()
@@ -164,9 +162,7 @@ class BLEConnectionOwnershipLifecycleCoordinator:
         elif canonical_state_owned:
             state_connected = True
         else:
-            state_connected = self._probe_bool_member(
-                state_manager, "is_connected", "_is_connected"
-            )
+            state_connected = self._probe_bool_member(state_manager, "_is_connected")
 
         if client_connected_getter is not None:
             result = client_connected_getter(client)

@@ -395,8 +395,8 @@ the rest. `_BLEStateManagerPort` declares the members its lifecycle consumers re
 directly: `_current_state`, `_is_connected`, `_is_closing`,
 `_transition_to()`, `_reset_to_disconnected()`, and `lock`. The connection
 validator reads `_can_connect` directly on the state manager. The receive
-snapshot still probes `is_connecting` before `_is_connecting`, accepting a
-boolean property or callable returning a boolean.
+snapshot probes only `_is_connecting`, and the closing probe reads only
+`_is_closing`; both accept a boolean property or callable returning a boolean.
 
 ## Additional Public API Promotions
 
@@ -772,10 +772,11 @@ flows. The meshtastic.cli package remains internal implementation machinery.
   `get_attempt_count` (snake_case).
 - `meshtastic.interfaces.ble.runner.get_zombie_runner_count()` remains
   internal snake_case-only.
-- **Transitional:** some internal BLE collaborators accept both naming
-  spellings for test doubles. Use one canonical name for new internal hooks.
-- Existing `INTERNAL_COMPAT` entries are unchanged by that work and stay until
-  their status is decided individually.
+- Each internal BLE collaborator member has one spelling; doubled names use
+  the underscore member. Do not add a second spelling.
+- The internal dual-name compatibility layer is gone; `INTERNAL_COMPAT`
+  entries are the retained internal compatibility surface until their status
+  is decided individually.
 
 ## Maintenance Checklist
 

@@ -1104,8 +1104,8 @@ def test_receive_snapshot_compatibility_probes_run_outside_session_lock() -> Non
         SimpleNamespace(
             client=None,
             _state_manager=SimpleNamespace(
-                is_connecting=_is_connecting,
-                is_closing=_is_closing,
+                _is_connecting=_is_connecting,
+                _is_closing=_is_closing,
             ),
         ),
     )
@@ -1118,6 +1118,101 @@ def test_receive_snapshot_compatibility_probes_run_outside_session_lock() -> Non
         False,
     )  # noqa: SLF001
     assert probe_lock_states == [("connecting", False), ("closing", False)]
+
+
+def test_receive_closing_probe_reads_real_state_manager_property() -> None:
+    """The closing probe should read the real state manager's _is_closing property."""
+    from meshtastic.interfaces.ble.receive_service import BLEReceiveRecoveryController
+
+    manager = BLEStateManager()
+    iface = cast(
+        BLEInterface,
+        SimpleNamespace(client=None, _state_manager=manager),
+    )
+    controller = BLEReceiveRecoveryController(
+        iface, session_state=BLESessionState(lock=manager.lock)
+    )
+
+    assert manager._transition_to(ConnectionState.CONNECTING)
+    assert controller._probe_connection_closing_compat() is False  # noqa: SLF001
+    assert manager._transition_to(ConnectionState.DISCONNECTING)
+    assert controller._probe_connection_closing_compat() is True  # noqa: SLF001
+
+
+def test_receive_snapshot_reads_real_state_manager_property() -> None:
+    """The snapshot should report connecting via the state manager's _is_connecting property."""
+    from meshtastic.interfaces.ble.receive_service import BLEReceiveRecoveryController
+
+    manager = BLEStateManager()
+    iface = cast(
+        BLEInterface,
+        SimpleNamespace(client=None, _state_manager=manager),
+    )
+    controller = BLEReceiveRecoveryController(
+        iface, session_state=BLESessionState(lock=manager.lock)
+    )
+
+    assert manager._transition_to(ConnectionState.CONNECTING)
+    client, is_connecting, publish_pending, is_closing = (
+        controller._snapshot_client_state()
+    )
+    assert client is None
+    assert is_connecting is True
+    assert publish_pending is False
+    assert is_closing is False
+
+
+@pytest.mark.parametrize("flag", [True, False, 1, "true", None])
+def test_receive_snapshot_requires_boolean_state_flags(flag: object) -> None:
+    """Only a real boolean can open a connecting or closing gate."""
+    from meshtastic.interfaces.ble.receive_service import BLEReceiveRecoveryController
+
+    iface = cast(
+        BLEInterface,
+        SimpleNamespace(
+            client=None,
+            _state_manager=SimpleNamespace(
+                _is_connecting=flag,
+                _is_closing=lambda: flag,
+            ),
+        ),
+    )
+    controller = BLEReceiveRecoveryController(
+        iface, session_state=BLESessionState(lock=threading.RLock())
+    )
+
+    assert controller._snapshot_client_state() == (
+        None,
+        flag is True,
+        False,
+        flag is True,
+    )
+
+
+def test_receive_snapshot_tolerates_state_descriptor_failure() -> None:
+    """A failing optional state descriptor cannot abort the receive loop."""
+    from meshtastic.interfaces.ble.receive_service import BLEReceiveRecoveryController
+
+    class BrokenStateManager:
+        """Manager whose optional state reads fail."""
+
+        @property
+        def _is_connecting(self) -> bool:
+            raise RuntimeError("connecting probe failed")
+
+        @property
+        def _is_closing(self) -> bool:
+            raise RuntimeError("closing probe failed")
+
+    iface = cast(
+        BLEInterface,
+        SimpleNamespace(client=None, _state_manager=BrokenStateManager()),
+    )
+    controller = BLEReceiveRecoveryController(
+        iface, session_state=BLESessionState(lock=threading.RLock())
+    )
+
+    assert controller._snapshot_client_state() == (None, False, False, False)
 
 
 def test_disconnect_planning_runs_address_helpers_outside_session_lock() -> None:

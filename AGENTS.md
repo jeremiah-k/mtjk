@@ -62,6 +62,7 @@ package are not historical compatibility surface by default and should not get
 - Internal handlers and helpers stay `_snake_case`.
 - `ReconnectPolicy` is internal orchestration: canonical methods are `next_attempt` and `get_attempt_count` (snake_case).
 - Do not treat internal orchestration method names as public compatibility surface.
+- Each internal collaborator member has one spelling; doubled names use the underscore member; do not add a second spelling.
 
 ### BLE export boundary
 

@@ -7,7 +7,7 @@ import math
 import threading
 import time
 from collections.abc import Callable
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from meshtastic.interfaces.ble.compat_adapter import (
     _get_declared_callable,
@@ -118,7 +118,7 @@ class BLEShutdownLifecycleCoordinator:
         *,
         timeout: float | None = None,
     ) -> None:
-        """Run thread-coordinator cleanup via public/legacy compatibility hooks.
+        """Run thread-coordinator cleanup through its declared ``_cleanup`` hook.
 
         Parameters
         ----------
@@ -136,44 +136,35 @@ class BLEShutdownLifecycleCoordinator:
         if coordinator is None:
             logger.debug("Thread coordinator is unavailable; skipping cleanup")
             return
-        cleanup_hook = _get_declared_callable(coordinator, "cleanup")
-        if cleanup_hook is not None:
-            hook_name = "cleanup"
-        else:
-            legacy_cleanup = _get_declared_callable(coordinator, "_cleanup")
-            if legacy_cleanup is not None:
-                cleanup_hook = legacy_cleanup
-                hook_name = "_cleanup"
-            else:
-                logger.debug("Thread coordinator is missing cleanup/_cleanup")
-                return
+        cleanup_hook = _get_declared_callable(coordinator, "_cleanup")
+        if cleanup_hook is None:
+            logger.debug("Thread coordinator is missing _cleanup")
+            return
+        cleanup: Callable[[], None] = cleanup_hook
 
         if timeout is None:
             try:
-                cleanup_hook()
+                cleanup()
             except Exception:  # noqa: BLE001 - shutdown cleanup is best effort
                 _log_ble_failure(
                     _BLEFailureDisposition.BEST_EFFORT,
-                    "Error running thread coordinator %s()",
-                    hook_name,
+                    "Error running thread coordinator _cleanup()",
                 )
             return
 
         if timeout <= 0:
             logger.warning(
-                "Skipping thread coordinator %s(): close timeout budget exhausted.",
-                hook_name,
+                "Skipping thread coordinator _cleanup(): close timeout budget exhausted."
             )
             return
 
         def _run_cleanup() -> None:
             try:
-                cleanup_hook()
+                cleanup()
             except Exception:  # noqa: BLE001 - shutdown cleanup is best effort
                 _log_ble_failure(
                     _BLEFailureDisposition.BEST_EFFORT,
-                    "Error running thread coordinator %s()",
-                    hook_name,
+                    "Error running thread coordinator _cleanup()",
                 )
             finally:
                 with self._bounded_thread_lock:
@@ -190,8 +181,7 @@ class BLEShutdownLifecycleCoordinator:
                 previous_thread = self._bounded_cleanup_thread
                 if previous_thread is not None and previous_thread.is_alive():
                     logger.warning(
-                        "Skipping thread coordinator %s(): previous bounded cleanup thread is still running.",
-                        hook_name,
+                        "Skipping thread coordinator _cleanup(): previous bounded cleanup thread is still running."
                     )
                     return
                 self._bounded_cleanup_thread = cleanup_thread
@@ -209,9 +199,8 @@ class BLEShutdownLifecycleCoordinator:
         cleanup_thread.join(timeout=timeout)
         if cleanup_thread.is_alive():
             logger.warning(
-                "Timed out waiting %.3fs for thread coordinator %s() cleanup.",
+                "Timed out waiting %.3fs for thread coordinator _cleanup() cleanup.",
                 timeout,
-                hook_name,
             )
 
     def _await_management_shutdown(
@@ -672,16 +661,7 @@ class BLEShutdownLifecycleCoordinator:
         def _resolve_notification_cleanup(
             method_name: str,
         ) -> Callable[..., object] | None:
-            candidate_names = [method_name]
-            if method_name == "_unsubscribe_all":
-                candidate_names.append("unsubscribe_all")
-            elif method_name == "_cleanup_all":
-                candidate_names.append("cleanup_all")
-            for candidate_name in candidate_names:
-                method = _get_declared_callable(notification_manager, candidate_name)
-                if callable(method):
-                    return cast(Callable[..., object], method)
-            return None
+            return _get_declared_callable(notification_manager, method_name)
 
         if client is not None:
             gate_context = (
@@ -708,7 +688,7 @@ class BLEShutdownLifecycleCoordinator:
                                 unsubscribe_timeout
                             ):
                                 logger.warning(
-                                    "Skipping legacy notification unsubscribe_all() fallback: close timeout budget is active and the "
+                                    "Skipping notification _unsubscribe_all(): close timeout budget is active and the "
                                     "callable does not accept timeout."
                                 )
                                 return
