@@ -3,9 +3,9 @@ on:
   push:
     branches:
       - develop
-  pull_request:
-    # No branch filters: pull requests run the same validation whatever
-    # their base branch, so no base can silently skip CI.
+  # No branch filters: pull requests run the same validation whatever
+  # their base branch, so no base can silently skip CI.
+  pull_request: {}
   workflow_dispatch: {}
 
 permissions:
