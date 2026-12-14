@@ -224,17 +224,8 @@ ERROR_DISCOVERY_MANAGER_MISSING_DISCOVER_DEVICES: str = (
 ERROR_STATE_MANAGER_MISSING_BOOL_IS_CONNECTED: str = (
     "State manager is missing is_connected/_is_connected boolean members"
 )
-ERROR_CONNECTION_VALIDATOR_MISSING_CHECK_EXISTING_CLIENT: str = (
-    "Connection validator is missing check_existing_client/_check_existing_client"
-)
 ERROR_CONNECTION_ORCHESTRATOR_MISSING_ESTABLISH_CONNECTION: str = (
     "Connection orchestrator is missing establish_connection/_establish_connection"
-)
-ERROR_CLIENT_MANAGER_MISSING_SAFE_CLOSE_CLIENT: str = (
-    "Client manager is missing safe_close_client/_safe_close_client"
-)
-ERROR_CLIENT_MANAGER_MISSING_UPDATE_CLIENT_REFERENCE: str = (
-    "Client manager is missing update_client_reference/_update_client_reference"
 )
 
 
@@ -1959,8 +1950,6 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
         normalized_request: str | None,
         last_connection_request: str | None,
     ) -> bool:
-        # Transitional collaborator wrapper; see docs/compatibility.md
-        # (Non-Public and Boundary Rules).
         """Check whether an existing client matches the requested connection target.
 
         Parameters
@@ -1977,25 +1966,11 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
         bool
             ``True`` when the client is considered a compatible existing
             connection target.
-
-        Raises
-        ------
-        AttributeError
-            If neither supported validator compatibility method exists.
         """
-        return bool(
-            self._compat_dispatch_callable(
-                self._connection_validator,
-                public_name="check_existing_client",
-                legacy_name="_check_existing_client",
-                fallback_attr_name=None,
-                error_message=ERROR_CONNECTION_VALIDATOR_MISSING_CHECK_EXISTING_CLIENT,
-                args=(
-                    client,
-                    normalized_request,
-                    last_connection_request,
-                ),
-            )
+        return self._connection_validator._check_existing_client(
+            client,
+            normalized_request,
+            last_connection_request,
         )
 
     def _establish_connection(
@@ -2078,9 +2053,7 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
         *,
         disconnect_timeout: float | None = None,
     ) -> None:
-        # Transitional collaborator wrapper; see docs/compatibility.md
-        # (Non-Public and Boundary Rules).
-        """Close a BLE client via client-manager compatibility dispatch.
+        """Close a BLE client through the client manager.
 
         Parameters
         ----------
@@ -2091,40 +2064,16 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
         -------
         None
             Cleanup is performed for side effects only.
-
-        Raises
-        ------
-        AttributeError
-            If no supported client-close helper exists on the manager.
         """
-        try:
-            self._compat_dispatch_callable(
-                self._client_manager,
-                public_name="safe_close_client",
-                legacy_name="_safe_close_client",
-                fallback_attr_name=None,
-                error_message=ERROR_CLIENT_MANAGER_MISSING_SAFE_CLOSE_CLIENT,
-                args=(client,),
-                kwargs={"disconnect_timeout": disconnect_timeout},
-            )
-        except TypeError as exc:
-            if not _is_unexpected_keyword_error(exc, "disconnect_timeout"):
-                raise
-            self._compat_dispatch_callable(
-                self._client_manager,
-                public_name="safe_close_client",
-                legacy_name="_safe_close_client",
-                fallback_attr_name=None,
-                error_message=ERROR_CLIENT_MANAGER_MISSING_SAFE_CLOSE_CLIENT,
-                args=(client,),
-            )
+        self._client_manager._safe_close_client(
+            client,
+            disconnect_timeout=disconnect_timeout,
+        )
 
     def _client_manager_update_client_reference(
         self, client: BLEClient, previous_client: BLEClient
     ) -> None:
-        # Transitional collaborator wrapper; see docs/compatibility.md
-        # (Non-Public and Boundary Rules).
-        """Update active-client reference via manager compatibility dispatch.
+        """Update the active-client reference through the client manager.
 
         Parameters
         ----------
@@ -2137,20 +2086,8 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
         -------
         None
             Update is performed for side effects only.
-
-        Raises
-        ------
-        AttributeError
-            If no supported update-client-reference helper is available.
         """
-        self._compat_dispatch_callable(
-            self._client_manager,
-            public_name="update_client_reference",
-            legacy_name="_update_client_reference",
-            fallback_attr_name=None,
-            error_message=ERROR_CLIENT_MANAGER_MISSING_UPDATE_CLIENT_REFERENCE,
-            args=(client, previous_client),
-        )
+        self._client_manager._update_client_reference(client, previous_client)
 
     @staticmethod
     def _retry_policy_should_retry(policy: object, attempt: int) -> bool:

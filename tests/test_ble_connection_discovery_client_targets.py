@@ -35,7 +35,6 @@ from tests.test_ble_interface_fixtures import DummyClient, _build_interface
 pytestmark = pytest.mark.unit
 
 TEST_BLE_ADDRESS = "AA:BB:CC:DD:EE:FF"
-TEST_CONNECT_TIMEOUT_SECONDS = 5.0
 
 
 class _TestBLEError(Exception):
@@ -139,7 +138,7 @@ def test_connection_helpers_cover_mock_import_and_inline_safe_cleanup(
 def test_client_manager_thread_dispatch_and_wrapper_paths(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """ClientManager thread helpers/wrappers should cover public/legacy/missing paths."""
+    """ClientManager thread helpers should cover declared-hook and missing paths."""
     manager = ClientManager(
         BLEStateManager(),
         RLock(),
@@ -149,7 +148,7 @@ def test_client_manager_thread_dispatch_and_wrapper_paths(
 
     created = cast(Any, SimpleNamespace(name="created"))
     manager.thread_coordinator = cast(
-        Any, SimpleNamespace(create_thread=lambda **_kwargs: created)
+        Any, SimpleNamespace(_create_thread=lambda **_kwargs: created)
     )
     assert (
         manager._thread_create_thread(
@@ -180,12 +179,12 @@ def test_client_manager_thread_dispatch_and_wrapper_paths(
 
     manager._create_client = MagicMock(return_value=DummyClient())  # type: ignore[method-assign]
     assert isinstance(
-        manager.create_client(TEST_BLE_ADDRESS, lambda _client: None),
+        manager._create_client(TEST_BLE_ADDRESS, lambda _client: None),
         DummyClient,
     )
 
     manager._connect_client = MagicMock(return_value=None)  # type: ignore[method-assign]
-    manager.connect_client(cast(BLEClient, DummyClient()))
+    manager._connect_client(cast(BLEClient, DummyClient()))
     manager._connect_client.assert_called_once()
 
 
@@ -225,7 +224,7 @@ def test_client_manager_connect_client_recovers_from_services_property_bleak_err
 
 
 def test_client_manager_update_reference_thread_failure_closes_inline() -> None:
-    """update_client_reference should close old client inline on thread start failure."""
+    """_update_client_reference should close old client inline on thread start failure."""
     lock = RLock()
     manager = ClientManager(
         BLEStateManager(), lock, cast(Any, SimpleNamespace()), BLEErrorHandler()
@@ -248,7 +247,7 @@ def test_client_manager_update_reference_thread_failure_closes_inline() -> None:
 
 
 def test_client_manager_safe_close_client_hook_and_wrapper_paths() -> None:
-    """safe-close helper should cover keyword/positional hook fallback and wrapper event path."""
+    """safe-close helper should cover keyword/positional hook fallback and event signaling."""
     manager = ClientManager(
         BLEStateManager(),
         RLock(),
@@ -282,75 +281,17 @@ def test_client_manager_safe_close_client_hook_and_wrapper_paths() -> None:
     manager._safe_close_client(cast(BLEClient, client))
 
     event = Event()
-    manager.safe_close_client(cast(BLEClient, client), event=event)
+    manager._safe_close_client(cast(BLEClient, client), event=event)
     assert event.is_set()
 
 
-def test_connection_orchestrator_dispatch_set_event_and_kwarg_fallbacks(
+def test_orchestrator_thread_set_event_missing_hook_is_noop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Orchestrator dispatch helpers should cover missing/default and kwarg compatibility retries."""
+    """Missing thread-event hooks should be skipped without raising."""
     with _make_orchestrator(monkeypatch) as (_iface, orchestrator):
-        assert (
-            orchestrator._dispatch_public_or_underscore(
-                target=SimpleNamespace(),
-                public_name="missing",
-                underscore_name="_missing",
-                call_member=False,
-                default_if_missing="default",
-            )
-            == "default"
-        )
-
         orchestrator.thread_coordinator = cast(Any, SimpleNamespace())
         orchestrator._thread_set_event("reconnected_event")
-
-        create_calls: list[dict[str, object]] = []
-
-        def _create_client(
-            _device: object, _cb: object, **kwargs: object
-        ) -> DummyClient:
-            create_calls.append(dict(kwargs))
-            if "pair_on_connect" in kwargs:
-                raise TypeError(  # noqa: TRY003 - intentional fixture message shape
-                    "create_client() got an unexpected keyword argument 'pair_on_connect'"
-                )
-            if "connect_timeout" in kwargs:
-                raise TypeError(  # noqa: TRY003 - intentional fixture message shape
-                    "create_client() got an unexpected keyword argument 'connect_timeout'"
-                )
-            return DummyClient()
-
-        orchestrator.client_manager = cast(
-            Any, SimpleNamespace(create_client=_create_client)
-        )
-        created = orchestrator._client_manager_create_client(
-            TEST_BLE_ADDRESS,
-            lambda _client: None,
-            pair_on_connect=True,
-            connect_timeout=TEST_CONNECT_TIMEOUT_SECONDS,
-        )
-        assert isinstance(created, DummyClient)
-        assert create_calls[-1] == {}
-        assert any("pair_on_connect" in call for call in create_calls[:-1])
-        assert any("connect_timeout" in call for call in create_calls[:-1])
-
-        connect_calls: list[dict[str, object]] = []
-
-        def _connect_client(_client: object, **kwargs: object) -> None:
-            connect_calls.append(dict(kwargs))
-            if "timeout" in kwargs:
-                raise TypeError(  # noqa: TRY003 - intentional fixture message shape
-                    "connect_client() got an unexpected keyword argument 'timeout'"
-                )
-
-        orchestrator.client_manager = cast(
-            Any, SimpleNamespace(connect_client=_connect_client)
-        )
-        orchestrator._client_manager_connect_client(
-            cast(BLEClient, DummyClient()), timeout=1.0
-        )
-        assert connect_calls == [{"timeout": 1.0}, {}]
 
 
 def test_connection_orchestrator_direct_and_retry_exception_paths(
@@ -359,7 +300,7 @@ def test_connection_orchestrator_direct_and_retry_exception_paths(
     """Direct/retry connect helpers should close clients on exceptional paths."""
     with _make_orchestrator(monkeypatch) as (_iface, orchestrator):
         closed_clients: list[object] = []
-        orchestrator._client_manager_safe_close_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._safe_close_client = cast(  # type: ignore[method-assign]
             Any, lambda client: closed_clients.append(client)
         )
 
@@ -369,10 +310,10 @@ def test_connection_orchestrator_direct_and_retry_exception_paths(
         created_client = _SimpleClient()
         created_client.address = TEST_BLE_ADDRESS
         created_client.bleak_client = SimpleNamespace(address=TEST_BLE_ADDRESS)
-        orchestrator._client_manager_create_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._create_client = cast(  # type: ignore[method-assign]
             Any, lambda *_args, **_kwargs: created_client
         )
-        orchestrator._client_manager_connect_client = lambda *_args, **_kwargs: None  # type: ignore[method-assign]
+        orchestrator.client_manager._connect_client = lambda *_args, **_kwargs: None  # type: ignore[method-assign]
         orchestrator._raise_if_interface_closing = lambda: None  # type: ignore[method-assign]
         orchestrator._finalize_connection = lambda *_args, **_kwargs: (  # type: ignore[method-assign]
             _ for _ in ()
@@ -396,10 +337,10 @@ def test_connection_orchestrator_direct_and_retry_exception_paths(
 
         closed_clients.clear()
         retry_client = _SimpleClient()
-        orchestrator._client_manager_create_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._create_client = cast(  # type: ignore[method-assign]
             Any, lambda *_args, **_kwargs: retry_client
         )
-        orchestrator._client_manager_connect_client = lambda *_args, **_kwargs: (  # type: ignore[method-assign]
+        orchestrator.client_manager._connect_client = lambda *_args, **_kwargs: (  # type: ignore[method-assign]
             _ for _ in ()
         ).throw(
             RuntimeError("connect failed")
@@ -450,15 +391,15 @@ def test_attempt_direct_connect_allows_discovery_for_derived_address(
     with _make_orchestrator(monkeypatch) as (_iface, orchestrator):
         direct_client = DummyClient()
         closed_clients: list[object] = []
-        orchestrator._client_manager_create_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._create_client = cast(  # type: ignore[method-assign]
             Any, lambda *_args, **_kwargs: direct_client
         )
-        orchestrator._client_manager_connect_client = lambda *_args, **_kwargs: (  # type: ignore[method-assign]
+        orchestrator.client_manager._connect_client = lambda *_args, **_kwargs: (  # type: ignore[method-assign]
             _ for _ in ()
         ).throw(
             TimeoutError("direct fail")
         )
-        orchestrator._client_manager_safe_close_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._safe_close_client = cast(  # type: ignore[method-assign]
             Any, lambda client: closed_clients.append(client)
         )
 
@@ -500,7 +441,7 @@ def test_connection_orchestrator_finalize_and_establish_error_paths(
                 lambda: None,
             )
 
-        orchestrator._validator_validate_connection_request = lambda: None  # type: ignore[method-assign]
+        orchestrator.validator._validate_connection_request = lambda: None  # type: ignore[method-assign]
         orchestrator._raise_if_interface_closing = lambda: None  # type: ignore[method-assign]
         orchestrator._prepare_connection_target = lambda **_kwargs: ("AA", "aa", True)  # type: ignore[method-assign]
         orchestrator._resolve_connection_timeouts = lambda **_kwargs: (1.0, 1.0)  # type: ignore[method-assign]
@@ -519,7 +460,7 @@ def test_connection_orchestrator_finalize_and_establish_error_paths(
             RuntimeError("boom")
         )
         closed: list[object] = []
-        orchestrator._client_manager_safe_close_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._safe_close_client = cast(  # type: ignore[method-assign]
             Any, lambda c: closed.append(c)
         )
         orchestrator._transition_failure_to_disconnected = cast(  # type: ignore[method-assign]
@@ -627,10 +568,10 @@ def test_client_error_handler_and_connection_state_branches(
 
 
 def test_connection_validator_client_wrapper_and_manager_remaining_branches() -> None:
-    """Connection validator/client manager should hit remaining wrapper/start/cleanup paths."""
+    """Connection validator/client manager should hit remaining member/start/cleanup paths."""
     validator = ConnectionValidator(BLEStateManager(), RLock(), _TestBLEError)
     assert (
-        validator.check_existing_client(
+        validator._check_existing_client(
             cast(
                 BLEClient, SimpleNamespace(is_connected=True, address=TEST_BLE_ADDRESS)
             ),
@@ -650,9 +591,9 @@ def test_connection_validator_client_wrapper_and_manager_remaining_branches() ->
         BLEStateManager(), RLock(), cast(Any, SimpleNamespace()), BLEErrorHandler()
     )
     started: list[object] = []
-    marker = cast(Any, SimpleNamespace(name="public-start"))
+    marker = cast(Any, SimpleNamespace(name="underscore-start"))
     manager.thread_coordinator = cast(
-        Any, SimpleNamespace(start_thread=lambda thread: started.append(thread))
+        Any, SimpleNamespace(_start_thread=lambda thread: started.append(thread))
     )
     manager._thread_start_thread(marker)
     assert started == [marker]
@@ -728,56 +669,6 @@ def test_orchestrator_dispatch_and_event_remaining_branches(
             == "fallback"
         )
 
-        validator = ConnectionValidator(BLEStateManager(), RLock(), _TestBLEError)
-        with pytest.raises(AttributeError):
-            orchestrator._dispatch_public_or_underscore(
-                target=validator,
-                public_name="missing",
-                underscore_name="_missing",
-                prefer_instance_type=ConnectionValidator,
-                call_member=True,
-            )
-
-        validator_non_callable = ConnectionValidator(
-            BLEStateManager(), RLock(), _TestBLEError
-        )
-        validator_non_callable.validate_connection_request = cast(Any, 123)  # type: ignore[method-assign]
-        with pytest.raises(AttributeError):
-            orchestrator._dispatch_public_or_underscore(
-                target=validator_non_callable,
-                public_name="validate_connection_request",
-                underscore_name="_validate_connection_request",
-                prefer_instance_type=ConnectionValidator,
-                call_member=True,
-            )
-
-        called: list[str] = []
-        validator_callable = ConnectionValidator(
-            BLEStateManager(), RLock(), _TestBLEError
-        )
-        validator_callable.validate_connection_request = lambda: called.append("called")  # type: ignore[method-assign]
-        assert (
-            orchestrator._dispatch_public_or_underscore(
-                target=validator_callable,
-                public_name="validate_connection_request",
-                underscore_name="_validate_connection_request",
-                prefer_instance_type=ConnectionValidator,
-                call_member=True,
-            )
-            is None
-        )
-        assert called == ["called"]
-        assert (
-            orchestrator._dispatch_public_or_underscore(
-                target=validator_callable,
-                public_name="BLEError",
-                underscore_name="_ble_error",
-                prefer_instance_type=ConnectionValidator,
-                call_member=False,
-            )
-            is _TestBLEError
-        )
-
         with pytest.raises(AttributeError):
             orchestrator._dispatch_public_or_underscore(
                 target=SimpleNamespace(),
@@ -800,48 +691,19 @@ def test_orchestrator_dispatch_and_event_remaining_branches(
 def test_orchestrator_create_connect_direct_retry_remaining_branches(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Create/connect/direct/retry helpers should hit remaining TypeError and cleanup branches."""
+    """Direct/retry helpers should close clients on exceptional branches."""
     with _make_orchestrator(monkeypatch) as (_iface, orchestrator):
-        orchestrator.client_manager = cast(
-            Any,
-            SimpleNamespace(
-                create_client=lambda *_args, **_kwargs: (_ for _ in ()).throw(
-                    TypeError("plain typeerror")
-                )
-            ),
-        )
-        with pytest.raises(TypeError, match="plain typeerror"):
-            orchestrator._client_manager_create_client(
-                TEST_BLE_ADDRESS,
-                lambda _client: None,
-                pair_on_connect=True,
-                connect_timeout=1.0,
-            )
-
-        orchestrator.client_manager = cast(
-            Any,
-            SimpleNamespace(
-                connect_client=lambda *_args, **_kwargs: (_ for _ in ()).throw(
-                    TypeError("plain typeerror")
-                )
-            ),
-        )
-        with pytest.raises(TypeError, match="plain typeerror"):
-            orchestrator._client_manager_connect_client(
-                cast(BLEClient, DummyClient()), timeout=1.0
-            )
-
         direct_client = DummyClient()
         closed_clients: list[object] = []
-        orchestrator._client_manager_create_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._create_client = cast(  # type: ignore[method-assign]
             Any, lambda *_args, **_kwargs: direct_client
         )
-        orchestrator._client_manager_connect_client = lambda *_args, **_kwargs: (  # type: ignore[method-assign]
+        orchestrator.client_manager._connect_client = lambda *_args, **_kwargs: (  # type: ignore[method-assign]
             _ for _ in ()
         ).throw(
             ValueError("direct fail")
         )
-        orchestrator._client_manager_safe_close_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._safe_close_client = cast(  # type: ignore[method-assign]
             Any, lambda client: closed_clients.append(client)
         )
         with pytest.raises(ValueError, match="direct fail"):
@@ -860,10 +722,10 @@ def test_orchestrator_create_connect_direct_retry_remaining_branches(
 
         retry_client = DummyClient()
         closed_clients.clear()
-        orchestrator._client_manager_create_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._create_client = cast(  # type: ignore[method-assign]
             Any, lambda *_args, **_kwargs: retry_client
         )
-        orchestrator._client_manager_connect_client = lambda *_args, **_kwargs: (  # type: ignore[method-assign]
+        orchestrator.client_manager._connect_client = lambda *_args, **_kwargs: (  # type: ignore[method-assign]
             _ for _ in ()
         ).throw(
             SystemExit()
@@ -882,10 +744,10 @@ def test_orchestrator_create_connect_direct_retry_remaining_branches(
 
         retry_client = DummyClient()
         closed_clients.clear()
-        orchestrator._client_manager_create_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._create_client = cast(  # type: ignore[method-assign]
             Any, lambda *_args, **_kwargs: retry_client
         )
-        orchestrator._client_manager_connect_client = lambda *_args, **_kwargs: (  # type: ignore[method-assign]
+        orchestrator.client_manager._connect_client = lambda *_args, **_kwargs: (  # type: ignore[method-assign]
             _ for _ in ()
         ).throw(
             BleakError("retry fail")
@@ -904,14 +766,14 @@ def test_orchestrator_create_connect_direct_retry_remaining_branches(
 
         first_retry_client = DummyClient()
         closed_clients.clear()
-        orchestrator._client_manager_create_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._create_client = cast(  # type: ignore[method-assign]
             Any, lambda *_args, **_kwargs: first_retry_client
         )
 
         def _connect_side_effect(*_args: object, **_kwargs: object) -> None:
             raise BleakDeviceNotFoundError("device not found")
 
-        orchestrator._client_manager_connect_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._connect_client = cast(  # type: ignore[method-assign]
             Any, _connect_side_effect
         )
         orchestrator._compat_find_device = cast(  # type: ignore[method-assign]
@@ -939,10 +801,10 @@ def test_orchestrator_attempt_direct_connect_maps_dbus_error_to_typed_error(
     """Direct-connect DBus failures should normalize to BLEDBusTransportError."""
     with _make_orchestrator(monkeypatch) as (iface, orchestrator):
         direct_client = DummyClient()
-        orchestrator._client_manager_create_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._create_client = cast(  # type: ignore[method-assign]
             Any, lambda *_args, **_kwargs: direct_client
         )
-        orchestrator._client_manager_connect_client = lambda *_args, **_kwargs: (  # type: ignore[method-assign]
+        orchestrator.client_manager._connect_client = lambda *_args, **_kwargs: (  # type: ignore[method-assign]
             _ for _ in ()
         ).throw(
             BleakDBusError(
@@ -951,7 +813,7 @@ def test_orchestrator_attempt_direct_connect_maps_dbus_error_to_typed_error(
             )
         )
         orchestrator._should_attempt_stale_bluez_cleanup = lambda **_kwargs: False  # type: ignore[method-assign]
-        orchestrator._client_manager_safe_close_client = lambda *_args, **_kwargs: None  # type: ignore[method-assign]
+        orchestrator.client_manager._safe_close_client = lambda *_args, **_kwargs: None  # type: ignore[method-assign]
 
         with pytest.raises(BLEDBusTransportError) as exc_info:
             orchestrator._attempt_direct_connect(
@@ -979,16 +841,16 @@ def test_orchestrator_attempt_direct_connect_maps_dbus_eof_to_typed_error(
     """A closed dbus-fast transport should use the typed DBus error path."""
     with _make_orchestrator(monkeypatch) as (iface, orchestrator):
         direct_client = DummyClient()
-        orchestrator._client_manager_create_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._create_client = cast(  # type: ignore[method-assign]
             Any, lambda *_args, **_kwargs: direct_client
         )
-        orchestrator._client_manager_connect_client = lambda *_args, **_kwargs: (  # type: ignore[method-assign]
+        orchestrator.client_manager._connect_client = lambda *_args, **_kwargs: (  # type: ignore[method-assign]
             _ for _ in ()
         ).throw(
             EOFError()
         )
         orchestrator._should_attempt_stale_bluez_cleanup = lambda **_kwargs: False  # type: ignore[method-assign]
-        orchestrator._client_manager_safe_close_client = lambda *_args, **_kwargs: None  # type: ignore[method-assign]
+        orchestrator.client_manager._safe_close_client = lambda *_args, **_kwargs: None  # type: ignore[method-assign]
 
         with pytest.raises(BLEDBusTransportError) as exc_info:
             orchestrator._attempt_direct_connect(
@@ -1018,15 +880,15 @@ def test_orchestrator_retry_connect_maps_dbus_eof_to_typed_error(
     with _make_orchestrator(monkeypatch) as (iface, orchestrator):
         retry_client = DummyClient()
         closed_clients: list[DummyClient] = []
-        orchestrator._client_manager_create_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._create_client = cast(  # type: ignore[method-assign]
             Any, lambda *_args, **_kwargs: retry_client
         )
-        orchestrator._client_manager_connect_client = lambda *_args, **_kwargs: (  # type: ignore[method-assign]
+        orchestrator.client_manager._connect_client = lambda *_args, **_kwargs: (  # type: ignore[method-assign]
             _ for _ in ()
         ).throw(
             EOFError()
         )
-        orchestrator._client_manager_safe_close_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._safe_close_client = cast(  # type: ignore[method-assign]
             Any, lambda client: closed_clients.append(client)
         )
 
@@ -1059,7 +921,7 @@ def test_orchestrator_stale_cleanup_retry_maps_dbus_eof_to_typed_error(
         retry_client = DummyClient()
         clients = iter((direct_client, retry_client))
         closed_clients: list[DummyClient] = []
-        orchestrator._client_manager_create_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._create_client = cast(  # type: ignore[method-assign]
             Any,
             lambda *_args, **_kwargs: next(clients),
         )
@@ -1072,10 +934,10 @@ def test_orchestrator_stale_cleanup_retry_maps_dbus_eof_to_typed_error(
                 )
             raise EOFError()
 
-        orchestrator._client_manager_connect_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._connect_client = cast(  # type: ignore[method-assign]
             Any, _connect_client
         )
-        orchestrator._client_manager_safe_close_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._safe_close_client = cast(  # type: ignore[method-assign]
             Any, lambda client: closed_clients.append(client)
         )
         orchestrator._should_attempt_stale_bluez_cleanup = lambda **_kwargs: True  # type: ignore[method-assign]
@@ -1111,15 +973,15 @@ def test_orchestrator_attempt_direct_connect_uses_stale_cleanup_retry(
         direct_client = DummyClient()
         retried_client = DummyClient()
         closed_clients: list[object] = []
-        orchestrator._client_manager_create_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._create_client = cast(  # type: ignore[method-assign]
             Any, lambda *_args, **_kwargs: direct_client
         )
-        orchestrator._client_manager_connect_client = lambda *_args, **_kwargs: (  # type: ignore[method-assign]
+        orchestrator.client_manager._connect_client = lambda *_args, **_kwargs: (  # type: ignore[method-assign]
             _ for _ in ()
         ).throw(
             BleakDBusError("dbus", ["busy"])
         )
-        orchestrator._client_manager_safe_close_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._safe_close_client = cast(  # type: ignore[method-assign]
             Any, lambda client: closed_clients.append(client)
         )
         cleanup_attempts = 0
@@ -1170,13 +1032,13 @@ def test_orchestrator_attempt_stale_cleanup_forwards_disconnect_timeout(
         cleanup_client = DummyClient()
         observed_timeout: list[float | None] = []
         connect_calls: list[tuple[object, float | None]] = []
-        orchestrator._client_manager_create_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._create_client = cast(  # type: ignore[method-assign]
             Any, lambda *_args, **_kwargs: cleanup_client
         )
-        orchestrator._client_manager_connect_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._connect_client = cast(  # type: ignore[method-assign]
             Any, lambda client, timeout=None: connect_calls.append((client, timeout))
         )
-        orchestrator._client_manager_safe_close_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._safe_close_client = cast(  # type: ignore[method-assign]
             Any,
             lambda _client, disconnect_timeout=None: observed_timeout.append(
                 disconnect_timeout
@@ -1200,7 +1062,7 @@ def test_orchestrator_attempt_stale_cleanup_connect_failure_is_best_effort(
     with _make_orchestrator(monkeypatch) as (_iface, orchestrator):
         cleanup_client = DummyClient()
         closed_clients: list[object] = []
-        orchestrator._client_manager_create_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._create_client = cast(  # type: ignore[method-assign]
             Any, lambda *_args, **_kwargs: cleanup_client
         )
 
@@ -1208,10 +1070,10 @@ def test_orchestrator_attempt_stale_cleanup_connect_failure_is_best_effort(
             del timeout
             raise TimeoutError("cleanup connect timed out")
 
-        orchestrator._client_manager_connect_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._connect_client = cast(  # type: ignore[method-assign]
             Any, _fail_connect
         )
-        orchestrator._client_manager_safe_close_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._safe_close_client = cast(  # type: ignore[method-assign]
             Any,
             lambda client, disconnect_timeout=None: closed_clients.append(client),
         )
@@ -1234,11 +1096,11 @@ def test_orchestrator_attempt_stale_cleanup_safe_close_runs_after_disconnect_fai
             disconnect_exception=BleakError("disconnect failed")
         )
         closed_clients: list[object] = []
-        orchestrator._client_manager_create_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._create_client = cast(  # type: ignore[method-assign]
             Any, lambda *_args, **_kwargs: cleanup_client
         )
-        orchestrator._client_manager_connect_client = lambda *_args, **_kwargs: None  # type: ignore[method-assign]
-        orchestrator._client_manager_safe_close_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._connect_client = lambda *_args, **_kwargs: None  # type: ignore[method-assign]
+        orchestrator.client_manager._safe_close_client = cast(  # type: ignore[method-assign]
             Any,
             lambda client, disconnect_timeout=None: closed_clients.append(client),
         )
@@ -1315,11 +1177,11 @@ def test_orchestrator_attempt_direct_connect_rejects_explicit_address_mismatch(
         mismatch_client.address = "11:22:33:44:55:66"
         mismatch_client.bleak_client = SimpleNamespace(address="11:22:33:44:55:66")
         closed_clients: list[object] = []
-        orchestrator._client_manager_create_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._create_client = cast(  # type: ignore[method-assign]
             Any, lambda *_args, **_kwargs: mismatch_client
         )
-        orchestrator._client_manager_connect_client = lambda *_args, **_kwargs: None  # type: ignore[method-assign]
-        orchestrator._client_manager_safe_close_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._connect_client = lambda *_args, **_kwargs: None  # type: ignore[method-assign]
+        orchestrator.client_manager._safe_close_client = cast(  # type: ignore[method-assign]
             Any, lambda client: closed_clients.append(client)
         )
         orchestrator._finalize_connection = MagicMock()  # type: ignore[method-assign]
@@ -1365,15 +1227,15 @@ def test_orchestrator_retry_target_timeout_and_discovery_typing(
     """Retry connect timeouts and discovery misses should map to typed BLE errors."""
     with _make_orchestrator(monkeypatch) as (iface, orchestrator):
         retry_client = DummyClient()
-        orchestrator._client_manager_create_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._create_client = cast(  # type: ignore[method-assign]
             Any, lambda *_args, **_kwargs: retry_client
         )
-        orchestrator._client_manager_connect_client = lambda *_args, **_kwargs: (  # type: ignore[method-assign]
+        orchestrator.client_manager._connect_client = lambda *_args, **_kwargs: (  # type: ignore[method-assign]
             _ for _ in ()
         ).throw(
             TimeoutError("timed out")
         )
-        orchestrator._client_manager_safe_close_client = lambda *_args, **_kwargs: None  # type: ignore[method-assign]
+        orchestrator.client_manager._safe_close_client = lambda *_args, **_kwargs: None  # type: ignore[method-assign]
 
         with pytest.raises(BLEConnectionTimeoutError) as timeout_exc:
             orchestrator._connect_retry_target(
@@ -1413,7 +1275,7 @@ def test_establish_connection_preserves_typed_timeout_without_rewrapping(
             requested_identifier=TEST_BLE_ADDRESS,
             timeout=1.5,
         )
-        orchestrator._validator_validate_connection_request = lambda: None  # type: ignore[method-assign]
+        orchestrator.validator._validate_connection_request = lambda: None  # type: ignore[method-assign]
         orchestrator._raise_if_interface_closing = lambda: None  # type: ignore[method-assign]
         orchestrator._prepare_connection_target = lambda **_kwargs: (  # type: ignore[method-assign]
             TEST_BLE_ADDRESS,
@@ -1430,7 +1292,7 @@ def test_establish_connection_preserves_typed_timeout_without_rewrapping(
         orchestrator._transition_failure_to_disconnected = cast(  # type: ignore[method-assign]
             Any, lambda _ctx: None
         )
-        orchestrator._client_manager_safe_close_client = lambda *_args, **_kwargs: None  # type: ignore[method-assign]
+        orchestrator.client_manager._safe_close_client = lambda *_args, **_kwargs: None  # type: ignore[method-assign]
 
         with pytest.raises(BLEConnectionTimeoutError) as exc_info:
             orchestrator._establish_connection(
@@ -1495,7 +1357,7 @@ def test_orchestrator_finalize_and_establish_remaining_branches(
 
         retry_client = DummyClient()
         closed_clients: list[object] = []
-        orchestrator._validator_validate_connection_request = lambda: None  # type: ignore[method-assign]
+        orchestrator.validator._validate_connection_request = lambda: None  # type: ignore[method-assign]
         orchestrator._raise_if_interface_closing = lambda: None  # type: ignore[method-assign]
         orchestrator._prepare_connection_target = lambda **_kwargs: ("AA", "aa", True)  # type: ignore[method-assign]
         orchestrator._resolve_connection_timeouts = lambda **_kwargs: (1.0, 1.0)  # type: ignore[method-assign]
@@ -1507,7 +1369,7 @@ def test_orchestrator_finalize_and_establish_remaining_branches(
         orchestrator._connect_retry_target = cast(  # type: ignore[method-assign]
             Any, lambda **_kwargs: (retry_client, "AA")
         )
-        orchestrator._client_manager_safe_close_client = cast(  # type: ignore[method-assign]
+        orchestrator.client_manager._safe_close_client = cast(  # type: ignore[method-assign]
             Any, lambda client: closed_clients.append(client)
         )
         orchestrator._transition_failure_to_disconnected = cast(  # type: ignore[method-assign]

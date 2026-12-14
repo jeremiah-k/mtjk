@@ -1995,7 +1995,7 @@ def test_validator_check_existing_client_dispatches() -> None:
 
     # Mock the validator to return True
     iface._connection_validator = MagicMock()
-    iface._connection_validator.check_existing_client = MagicMock(return_value=True)
+    iface._connection_validator._check_existing_client = MagicMock(return_value=True)
 
     result = iface._validator_check_existing_client(
         cast(BLEClient, client),
@@ -2063,15 +2063,20 @@ def test_client_manager_safe_close_client_dispatches() -> None:
     iface = _build_minimal_interface()
     client = DummyClient()
 
-    close_calls: list[Any] = []
     iface._client_manager = MagicMock()
-    iface._client_manager.safe_close_client = MagicMock(
-        side_effect=lambda c: close_calls.append(c)
-    )
 
     iface._client_manager_safe_close_client(cast(BLEClient, client))
+    iface._client_manager._safe_close_client.assert_called_once_with(
+        client, disconnect_timeout=None
+    )
+    iface._client_manager._safe_close_client.reset_mock()
 
-    assert len(close_calls) == 1
+    iface._client_manager_safe_close_client(
+        cast(BLEClient, client), disconnect_timeout=2.5
+    )
+    iface._client_manager._safe_close_client.assert_called_once_with(
+        client, disconnect_timeout=2.5
+    )
 
 
 def test_client_manager_update_client_reference_dispatches() -> None:
@@ -2079,19 +2084,16 @@ def test_client_manager_update_client_reference_dispatches() -> None:
     iface = _build_minimal_interface()
     old_client = DummyClient("old")
     new_client = DummyClient("new")
-
-    update_calls: list[tuple[Any, Any]] = []
     iface._client_manager = MagicMock()
-    iface._client_manager.update_client_reference = MagicMock(
-        side_effect=lambda c, p: update_calls.append((c, p))
-    )
 
     iface._client_manager_update_client_reference(
         cast(BLEClient, new_client),
         cast(BLEClient, old_client),
     )
 
-    assert len(update_calls) == 1
+    iface._client_manager._update_client_reference.assert_called_once_with(
+        new_client, old_client
+    )
 
 
 # ============================================================================

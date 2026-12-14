@@ -152,7 +152,7 @@ def test_ble_interface_management_allows_bound_name_when_target_stays_resolved(
         monkeypatch.setattr(
             iface._client_manager,
             "_safe_close_client",
-            lambda client: cleanup_calls.append(client),
+            lambda client, **_kwargs: cleanup_calls.append(client),
         )
 
         if method_name == "pair":
@@ -1151,7 +1151,7 @@ def test_ble_interface_pair_waits_for_connect_lock(
     monkeypatch.setattr(
         iface._client_manager,
         "_safe_close_client",
-        lambda client: close_calls.append(client),
+        lambda client, **_kwargs: close_calls.append(client),
     )
     monkeypatch.setattr(iface, "_connect_lock", _ObservedConnectLock())
 
@@ -1254,7 +1254,7 @@ def test_ble_interface_pair_waits_for_address_gate(
     monkeypatch.setattr(
         iface._client_manager,
         "_safe_close_client",
-        lambda client: close_calls.append(client),
+        lambda client, **_kwargs: close_calls.append(client),
     )
     monkeypatch.setattr(
         "meshtastic.interfaces.ble.interface._addr_lock_context",

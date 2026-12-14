@@ -581,7 +581,7 @@ def test_connect_raises_when_client_becomes_stale_after_gate_finalization(
     monkeypatch.setattr(
         iface._client_manager,
         "_safe_close_client",
-        lambda client: closed_clients.append(client),
+        lambda client, **_kwargs: closed_clients.append(client),
         raising=True,
     )
     monkeypatch.setattr(
@@ -662,7 +662,7 @@ def test_connect_preserves_reclaimed_keys_for_newer_client_after_gate_finalizati
     monkeypatch.setattr(
         iface._client_manager,
         "_safe_close_client",
-        lambda client: closed_clients.append(client),
+        lambda client, **_kwargs: closed_clients.append(client),
         raising=True,
     )
     monkeypatch.setattr(
@@ -744,7 +744,7 @@ def test_connect_raises_when_registry_ownership_is_lost_after_gate_finalization(
     monkeypatch.setattr(
         iface._client_manager,
         "_safe_close_client",
-        lambda client: closed_clients.append(client),
+        lambda client, **_kwargs: closed_clients.append(client),
         raising=True,
     )
     monkeypatch.setattr(
@@ -819,7 +819,7 @@ def test_connect_restores_requested_identifier_after_name_target_loses_ownership
     monkeypatch.setattr(
         iface._client_manager,
         "_safe_close_client",
-        lambda client: closed_clients.append(client),
+        lambda client, **_kwargs: closed_clients.append(client),
         raising=True,
     )
     monkeypatch.setattr(
@@ -894,7 +894,7 @@ def test_connect_rechecks_ownership_before_publishing_connected(
     monkeypatch.setattr(
         iface._client_manager,
         "_safe_close_client",
-        lambda client: closed_clients.append(client),
+        lambda client, **_kwargs: closed_clients.append(client),
         raising=True,
     )
     monkeypatch.setattr(
@@ -966,7 +966,7 @@ def test_connect_raises_when_shutdown_wins_after_gate_finalization(
     monkeypatch.setattr(
         iface._client_manager,
         "_safe_close_client",
-        lambda client: closed_clients.append(client),
+        lambda client, **_kwargs: closed_clients.append(client),
         raising=True,
     )
     monkeypatch.setattr(
