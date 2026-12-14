@@ -1628,7 +1628,7 @@ def test_set_thread_event_handles_exception(
         lambda coordinator: _failing_dispatch,
     )
     cast(Any, iface).thread_coordinator = SimpleNamespace(
-        set_event=lambda event_name: None
+        _set_event=lambda event_name: None
     )
 
     with caplog.at_level(logging.DEBUG):
@@ -1645,7 +1645,7 @@ def test_resolve_thread_event_dispatcher_returns_instance_override() -> None:
         pass
 
     coordinator = Coordinator()
-    coordinator.__dict__["set_event"] = lambda event_name: calls.append(event_name)
+    coordinator.__dict__["_set_event"] = lambda event_name: calls.append(event_name)
 
     result = BLEInterface._resolve_thread_event_dispatcher(coordinator)
     assert result is not None
@@ -1653,24 +1653,8 @@ def test_resolve_thread_event_dispatcher_returns_instance_override() -> None:
     assert calls == ["instance"]
 
 
-def test_resolve_thread_event_dispatcher_returns_class_method() -> None:
-    """_resolve_thread_event_dispatcher should return class method when available."""
-    calls: list[str] = []
-
-    class Coordinator:
-        def set_event(self, event_name: str) -> None:
-            calls.append(event_name)
-
-    coordinator = Coordinator()
-
-    result = BLEInterface._resolve_thread_event_dispatcher(coordinator)
-    assert result is not None
-    result("class")
-    assert calls == ["class"]
-
-
-def test_resolve_thread_event_dispatcher_returns_legacy() -> None:
-    """_resolve_thread_event_dispatcher should return legacy method when available."""
+def test_resolve_thread_event_dispatcher_returns_underscore_method() -> None:
+    """_resolve_thread_event_dispatcher should return the declared _set_event hook."""
     calls: list[str] = []
 
     class Coordinator:
@@ -1681,14 +1665,13 @@ def test_resolve_thread_event_dispatcher_returns_legacy() -> None:
 
     result = BLEInterface._resolve_thread_event_dispatcher(coordinator)
     assert result is not None
-    result("legacy")
-    assert calls == ["legacy"]
+    result("declared")
+    assert calls == ["declared"]
 
 
 def test_resolve_thread_event_dispatcher_returns_none_when_unavailable() -> None:
     """_resolve_thread_event_dispatcher should return None when no dispatcher available."""
     coordinator = MagicMock()
-    coordinator.set_event = None
     coordinator._set_event = None
 
     result = BLEInterface._resolve_thread_event_dispatcher(coordinator)

@@ -6,6 +6,7 @@ coordination in the BLE lifecycle modules.
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections.abc import Callable, Generator
@@ -20,6 +21,7 @@ from meshtastic.interfaces.ble.lifecycle_decisions import _ReceiveThreadProbe
 from meshtastic.interfaces.ble.lifecycle_primitives import (
     CLIENT_MISSING_CONNECTED_MSG,
     THREAD_COORDINATOR_MISSING_FMT,
+    THREAD_COORDINATOR_MISSING_WAKE_MSG,
     _client_is_connected_compat,
     _DisconnectPlan,
     _LifecycleErrorAccess,
@@ -305,29 +307,11 @@ class TestLifecycleThreadAccess:
         """Create _LifecycleThreadAccess instance."""
         return _LifecycleThreadAccess(mock_iface)
 
-    def test_create_thread_via_public_callable(
+    def test_create_thread_via_declared_callable(
         self, thread_access: _LifecycleThreadAccess, mock_iface: SimpleNamespace
     ) -> None:
-        """Test create_thread via public callable."""
+        """Test create_thread via the declared underscore callable."""
         mock_thread = MagicMock()
-        mock_iface.thread_coordinator.create_thread = MagicMock(
-            return_value=mock_thread
-        )
-
-        def dummy_target() -> None:
-            pass
-
-        result = thread_access.create_thread(
-            target=dummy_target, name="test", daemon=True
-        )
-        assert result is mock_thread
-
-    def test_create_thread_via_legacy_callable(
-        self, thread_access: _LifecycleThreadAccess, mock_iface: SimpleNamespace
-    ) -> None:
-        """Test create_thread via legacy callable."""
-        mock_thread = MagicMock()
-        mock_iface.thread_coordinator.create_thread = None
         mock_iface.thread_coordinator._create_thread = MagicMock(
             return_value=mock_thread
         )
@@ -351,15 +335,14 @@ class TestLifecycleThreadAccess:
 
         with pytest.raises(
             AttributeError,
-            match=THREAD_COORDINATOR_MISSING_FMT % ("create_thread", "_create_thread"),
+            match=THREAD_COORDINATOR_MISSING_FMT % "_create_thread",
         ):
             thread_access.create_thread(target=dummy_target, name="test", daemon=True)
 
     def test_create_thread_raises_when_method_missing(
         self, thread_access: _LifecycleThreadAccess, mock_iface: SimpleNamespace
     ) -> None:
-        """Test that AttributeError is raised when create_thread method is missing."""
-        mock_iface.thread_coordinator.create_thread = None
+        """Test that AttributeError is raised when the create method is missing."""
         mock_iface.thread_coordinator._create_thread = None
 
         def dummy_target() -> None:
@@ -367,26 +350,16 @@ class TestLifecycleThreadAccess:
 
         with pytest.raises(
             AttributeError,
-            match=THREAD_COORDINATOR_MISSING_FMT % ("create_thread", "_create_thread"),
+            match=THREAD_COORDINATOR_MISSING_FMT % "_create_thread",
         ):
             thread_access.create_thread(target=dummy_target, name="test", daemon=True)
 
-    def test_start_thread_via_public_callable(
+    def test_start_thread_via_declared_callable(
         self, thread_access: _LifecycleThreadAccess, mock_iface: SimpleNamespace
     ) -> None:
-        """Test start_thread via public callable."""
+        """Test start_thread via the declared underscore callable."""
         mock_thread = MagicMock()
         # Use return_value=None to make mock "configured" (not unconfigured)
-        mock_iface.thread_coordinator.start_thread = MagicMock(return_value=None)
-        thread_access.start_thread(mock_thread)
-        mock_iface.thread_coordinator.start_thread.assert_called_once_with(mock_thread)
-
-    def test_start_thread_via_legacy_callable(
-        self, thread_access: _LifecycleThreadAccess, mock_iface: SimpleNamespace
-    ) -> None:
-        """Test start_thread via legacy callable."""
-        mock_thread = MagicMock()
-        mock_iface.thread_coordinator.start_thread = None
         mock_iface.thread_coordinator._start_thread = MagicMock(return_value=None)
         thread_access.start_thread(mock_thread)
         mock_iface.thread_coordinator._start_thread.assert_called_once_with(mock_thread)
@@ -399,40 +372,27 @@ class TestLifecycleThreadAccess:
         mock_thread = MagicMock()
         with pytest.raises(
             AttributeError,
-            match=THREAD_COORDINATOR_MISSING_FMT % ("start_thread", "_start_thread"),
+            match=THREAD_COORDINATOR_MISSING_FMT % "_start_thread",
         ):
             thread_access.start_thread(mock_thread)
 
     def test_start_thread_raises_when_method_missing(
         self, thread_access: _LifecycleThreadAccess, mock_iface: SimpleNamespace
     ) -> None:
-        """Test that AttributeError is raised when start_thread method is missing."""
-        mock_iface.thread_coordinator.start_thread = None
+        """Test that AttributeError is raised when the start method is missing."""
         mock_iface.thread_coordinator._start_thread = None
         mock_thread = MagicMock()
         with pytest.raises(
             AttributeError,
-            match=THREAD_COORDINATOR_MISSING_FMT % ("start_thread", "_start_thread"),
+            match=THREAD_COORDINATOR_MISSING_FMT % "_start_thread",
         ):
             thread_access.start_thread(mock_thread)
 
-    def test_join_thread_via_public_callable(
+    def test_join_thread_via_declared_callable(
         self, thread_access: _LifecycleThreadAccess, mock_iface: SimpleNamespace
     ) -> None:
-        """Test join_thread via public callable."""
+        """Test join_thread via the declared underscore callable."""
         mock_thread = MagicMock()
-        mock_iface.thread_coordinator.join_thread = MagicMock(return_value=None)
-        thread_access.join_thread(mock_thread, timeout=1.0)
-        mock_iface.thread_coordinator.join_thread.assert_called_once_with(
-            mock_thread, timeout=1.0
-        )
-
-    def test_join_thread_via_legacy_callable(
-        self, thread_access: _LifecycleThreadAccess, mock_iface: SimpleNamespace
-    ) -> None:
-        """Test join_thread via legacy callable."""
-        mock_thread = MagicMock()
-        mock_iface.thread_coordinator.join_thread = None
         mock_iface.thread_coordinator._join_thread = MagicMock(return_value=None)
         thread_access.join_thread(mock_thread, timeout=1.0)
         mock_iface.thread_coordinator._join_thread.assert_called_once_with(
@@ -442,7 +402,7 @@ class TestLifecycleThreadAccess:
     def test_join_thread_fallback_to_thread_join(
         self, thread_access: _LifecycleThreadAccess, mock_iface: SimpleNamespace
     ) -> None:
-        """Test join_thread fallback to thread.join."""
+        """Test join_thread fallback to thread.join when the coordinator is missing."""
         mock_thread = MagicMock()
         # Configure join explicitly for this thread-coordinator double
         mock_thread.join = MagicMock(return_value=None)
@@ -451,30 +411,27 @@ class TestLifecycleThreadAccess:
         # Verify join was called
         assert mock_thread.join.call_count >= 1
 
-    def test_join_thread_exception_handling_public(
+    def test_join_thread_exception_handling_falls_back_to_thread_join(
         self, thread_access: _LifecycleThreadAccess, mock_iface: SimpleNamespace
     ) -> None:
-        """Test exception handling in public join_thread."""
+        """Test join_thread tolerates a failing hook and falls back to thread.join."""
         mock_thread = MagicMock()
-        mock_iface.thread_coordinator.join_thread = MagicMock(
+        mock_thread.join = MagicMock(return_value=None)
+        mock_iface.thread_coordinator._join_thread = MagicMock(
             side_effect=RuntimeError("test")
         )
-        mock_iface.thread_coordinator._join_thread = MagicMock(return_value=None)
-        # Should not raise, falls back to legacy
         thread_access.join_thread(mock_thread, timeout=1.0)
-        mock_iface.thread_coordinator._join_thread.assert_called_once()
+        assert mock_thread.join.call_count >= 1
 
     def test_join_thread_exception_handling_both(
         self, thread_access: _LifecycleThreadAccess, mock_iface: SimpleNamespace
     ) -> None:
-        """Test exception handling when both coordinator methods fail."""
+        """Test exception handling when all join paths fail."""
         mock_thread = MagicMock()
-        mock_iface.thread_coordinator.join_thread = MagicMock(
-            side_effect=RuntimeError("test")
-        )
         mock_iface.thread_coordinator._join_thread = MagicMock(
             side_effect=RuntimeError("test")
         )
+        mock_thread.join = MagicMock(side_effect=RuntimeError("test"))
         # Should not raise, best effort
         thread_access.join_thread(mock_thread, timeout=1.0)
 
@@ -488,19 +445,10 @@ class TestLifecycleThreadAccess:
         # Should not raise, best effort
         thread_access.join_thread(mock_thread, timeout=1.0)
 
-    def test_set_event_via_public_callable(
+    def test_set_event_via_declared_callable(
         self, thread_access: _LifecycleThreadAccess, mock_iface: SimpleNamespace
     ) -> None:
-        """Test set_event via public callable."""
-        mock_iface.thread_coordinator.set_event = MagicMock(return_value=None)
-        thread_access.set_event("test_event")
-        mock_iface.thread_coordinator.set_event.assert_called_once_with("test_event")
-
-    def test_set_event_via_legacy_callable(
-        self, thread_access: _LifecycleThreadAccess, mock_iface: SimpleNamespace
-    ) -> None:
-        """Test set_event via legacy callable."""
-        mock_iface.thread_coordinator.set_event = None
+        """Test set_event via the declared underscore callable."""
         mock_iface.thread_coordinator._set_event = MagicMock(return_value=None)
         thread_access.set_event("test_event")
         mock_iface.thread_coordinator._set_event.assert_called_once_with("test_event")
@@ -517,29 +465,16 @@ class TestLifecycleThreadAccess:
         self, thread_access: _LifecycleThreadAccess, mock_iface: SimpleNamespace
     ) -> None:
         """Test exception handling in set_event."""
-        mock_iface.thread_coordinator.set_event = MagicMock(
+        mock_iface.thread_coordinator._set_event = MagicMock(
             side_effect=RuntimeError("test")
         )
-        mock_iface.thread_coordinator._set_event = MagicMock(return_value=None)
-        # Should not raise, falls back to legacy
+        # Should not raise, best effort
         thread_access.set_event("test_event")
-        mock_iface.thread_coordinator._set_event.assert_called_once()
 
-    def test_clear_events_via_public_callable(
+    def test_clear_events_via_declared_callable(
         self, thread_access: _LifecycleThreadAccess, mock_iface: SimpleNamespace
     ) -> None:
-        """Test clear_events via public callable."""
-        mock_iface.thread_coordinator.clear_events = MagicMock(return_value=None)
-        thread_access.clear_events("event1", "event2")
-        mock_iface.thread_coordinator.clear_events.assert_called_once_with(
-            "event1", "event2"
-        )
-
-    def test_clear_events_via_legacy_callable(
-        self, thread_access: _LifecycleThreadAccess, mock_iface: SimpleNamespace
-    ) -> None:
-        """Test clear_events via legacy callable."""
-        mock_iface.thread_coordinator.clear_events = None
+        """Test clear_events via the declared underscore callable."""
         mock_iface.thread_coordinator._clear_events = MagicMock(return_value=None)
         thread_access.clear_events("event1", "event2")
         mock_iface.thread_coordinator._clear_events.assert_called_once_with(
@@ -558,49 +493,39 @@ class TestLifecycleThreadAccess:
         self, thread_access: _LifecycleThreadAccess, mock_iface: SimpleNamespace
     ) -> None:
         """Test exception handling in clear_events."""
-        mock_iface.thread_coordinator.clear_events = MagicMock(
+        mock_iface.thread_coordinator._clear_events = MagicMock(
             side_effect=RuntimeError("test")
         )
-        mock_iface.thread_coordinator._clear_events = MagicMock(return_value=None)
-        # Should not raise, falls back to legacy
+        # Should not raise, best effort
         thread_access.clear_events("event1")
-        mock_iface.thread_coordinator._clear_events.assert_called_once()
 
-    def test_wake_waiting_threads_via_public(
+    def test_wake_waiting_threads_via_declared_bulk_hook(
         self, thread_access: _LifecycleThreadAccess, mock_iface: SimpleNamespace
     ) -> None:
-        """Test wake_waiting_threads via public callable."""
-        mock_iface.thread_coordinator.wake_waiting_threads = MagicMock(
-            return_value=None
-        )
-        thread_access.wake_waiting_threads("event1", "event2")
-        mock_iface.thread_coordinator.wake_waiting_threads.assert_called_once_with(
-            "event1", "event2"
-        )
-
-    def test_wake_waiting_threads_via_legacy(
-        self, thread_access: _LifecycleThreadAccess, mock_iface: SimpleNamespace
-    ) -> None:
-        """Test wake_waiting_threads via legacy callable."""
-        mock_iface.thread_coordinator.wake_waiting_threads = None
+        """Test wake_waiting_threads via the declared bulk callable."""
         mock_iface.thread_coordinator._wake_waiting_threads = MagicMock(
             return_value=None
         )
-        thread_access.wake_waiting_threads("event1")
+        thread_access.wake_waiting_threads("event1", "event2")
         mock_iface.thread_coordinator._wake_waiting_threads.assert_called_once_with(
-            "event1"
+            "event1", "event2"
         )
 
     def test_wake_waiting_threads_fallback_to_set_event(
-        self, thread_access: _LifecycleThreadAccess, mock_iface: SimpleNamespace
+        self,
+        thread_access: _LifecycleThreadAccess,
+        mock_iface: SimpleNamespace,
+        caplog: pytest.LogCaptureFixture,
     ) -> None:
-        """Test wake_waiting_threads fallback to set_event."""
-        mock_iface.thread_coordinator.wake_waiting_threads = None
+        """Test wake_waiting_threads fallback to the per-event underscore hook."""
         mock_iface.thread_coordinator._wake_waiting_threads = None
-        mock_iface.thread_coordinator.set_event = MagicMock(return_value=None)
-        thread_access.wake_waiting_threads("event1", "event2")
-        # Should call set_event for each event
-        assert mock_iface.thread_coordinator.set_event.call_count == 2
+        mock_iface.thread_coordinator._set_event = MagicMock(return_value=None)
+        with caplog.at_level(logging.DEBUG, logger="meshtastic.ble"):
+            thread_access.wake_waiting_threads("event1", "event2")
+        # Should call _set_event for each event
+        assert mock_iface.thread_coordinator._set_event.call_count == 2
+        # A fully successful fallback wake stays silent
+        assert THREAD_COORDINATOR_MISSING_WAKE_MSG not in caplog.text
 
     def test_wake_waiting_threads_missing_coordinator(
         self, thread_access: _LifecycleThreadAccess, mock_iface: SimpleNamespace
@@ -611,19 +536,24 @@ class TestLifecycleThreadAccess:
         thread_access.wake_waiting_threads("event1")
 
     def test_wake_waiting_threads_exception_handling(
-        self, thread_access: _LifecycleThreadAccess, mock_iface: SimpleNamespace
+        self,
+        thread_access: _LifecycleThreadAccess,
+        mock_iface: SimpleNamespace,
+        caplog: pytest.LogCaptureFixture,
     ) -> None:
         """Test exception handling in wake_waiting_threads with partial failures."""
-        mock_iface.thread_coordinator.wake_waiting_threads = MagicMock(
+        mock_iface.thread_coordinator._wake_waiting_threads = MagicMock(
             side_effect=RuntimeError("test")
         )
-        mock_iface.thread_coordinator._wake_waiting_threads = None
-        mock_iface.thread_coordinator.set_event = MagicMock(
+        mock_iface.thread_coordinator._set_event = MagicMock(
             side_effect=[None, RuntimeError("test")]
         )
-        mock_iface.thread_coordinator._set_event = MagicMock()
-        # Should not raise, tries fallbacks
-        thread_access.wake_waiting_threads("event1", "event2")
+        with caplog.at_level(logging.DEBUG, logger="meshtastic.ble"):
+            # Should not raise, best effort per event
+            thread_access.wake_waiting_threads("event1", "event2")
+        assert mock_iface.thread_coordinator._set_event.call_count == 2
+        # A wake that lost an event reports the missing-wake contract
+        assert THREAD_COORDINATOR_MISSING_WAKE_MSG in caplog.text
 
 
 @pytest.mark.unit
@@ -918,9 +848,7 @@ class TestBLEReceiveLifecycleCoordinator:
         iface._receive_from_radio_impl = MagicMock()
         # Configure thread_coordinator with required methods
         thread_coordinator = MagicMock()
-        thread_coordinator.create_thread = MagicMock(return_value=MagicMock())
         thread_coordinator._create_thread = MagicMock(return_value=MagicMock())
-        thread_coordinator.start_thread = MagicMock(return_value=None)
         thread_coordinator._start_thread = MagicMock(return_value=None)
         iface.thread_coordinator = thread_coordinator
         return iface
@@ -1465,9 +1393,7 @@ class TestBLEReceiveLifecycleCoordinatorDeferredRestart:
         iface._receive_from_radio_impl = MagicMock()
         # Configure thread_coordinator with required methods
         thread_coordinator = MagicMock()
-        thread_coordinator.create_thread = MagicMock(return_value=MagicMock())
         thread_coordinator._create_thread = MagicMock(return_value=MagicMock())
-        thread_coordinator.start_thread = MagicMock(return_value=None)
         thread_coordinator._start_thread = MagicMock(return_value=None)
         iface.thread_coordinator = thread_coordinator
         return iface
@@ -1691,9 +1617,7 @@ class TestBLEReceiveLifecycleCoordinatorCurrentThread:
         iface._receive_from_radio_impl = MagicMock()
         # Configure thread_coordinator with required methods
         thread_coordinator = MagicMock()
-        thread_coordinator.create_thread = MagicMock(return_value=MagicMock())
         thread_coordinator._create_thread = MagicMock(return_value=MagicMock())
-        thread_coordinator.start_thread = MagicMock(return_value=None)
         thread_coordinator._start_thread = MagicMock(return_value=None)
         iface.thread_coordinator = thread_coordinator
         return iface
@@ -1789,9 +1713,7 @@ class TestBLEReceiveLifecycleCoordinatorConcurrent:
         iface._receive_from_radio_impl = MagicMock()
         # Configure thread_coordinator with required methods
         thread_coordinator = MagicMock()
-        thread_coordinator.create_thread = MagicMock(return_value=MagicMock())
         thread_coordinator._create_thread = MagicMock(return_value=MagicMock())
-        thread_coordinator.start_thread = MagicMock(return_value=None)
         thread_coordinator._start_thread = MagicMock(return_value=None)
         iface.thread_coordinator = thread_coordinator
         return iface
@@ -1959,12 +1881,12 @@ class TestLifecyclePrimitivesIntegration:
         # Configure thread_coordinator so it's not detected as unconfigured
         thread_coordinator = MagicMock()
         thread_coordinator.return_value = True
-        thread_coordinator.create_thread = MagicMock(return_value=MagicMock())
-        thread_coordinator.start_thread = MagicMock(return_value=None)
-        thread_coordinator.join_thread = MagicMock(return_value=None)
-        thread_coordinator.set_event = MagicMock(return_value=None)
-        thread_coordinator.clear_events = MagicMock(return_value=None)
-        thread_coordinator.wake_waiting_threads = MagicMock(return_value=None)
+        thread_coordinator._create_thread = MagicMock(return_value=MagicMock())
+        thread_coordinator._start_thread = MagicMock(return_value=None)
+        thread_coordinator._join_thread = MagicMock(return_value=None)
+        thread_coordinator._set_event = MagicMock(return_value=None)
+        thread_coordinator._clear_events = MagicMock(return_value=None)
+        thread_coordinator._wake_waiting_threads = MagicMock(return_value=None)
         iface.thread_coordinator = thread_coordinator
         # Configure error_handler so it's not detected as unconfigured
         error_handler = MagicMock()
@@ -2012,7 +1934,7 @@ class TestLifecyclePrimitivesIntegration:
         thread_access = _LifecycleThreadAccess(full_mock_iface)
 
         mock_thread = MagicMock()
-        full_mock_iface.thread_coordinator.create_thread = MagicMock(
+        full_mock_iface.thread_coordinator._create_thread = MagicMock(
             return_value=mock_thread
         )
 
@@ -2025,23 +1947,23 @@ class TestLifecyclePrimitivesIntegration:
         assert created is mock_thread
 
         thread_access.start_thread(mock_thread)
-        full_mock_iface.thread_coordinator.start_thread.assert_called_with(mock_thread)
+        full_mock_iface.thread_coordinator._start_thread.assert_called_with(mock_thread)
 
         thread_access.join_thread(mock_thread, timeout=1.0)
-        full_mock_iface.thread_coordinator.join_thread.assert_called_with(
+        full_mock_iface.thread_coordinator._join_thread.assert_called_with(
             mock_thread, timeout=1.0
         )
 
         thread_access.set_event("test_event")
-        full_mock_iface.thread_coordinator.set_event.assert_called_with("test_event")
+        full_mock_iface.thread_coordinator._set_event.assert_called_with("test_event")
 
         thread_access.clear_events("event1", "event2")
-        full_mock_iface.thread_coordinator.clear_events.assert_called_with(
+        full_mock_iface.thread_coordinator._clear_events.assert_called_with(
             "event1", "event2"
         )
 
         thread_access.wake_waiting_threads("wake_event")
-        full_mock_iface.thread_coordinator.wake_waiting_threads.assert_called_with(
+        full_mock_iface.thread_coordinator._wake_waiting_threads.assert_called_with(
             "wake_event"
         )
 
@@ -2133,10 +2055,10 @@ class TestLifecyclePrimitivesIntegration:
 
         # Test thread operations
         mock_thread = MagicMock()
-        full_mock_iface.thread_coordinator.create_thread = MagicMock(
+        full_mock_iface.thread_coordinator._create_thread = MagicMock(
             return_value=mock_thread
         )
-        full_mock_iface.thread_coordinator.start_thread = MagicMock(return_value=None)
+        full_mock_iface.thread_coordinator._start_thread = MagicMock(return_value=None)
 
         def dummy_target() -> None:
             pass
@@ -2172,9 +2094,7 @@ class TestLifecyclePrimitivesEdgeCases:
         iface._receive_from_radio_impl = MagicMock()
         # Configure thread_coordinator with required methods
         thread_coordinator = MagicMock()
-        thread_coordinator.create_thread = MagicMock(return_value=MagicMock())
         thread_coordinator._create_thread = MagicMock(return_value=MagicMock())
-        thread_coordinator.start_thread = MagicMock(return_value=None)
         thread_coordinator._start_thread = MagicMock(return_value=None)
         iface.thread_coordinator = thread_coordinator
         yield iface

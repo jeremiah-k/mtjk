@@ -60,9 +60,9 @@ class TestThreadCoordinatorMissingMethodError:
 
     @pytest.mark.unit
     def test_error_message(self) -> None:
-        """Error message includes missing methods."""
-        err = ThreadCoordinatorMissingMethodError("create_thread/_create_thread")
-        assert "create_thread/_create_thread" in str(err)
+        """Error message includes the missing method."""
+        err = ThreadCoordinatorMissingMethodError("_create_thread")
+        assert "_create_thread" in str(err)
 
 
 class TestNextAttempt:
@@ -108,14 +108,10 @@ class TestReconnectSchedulerHookResolution:
     """Tests for thread coordinator hook resolution."""
 
     @pytest.mark.unit
-    def test_resolve_public_hook_first(self) -> None:
-        """Public hook is preferred over legacy."""
-        public_hook = MagicMock(return_value="public")
-        legacy_hook = MagicMock(return_value="legacy")
-        coordinator = SimpleNamespace(
-            create_thread=public_hook,
-            _create_thread=legacy_hook,
-        )
+    def test_resolve_declared_hook(self) -> None:
+        """The declared underscore hook is resolved by its single name."""
+        declared_hook = MagicMock(return_value="declared")
+        coordinator = SimpleNamespace(_create_thread=declared_hook)
         interface = SimpleNamespace(
             _is_connection_closing=False,
             _can_initiate_connection=True,
@@ -126,34 +122,12 @@ class TestReconnectSchedulerHookResolution:
             thread_coordinator=coordinator,  # type: ignore[arg-type]
             interface=interface,  # type: ignore[arg-type]
         )
-        hook = scheduler._resolve_thread_coordinator_hook(
-            "create_thread", "_create_thread"
-        )
-        assert hook is public_hook
+        hook = scheduler._resolve_thread_coordinator_hook("_create_thread")
+        assert hook is declared_hook
 
     @pytest.mark.unit
-    def test_resolve_legacy_hook_when_public_missing(self) -> None:
-        """Legacy hook used when public missing."""
-        legacy_hook = MagicMock(return_value="legacy")
-        coordinator = SimpleNamespace(_create_thread=legacy_hook)
-        interface = SimpleNamespace(
-            _is_connection_closing=False,
-            _can_initiate_connection=True,
-        )
-        scheduler = ReconnectScheduler(
-            state_manager=BLEStateManager(),
-            state_lock=RLock(),
-            thread_coordinator=coordinator,  # type: ignore[arg-type]
-            interface=interface,  # type: ignore[arg-type]
-        )
-        hook = scheduler._resolve_thread_coordinator_hook(
-            "create_thread", "_create_thread"
-        )
-        assert hook is legacy_hook
-
-    @pytest.mark.unit
-    def test_resolve_hook_ignores_synthesized_public_member(self) -> None:
-        """A dynamic public hook must not outrank a declared legacy hook."""
+    def test_resolve_hook_uses_declared_member_over_dynamic_attribute(self) -> None:
+        """A dynamic __getattr__ hook must not outrank a declared member."""
 
         class _Coordinator:
             def __init__(self) -> None:
@@ -177,16 +151,14 @@ class TestReconnectSchedulerHookResolution:
             ),  # type: ignore[arg-type]
         )
 
-        hook = scheduler._resolve_thread_coordinator_hook(
-            "create_thread", "_create_thread"
-        )
+        hook = scheduler._resolve_thread_coordinator_hook("_create_thread")
 
         assert hook() == "legacy"
         assert coordinator.legacy_calls == 1
 
     @pytest.mark.unit
     def test_resolve_hook_missing_raises(self) -> None:
-        """Missing both hooks raises ThreadCoordinatorMissingMethodError."""
+        """Missing hook raises ThreadCoordinatorMissingMethodError."""
         coordinator = SimpleNamespace()
         interface = SimpleNamespace(
             _is_connection_closing=False,
@@ -199,9 +171,7 @@ class TestReconnectSchedulerHookResolution:
             interface=interface,  # type: ignore[arg-type]
         )
         with pytest.raises(ThreadCoordinatorMissingMethodError):
-            scheduler._resolve_thread_coordinator_hook(
-                "create_thread", "_create_thread"
-            )
+            scheduler._resolve_thread_coordinator_hook("_create_thread")
 
 
 class TestReconnectSchedulerThreadCreation:
@@ -212,7 +182,7 @@ class TestReconnectSchedulerThreadCreation:
         """Thread creation via coordinator succeeds."""
         mock_thread = SimpleNamespace(ident=12345, is_alive=lambda: True)
         create_hook = MagicMock(return_value=mock_thread)
-        coordinator = SimpleNamespace(create_thread=create_hook)
+        coordinator = SimpleNamespace(_create_thread=create_hook)
         interface = SimpleNamespace(
             _is_connection_closing=False,
             _can_initiate_connection=True,
@@ -241,7 +211,8 @@ class TestReconnectSchedulerThreadCreation:
         def start_hook(thread: Any) -> None:
             calls.append(thread)
 
-        coordinator = SimpleNamespace(start_thread=start_hook)
+        coordinator = SimpleNamespace(_start_thread=start_hook)
+
         interface = SimpleNamespace(
             _is_connection_closing=False,
             _can_initiate_connection=True,
@@ -313,8 +284,8 @@ class TestReconnectSchedulerScheduleReconnect:
         """Thread creation failure clears reference."""
         mock_thread = SimpleNamespace(ident=None, is_alive=lambda: False)
         coordinator = SimpleNamespace(
-            create_thread=lambda **_: mock_thread,
-            start_thread=lambda _: None,
+            _create_thread=lambda **_: mock_thread,
+            _start_thread=lambda _: None,
         )
         scheduler = ReconnectScheduler(
             state_manager=BLEStateManager(),
@@ -334,8 +305,8 @@ class TestReconnectSchedulerScheduleReconnect:
         """Successful scheduling creates and starts thread."""
         mock_thread = SimpleNamespace(ident=12345, is_alive=lambda: True)
         coordinator = SimpleNamespace(
-            create_thread=lambda **_: mock_thread,
-            start_thread=lambda _: None,
+            _create_thread=lambda **_: mock_thread,
+            _start_thread=lambda _: None,
         )
         scheduler = ReconnectScheduler(
             state_manager=BLEStateManager(),
@@ -405,7 +376,7 @@ def _make_ownership_scheduler() -> (
 
     coordinator = cast(
         ThreadCoordinator,
-        SimpleNamespace(create_thread=create_thread, start_thread=start_thread),
+        SimpleNamespace(_create_thread=create_thread, _start_thread=start_thread),
     )
     interface = cast(
         "BLEInterface",
@@ -1284,8 +1255,8 @@ class TestReconnectSchedulerThreadExceptions:
             raise RuntimeError("Thread start failed")
 
         coordinator = SimpleNamespace(
-            create_thread=lambda **_: mock_thread,
-            start_thread=failing_start,
+            _create_thread=lambda **_: mock_thread,
+            _start_thread=failing_start,
         )
         scheduler = ReconnectScheduler(
             state_manager=BLEStateManager(),

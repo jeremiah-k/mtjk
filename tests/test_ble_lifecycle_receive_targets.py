@@ -190,16 +190,15 @@ def test_lifecycle_error_handler_cleanup_and_execute_branches(
         iface.close()
 
 
-def test_lifecycle_thread_dispatch_helpers_cover_legacy_and_missing(
+def test_lifecycle_thread_dispatch_helpers_cover_declared_and_missing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Lifecycle thread dispatch helpers should exercise public/legacy/missing paths."""
+    """Lifecycle thread dispatch helpers should exercise declared/missing paths."""
     iface = _make_iface(monkeypatch)
     try:
         created_thread = SimpleNamespace(name="created-thread")
         iface.thread_coordinator = SimpleNamespace(
-            create_thread=lambda **_kwargs: created_thread,
-            _create_thread=None,
+            _create_thread=lambda **_kwargs: created_thread,
         )
         assert _LifecycleThreadAccess(iface).create_thread(
             target=lambda: None,
@@ -1899,11 +1898,11 @@ def test_lifecycle_remaining_thread_and_disconnect_target_branches(
         clear_calls: list[str] = []
         wake_calls: list[str] = []
         iface.thread_coordinator = SimpleNamespace(
-            start_thread=lambda thread: start_calls.append(thread),
-            join_thread=lambda _thread, timeout=None: join_calls.append(timeout),
-            set_event=lambda name: set_calls.append(name),
-            clear_events=lambda *names: clear_calls.extend(names),
-            wake_waiting_threads=lambda *names: wake_calls.extend(names),
+            _start_thread=lambda thread: start_calls.append(thread),
+            _join_thread=lambda _thread, timeout=None: join_calls.append(timeout),
+            _set_event=lambda name: set_calls.append(name),
+            _clear_events=lambda *names: clear_calls.extend(names),
+            _wake_waiting_threads=lambda *names: wake_calls.extend(names),
         )
         thread_marker = SimpleNamespace(name="thread-marker")
         _LifecycleThreadAccess(iface).start_thread(thread_marker)
@@ -1919,11 +1918,12 @@ def test_lifecycle_remaining_thread_and_disconnect_target_branches(
 
         fallback_set_calls: list[str] = []
         iface.thread_coordinator = SimpleNamespace(
-            wake_waiting_threads=lambda *_names: (_ for _ in ()).throw(
+            _wake_waiting_threads=lambda *_names: (_ for _ in ()).throw(
                 RuntimeError("wake failed")
             ),
-            set_event=lambda name: fallback_set_calls.append(name),
+            _set_event=lambda name: fallback_set_calls.append(name),
         )
+
         _LifecycleThreadAccess(iface).wake_waiting_threads("wake-a", "wake-b")
         assert fallback_set_calls == ["wake-a", "wake-b"]
 

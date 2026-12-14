@@ -60,7 +60,6 @@ from meshtastic.interfaces.ble.compat_adapter import (
     _get_declared_callable,
     _get_declared_lock,
     _get_declared_member,
-    _resolve_declared_callable,
 )
 from meshtastic.interfaces.ble.compatibility_service import (
     BLECompatibilityEventPublisher,
@@ -817,16 +816,16 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
     def _resolve_thread_event_dispatcher(
         coordinator: object,
     ) -> Callable[[str], None] | None:
-        """Resolve a declared current/legacy set-event hook in precedence order."""
-        set_event = _resolve_declared_callable(coordinator, "set_event", "_set_event")
+        """Resolve the declared set-event hook."""
+        set_event = _get_declared_callable(coordinator, "_set_event")
         return cast(Callable[[str], None], set_event) if set_event is not None else None
 
     def _set_thread_event(self, event_name: str) -> None:
-        """Set thread-coordinator event via public-first compatibility dispatch."""
+        """Set a thread-coordinator event through its declared hook."""
         coordinator = getattr(self, "thread_coordinator", None)
         if coordinator is None:
             logger.debug(
-                "Thread coordinator is missing set_event/_set_event for event %s",
+                "Thread coordinator is missing _set_event for event %s",
                 event_name,
             )
             return
@@ -2632,10 +2631,9 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
     ) -> None:
         """Publish `_connected()` only if ownership is still valid at publish time."""
         lifecycle_controller = self._get_lifecycle_controller()
-        verify_and_publish_connected = _resolve_declared_callable(
+        verify_and_publish_connected = _get_declared_callable(
             lifecycle_controller,
             "_verify_and_publish_connected",
-            "verify_and_publish_connected",
         )
         if verify_and_publish_connected is not None:
             verify_and_publish_connected(
@@ -2651,10 +2649,9 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
     ) -> None:
         """Emit reconnect signaling/logging only after verified connect publish."""
         lifecycle_controller = self._get_lifecycle_controller()
-        emit_verified_connection_side_effects = _resolve_declared_callable(
+        emit_verified_connection_side_effects = _get_declared_callable(
             lifecycle_controller,
             "_emit_verified_connection_side_effects",
-            "emit_verified_connection_side_effects",
         )
         if emit_verified_connection_side_effects is not None:
             emit_verified_connection_side_effects(connected_client)
@@ -2681,10 +2678,9 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
             is discarded before ownership is finalized.
         """
         lifecycle_controller = self._get_lifecycle_controller()
-        discard_invalidated_connected_client = _resolve_declared_callable(
+        discard_invalidated_connected_client = _get_declared_callable(
             lifecycle_controller,
             "_discard_invalidated_connected_client",
-            "discard_invalidated_connected_client",
         )
         if discard_invalidated_connected_client is not None:
             discard_invalidated_connected_client(
@@ -2716,10 +2712,9 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
             Optional alias key used when claiming connection gates, or `None` if not used.
         """
         lifecycle_controller = self._get_lifecycle_controller()
-        finalize_connection_gates = _resolve_declared_callable(
+        finalize_connection_gates = _get_declared_callable(
             lifecycle_controller,
             "_finalize_connection_gates",
-            "finalize_connection_gates",
         )
         if finalize_connection_gates is not None:
             finalize_connection_gates(
@@ -2743,10 +2738,9 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
             and the state machine reports CONNECTED.
         """
         lifecycle_controller = self._get_lifecycle_controller()
-        is_owned_connected_client = _resolve_declared_callable(
+        is_owned_connected_client = _get_declared_callable(
             lifecycle_controller,
             "_is_owned_connected_client",
-            "is_owned_connected_client",
         )
         if is_owned_connected_client is not None:
             result = is_owned_connected_client(client)
@@ -3335,7 +3329,7 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
                     exc_info=True,
                 )
         lifecycle_controller = self._get_lifecycle_controller()
-        close = _resolve_declared_callable(lifecycle_controller, "_close", "close")
+        close = _get_declared_callable(lifecycle_controller, "_close")
         if close is not None:
             close_kwargs: dict[str, float | None] = {
                 "management_shutdown_wait_timeout": _MANAGEMENT_SHUTDOWN_WAIT_TIMEOUT_SECONDS,
@@ -3389,10 +3383,9 @@ class BLEInterface(  # pylint: disable=too-many-instance-attributes
             BLE client to disconnect and close; operation is idempotent and safe to call on already-closed clients.
         """
         lifecycle_controller = self._get_lifecycle_controller()
-        disconnect_and_close_client = _resolve_declared_callable(
+        disconnect_and_close_client = _get_declared_callable(
             lifecycle_controller,
             "_disconnect_and_close_client",
-            "disconnect_and_close_client",
         )
         if disconnect_and_close_client is not None:
             try:
