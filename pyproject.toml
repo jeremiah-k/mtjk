@@ -90,7 +90,7 @@ dev = [
   "types-setuptools>=84.2.0.20261104,<84.3.0.0",
   "types-pyyaml>=6.0.12.20250915,<7.0.0.0",
   "pandas-stubs>=3.1.0.261029,<3.2.0.0",
-  "pyarrow-stubs>=20.0.0.20251215,<21.0.0.0",
+  "pyarrow-stubs>=26.0.1.20261216,<26.1.0.0",
 ]
 # Shared analysis/powermon constraints are enforced by test_branding.py.
 powermon = [
