@@ -176,7 +176,7 @@ def _send_local_factory_reset_and_wait(  # pylint: disable=inconsistent-return-s
     request: mesh_pb2.MeshPacket | None = None
     request_id: int | None = None
     try:
-        request = reset_node.factoryReset(full=full)
+        request = cast(mesh_pb2.MeshPacket | None, reset_node.factoryReset(full=full))
         if request is None:
             return None
         # A connection-loss event observed before the send returns is not tied to
@@ -238,7 +238,10 @@ def _send_local_factory_reset_and_wait(  # pylint: disable=inconsistent-return-s
                     sends = FACTORY_RESET_MAX_SENDS
                 else:
                     try:
-                        resend = reset_node.factoryReset(full=full)
+                        resend = cast(
+                            mesh_pb2.MeshPacket | None,
+                            reset_node.factoryReset(full=full),
+                        )
                     except Exception:
                         logger.debug(
                             "Factory reset resend attempt failed; waiting on "

@@ -816,7 +816,7 @@ def test_discovery_manager_ignores_synthesized_await_bridge() -> None:
 
         @staticmethod
         def _async_await(awaitable: Any) -> dict[str, Any]:
-            return asyncio.run(awaitable)
+            return cast(dict[str, Any], asyncio.run(awaitable))
 
     manager = DiscoveryManager(
         client_factory=lambda **_kwargs: _LegacyAwaitBridgeClient()

@@ -207,7 +207,7 @@ def _find_config_field_descriptor(
     if not parts or any(not part for part in parts):
         return None
     for factory in factories:
-        descriptor = factory().DESCRIPTOR
+        descriptor = cast(Descriptor, factory().DESCRIPTOR)
         field: FieldDescriptor | None = None
         for index, part in enumerate(parts):
             field = descriptor.fields_by_name.get(part)
