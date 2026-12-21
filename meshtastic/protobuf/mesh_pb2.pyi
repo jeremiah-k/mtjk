@@ -671,6 +671,10 @@ class _HardwareModelEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_Hardwar
     """
     M5Stack SolarNode
     """
+    RAK11722: _HardwareModel.ValueType  # 155
+    """
+    RAK11722, Ambiq Apollo 3
+    """
     VIRTUAL_NODE: _HardwareModel.ValueType  # 254
     """
     A virtual node: a phone or desktop app acting as a mesh node of its own, with no radio hardware of its own
@@ -1323,6 +1327,10 @@ Meshnology W15
 M5STACK_SOLAR_NODE: HardwareModel.ValueType  # 154
 """
 M5Stack SolarNode
+"""
+RAK11722: HardwareModel.ValueType  # 155
+"""
+RAK11722, Ambiq Apollo 3
 """
 VIRTUAL_NODE: HardwareModel.ValueType  # 254
 """

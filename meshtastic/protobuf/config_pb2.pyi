@@ -952,6 +952,7 @@ class Config(_message.Message):
         RSYSLOG_SERVER_FIELD_NUMBER: _builtins.int
         ENABLED_PROTOCOLS_FIELD_NUMBER: _builtins.int
         IPV6_ENABLED_FIELD_NUMBER: _builtins.int
+        WEB_ALLOWED_ORIGIN_FIELD_NUMBER: _builtins.int
         wifi_enabled: _builtins.bool
         """
         Enable WiFi (disables Bluetooth)
@@ -989,6 +990,11 @@ class Config(_message.Message):
         """
         Enable/Disable ipv6 support
         """
+        web_allowed_origin: _builtins.str
+        """
+        One more browser origin, as scheme://host[:port], allowed to use the web API from another site, such as a
+        self-hosted web client. The node's own web pages and the https://<name>.meshtastic.org web clients are always allowed.
+        """
         @_builtins.property
         def ipv4_config(self) -> Global___Config.NetworkConfig.IpV4Config:
             """
@@ -1008,10 +1014,11 @@ class Config(_message.Message):
             rsyslog_server: _builtins.str = ...,
             enabled_protocols: _builtins.int = ...,
             ipv6_enabled: _builtins.bool = ...,
+            web_allowed_origin: _builtins.str = ...,
         ) -> None: ...
         _HasFieldArgType: _TypeAlias = _typing.Literal["ipv4_config", b"ipv4_config"]  # noqa: Y015
         def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-        _ClearFieldArgType: _TypeAlias = _typing.Literal["address_mode", b"address_mode", "enabled_protocols", b"enabled_protocols", "eth_enabled", b"eth_enabled", "ipv4_config", b"ipv4_config", "ipv6_enabled", b"ipv6_enabled", "ntp_server", b"ntp_server", "rsyslog_server", b"rsyslog_server", "wifi_enabled", b"wifi_enabled", "wifi_psk", b"wifi_psk", "wifi_ssid", b"wifi_ssid"]  # noqa: Y015
+        _ClearFieldArgType: _TypeAlias = _typing.Literal["address_mode", b"address_mode", "enabled_protocols", b"enabled_protocols", "eth_enabled", b"eth_enabled", "ipv4_config", b"ipv4_config", "ipv6_enabled", b"ipv6_enabled", "ntp_server", b"ntp_server", "rsyslog_server", b"rsyslog_server", "web_allowed_origin", b"web_allowed_origin", "wifi_enabled", b"wifi_enabled", "wifi_psk", b"wifi_psk", "wifi_ssid", b"wifi_ssid"]  # noqa: Y015
         def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
         def WhichOneof(self, oneof_group: _Never) -> None: ...
 
