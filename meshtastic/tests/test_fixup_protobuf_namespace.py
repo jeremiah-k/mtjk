@@ -168,6 +168,153 @@ def test_rewrite_proto_source_rewrites_only_root_qualified_symbols() -> None:
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("label", ["optional", "required", "repeated"])
+def test_rewrite_proto_source_handles_field_labels_before_qualified_types(
+    label: str,
+) -> None:
+    source = textwrap.dedent(f"""\
+        message Example {{
+          {label} .meshtastic.Config.DeviceConfig.Role rooted = 1;
+          {label} meshtastic.Config.DeviceConfig.Role plain = 2;
+          {label} /* label */ . meshtastic . Config commented = 3;
+        }}
+        """)
+    expected = textwrap.dedent(f"""\
+        message Example {{
+          {label} .meshtastic.protobuf.Config.DeviceConfig.Role rooted = 1;
+          {label} meshtastic.protobuf.Config.DeviceConfig.Role plain = 2;
+          {label} /* label */ . meshtastic.protobuf . Config commented = 3;
+        }}
+        """)
+
+    rewritten = _rewrite_proto_source(source)
+
+    assert rewritten == expected
+    assert _rewrite_proto_source(rewritten) == rewritten
+
+
+@pytest.mark.unit
+def test_rewrite_proto_source_handles_field_labels_at_statement_start() -> None:
+    source = (
+        "optional .meshtastic.Type a = 1;\n"
+        "required meshtastic.Type b = 2;\n"
+        "repeated .meshtastic.Type c = 3;\n"
+    )
+    expected = (
+        "optional .meshtastic.protobuf.Type a = 1;\n"
+        "required meshtastic.protobuf.Type b = 2;\n"
+        "repeated .meshtastic.protobuf.Type c = 3;\n"
+    )
+
+    assert _rewrite_proto_source(source) == expected
+
+
+@pytest.mark.unit
+def test_rewrite_proto_source_handles_rpc_stream_qualified_types() -> None:
+    source = textwrap.dedent("""\
+        service S {
+          rpc W (
+            stream .meshtastic.Req
+          ) returns (stream meshtastic.Resp);
+          rpc C (
+            stream /* rpc */ .meshtastic.Req
+          ) returns (stream /* resp */ .meshtastic.Resp);
+        }
+        """)
+    expected = textwrap.dedent("""\
+        service S {
+          rpc W (
+            stream .meshtastic.protobuf.Req
+          ) returns (stream meshtastic.protobuf.Resp);
+          rpc C (
+            stream /* rpc */ .meshtastic.protobuf.Req
+          ) returns (stream /* resp */ .meshtastic.protobuf.Resp);
+        }
+        """)
+
+    rewritten = _rewrite_proto_source(source)
+
+    assert rewritten == expected
+    assert _rewrite_proto_source(rewritten) == rewritten
+
+
+@pytest.mark.unit
+def test_rewrite_proto_source_handles_extend_qualified_targets() -> None:
+    source = textwrap.dedent("""\
+        syntax = "proto2";
+        message Holder {
+          extend .meshtastic.Config {
+            optional int32 rooted = 100;
+          }
+        }
+        extend meshtastic.Config {
+          optional int32 plain = 101;
+        }
+        """)
+    expected = textwrap.dedent("""\
+        syntax = "proto2";
+        message Holder {
+          extend .meshtastic.protobuf.Config {
+            optional int32 rooted = 100;
+          }
+        }
+        extend meshtastic.protobuf.Config {
+          optional int32 plain = 101;
+        }
+        """)
+
+    rewritten = _rewrite_proto_source(source)
+
+    assert rewritten == expected
+    assert _rewrite_proto_source(rewritten) == rewritten
+
+
+@pytest.mark.unit
+def test_rewrite_proto_source_preserves_keyword_components_of_foreign_names() -> None:
+    source = textwrap.dedent("""\
+        message Example {
+          optional optional.meshtastic.Field labeled_foreign = 1;
+          repeated stream.meshtastic.Field stream_foreign = 2;
+          required extend.meshtastic.Field extend_foreign = 3;
+          vendor.optional.meshtastic.Field keyword_component = 4;
+          vendor . optional . meshtastic.Field spaced_component = 5;
+          notoptional .meshtastic.Field suffix = 6;
+          optional_suffix .meshtastic.Field suffixed = 7;
+          _optional .meshtastic.Field prefixed = 8;
+          .stream.meshtastic.Field rooted_stream_package = 9;
+          stream.meshtastic.Field unlabeled_stream_foreign = 10;
+          optionalmeshtastic.Field joined = 11;
+          option (stream.meshtastic.custom_option) = true;
+          string name = 12 [(stream /* option */ .meshtastic.field) = true];
+        }
+        """)
+
+    assert _rewrite_proto_source(source) == source
+
+
+@pytest.mark.unit
+def test_rewrite_proto_source_preserves_strings_and_comments_with_labels() -> None:
+    source = textwrap.dedent("""\
+        // optional .meshtastic.Config stays documentation.
+        /* stream .meshtastic.Req stays documentation. */
+        option docs = "repeated meshtastic.Config";
+        message Example {
+          optional /* required .meshtastic.Type */ .meshtastic.Config cfg = 1;
+        }
+        """)
+    expected = textwrap.dedent("""\
+        // optional .meshtastic.Config stays documentation.
+        /* stream .meshtastic.Req stays documentation. */
+        option docs = "repeated meshtastic.Config";
+        message Example {
+          optional /* required .meshtastic.Type */ .meshtastic.protobuf.Config cfg = 1;
+        }
+        """)
+
+    assert _rewrite_proto_source(source) == expected
+
+
+@pytest.mark.unit
 def test_rewrite_proto_source_preserves_strings_and_comments() -> None:
     source = textwrap.dedent("""\
         // (meshtastic.comment_option) must stay documentation.
