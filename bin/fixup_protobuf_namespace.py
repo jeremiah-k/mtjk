@@ -33,7 +33,12 @@ _NANOPB_IMPORT_RE = re.compile(
     r"(?m)^\s*import(?:\s+(?:public|weak))?\s+"
     r"(?P<quote>['\"])(?P<target>nanopb\.proto)(?P=quote)(?=\s*;)"
 )
-_QUALIFIED_SYMBOL_RE = re.compile(r"(?P<target>meshtastic)(?=\s*\.(?!\s*protobuf\b))")
+_QUALIFIED_SYMBOL_RE = re.compile(r"\b(?P<target>meshtastic)(?=\s*\.(?!\s*protobuf\b))")
+
+# Keywords that can sit immediately before a type reference in protobuf
+# grammar. Field labels and ``extend`` begin declarations, so they only count
+# at a statement boundary; ``stream`` only counts inside an RPC parameter list.
+_DECLARATION_KEYWORDS = frozenset({"optional", "required", "repeated", "extend"})
 
 # Proto comments and quoted strings are the only regions namespace rewriting
 # must not inspect. Matching both together keeps comment markers embedded inside
@@ -94,25 +99,62 @@ def _previous_non_whitespace(source: str, index: int) -> int:
     return index
 
 
+def _is_identifier_char(char: str) -> bool:
+    """Return whether ``char`` can be part of a protobuf identifier."""
+    return char.isalnum() or char == "_"
+
+
+def _identifier_at(masked: str, end: int) -> tuple[str, int]:
+    """Return the identifier ending at ``end`` and its start offset."""
+    start = end
+    while start > 0 and _is_identifier_char(masked[start - 1]):
+        start -= 1
+    return masked[start : end + 1], start
+
+
+def _keyword_introduces_type(masked: str, keyword: str, start: int) -> bool:
+    """Return whether a standalone ``keyword`` at ``start`` precedes a type.
+
+    Field labels and ``extend`` must follow a declaration boundary, while
+    ``stream`` must follow the opening ``(`` of an RPC signature. This keeps
+    qualified-name components such as ``vendor.optional.meshtastic.Type`` and
+    ``optional stream.meshtastic.Type`` foreign.
+    """
+    previous = _previous_non_whitespace(masked, start - 1)
+    if keyword in _DECLARATION_KEYWORDS:
+        return previous < 0 or masked[previous] in "{;}"
+    if keyword != "stream" or previous < 0 or masked[previous] != "(":
+        return False
+
+    # Parentheses also enclose custom options, where `stream` can be
+    # the first component of an unrelated package name.
+    end = _previous_non_whitespace(masked, previous - 1)
+    if end < 0 or not _is_identifier_char(masked[end]):
+        return False
+    name, name_start = _identifier_at(masked, end)
+    if name == "returns":
+        return True
+    end = _previous_non_whitespace(masked, name_start - 1)
+    return end >= 0 and _identifier_at(masked, end)[0] == "rpc"
+
+
 def _is_root_qualified_symbol(masked: str, start: int) -> bool:
     """Return whether ``meshtastic`` at ``start`` begins a root qualification.
 
     Protobuf permits whitespace/comments around ``.`` tokens. Inspect the
     masked lexical context so ``vendor . meshtastic . Type`` remains foreign,
     while ``. meshtastic . Type`` and ``meshtastic . Type`` are relocated.
+    Field labels and RPC ``stream`` modifiers may immediately precede the type,
+    with or without a leading dot.
     """
     previous = _previous_non_whitespace(masked, start - 1)
-    if previous < 0:
+    if previous >= 0 and masked[previous] == ".":
+        previous = _previous_non_whitespace(masked, previous - 1)
+    if previous < 0 or not _is_identifier_char(masked[previous]):
         return True
 
-    previous_char = masked[previous]
-    if previous_char != ".":
-        return not (previous_char.isalnum() or previous_char == "_")
-
-    before_dot = _previous_non_whitespace(masked, previous - 1)
-    return before_dot < 0 or not (
-        masked[before_dot].isalnum() or masked[before_dot] == "_"
-    )
+    keyword, keyword_start = _identifier_at(masked, previous)
+    return _keyword_introduces_type(masked, keyword, keyword_start)
 
 
 def _rewrite_qualified_symbols(source: str) -> str:
