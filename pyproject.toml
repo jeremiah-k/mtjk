@@ -80,7 +80,7 @@ dev = [
   "pytest-cov==7.1.0",
   "pytest-timeout==2.4.0",
   "pdoc==16.0.0",
-  "pylint==4.2.0",
+  "pylint==4.2.1",
   "pyinstaller==6.22.3",
   "mypy==2.5.0",
   "mypy-protobuf==5.1.0",
