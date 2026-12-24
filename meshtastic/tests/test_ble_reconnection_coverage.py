@@ -357,18 +357,23 @@ class _OwnershipTestThread(Thread):
         return True
 
 
-def _make_ownership_scheduler() -> (
-    tuple[ReconnectScheduler, list[_OwnershipTestThread], list[Callable[[], None]]]
-):
-    """Build a scheduler whose coordinator records worker creation and exit."""
+def _make_ownership_scheduler() -> tuple[
+    ReconnectScheduler,
+    list[_OwnershipTestThread],
+    list[Callable[[], None]],
+    list[Callable[[], None]],
+]:
+    """Build a scheduler whose coordinator records worker creation, success, and exit."""
     created_threads: list[_OwnershipTestThread] = []
     exit_callbacks: list[Callable[[], None]] = []
+    success_callbacks: list[Callable[[], None]] = []
 
     def create_thread(**coordinator_kwargs: Any) -> _OwnershipTestThread:
         thread = _OwnershipTestThread(len(created_threads) + 1)
         created_threads.append(thread)
         worker_kwargs: dict[str, Any] = coordinator_kwargs["kwargs"]
         exit_callbacks.append(worker_kwargs["on_exit"])
+        success_callbacks.append(worker_kwargs["on_success"])
         return thread
 
     def start_thread(_thread: _OwnershipTestThread) -> None:
@@ -380,7 +385,11 @@ def _make_ownership_scheduler() -> (
     )
     interface = cast(
         "BLEInterface",
-        SimpleNamespace(_is_connection_closing=False, _can_initiate_connection=True),
+        SimpleNamespace(
+            _is_connection_closing=False,
+            _can_initiate_connection=True,
+            auto_reconnect=True,
+        ),
     )
     scheduler = ReconnectScheduler(
         state_manager=BLEStateManager(),
@@ -388,7 +397,7 @@ def _make_ownership_scheduler() -> (
         thread_coordinator=coordinator,
         interface=interface,
     )
-    return scheduler, created_threads, exit_callbacks
+    return scheduler, created_threads, exit_callbacks, success_callbacks
 
 
 class TestReconnectSchedulerOwnershipFence:
@@ -397,35 +406,43 @@ class TestReconnectSchedulerOwnershipFence:
     @pytest.mark.unit
     def test_late_exit_from_old_worker_cannot_clear_successor(self) -> None:
         """A late on_exit from a replaced worker cannot clear its successor."""
-        scheduler, threads, exit_callbacks = _make_ownership_scheduler()
+        scheduler, threads, exit_callbacks, success_callbacks = (
+            _make_ownership_scheduler()
+        )
         shutdown_event = Event()
 
         assert scheduler._schedule_reconnect(True, shutdown_event) is True
         assert scheduler._reconnect_thread is threads[0]
 
-        # Scheduling is skipped while the first worker is still current.
+        # Scheduling is skipped while the first worker is still current; the
+        # accepted loss behind that refusal latches a pending handoff.
         assert scheduler._schedule_reconnect(True, shutdown_event) is False
         assert len(threads) == 1
 
-        # The first worker exits normally and clears its own reference.
+        # The first worker exits normally after its successful connection: it
+        # clears its own reference and hands the latched loss to exactly one
+        # successor generation.
+        success_callbacks[0]()
         exit_callbacks[0]()
-        assert scheduler._reconnect_thread is None
-
-        # A successor generation is scheduled and becomes the current worker.
-        assert scheduler._schedule_reconnect(True, shutdown_event) is True
         assert scheduler._reconnect_thread is threads[1]
+        assert len(threads) == 2
 
         # A late/duplicate completion from the old generation must not clear
-        # the successor; only the successor's own exit callback may.
+        # the successor nor trigger a second handoff; only the successor's own
+        # exit callback may clear it.
         exit_callbacks[0]()
         assert scheduler._reconnect_thread is threads[1]
+        assert len(threads) == 2
         exit_callbacks[1]()
         assert scheduler._reconnect_thread is None
+        assert len(threads) == 2
 
     @pytest.mark.unit
     def test_stale_start_failure_cleanup_cannot_clear_successor(self) -> None:
         """Stale start-failure cleanup cannot clear a successor thread."""
-        scheduler, threads, exit_callbacks = _make_ownership_scheduler()
+        scheduler, threads, exit_callbacks, _success_callbacks = (
+            _make_ownership_scheduler()
+        )
         shutdown_event = Event()
 
         assert scheduler._schedule_reconnect(True, shutdown_event) is True
@@ -443,7 +460,7 @@ class TestReconnectSchedulerOwnershipFence:
     @pytest.mark.unit
     def test_start_failure_path_cannot_clear_successor(self) -> None:
         """Exercise the actual exception handler rather than calling clear directly."""
-        scheduler, _threads, _exits = _make_ownership_scheduler()
+        scheduler, _threads, _exits, _successes = _make_ownership_scheduler()
         successor = _OwnershipTestThread(999)
 
         def fail_start(_thread: Thread) -> None:
@@ -459,7 +476,9 @@ class TestReconnectSchedulerOwnershipFence:
     @pytest.mark.unit
     def test_clear_thread_reference_without_owner_is_unconditional(self) -> None:
         """The legacy no-argument clear resets the reference unconditionally."""
-        scheduler, _threads, _exit_callbacks = _make_ownership_scheduler()
+        scheduler, _threads, _exit_callbacks, _success_callbacks = (
+            _make_ownership_scheduler()
+        )
         scheduler._reconnect_thread = _OwnershipTestThread(98765)
         scheduler._clear_thread_reference()
         assert scheduler._reconnect_thread is None
