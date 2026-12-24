@@ -2280,7 +2280,7 @@ wheels = [
 
 [[package]]
 name = "mtjk"
-version = "2.7.11.post17"
+version = "2.7.11.post18"
 source = { editable = "." }
 dependencies = [
     { name = "argcomplete" },
