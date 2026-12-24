@@ -106,6 +106,96 @@ def test_waitForAckNak_raises_pending_received_nak_wait_error() -> None:
 
 @pytest.mark.unit
 @pytest.mark.usefixtures("reset_mt_config")
+def test_unscoped_nak_error_survives_close_and_raises_into_next_legacy_wait() -> None:
+    """An unconsumed unscoped NAK key survives close() and raises into the next legacy wait.
+
+    Writer side is production-shaped: ``_set_wait_error`` with the default
+    ``request_id=None`` is byte-for-byte the call
+    ``node_runtime.admin_wait._set_admin_wait_error`` makes when a failure
+    packet carries no requestId, and it latches the legacy flag exactly like
+    the resolver. ``close()`` purges response handlers only, so the unscoped
+    key crosses the connection-lifetime boundary and the next legacy
+    ``waitForAckNak()`` consumer raises it once. This pins the one residual
+    unscoped window documented in Task 3 (Q2/Q4) without any raw dict write.
+    """
+    with MeshInterface(noProto=True) as iface:
+        iface._timeout = MagicMock()
+        iface._timeout.waitForAckNak.return_value = False
+        iface._set_wait_error(WAIT_ATTR_NAK, "stale from lifetime 1")
+
+        iface.close()
+
+        with pytest.raises(
+            MeshInterface.MeshInterfaceError,
+            match="stale from lifetime 1",
+        ):
+            iface.waitForAckNak()
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_unscoped_nak_error_is_one_shot_consumed_by_legacy_wait() -> None:
+    """The surviving unscoped NAK key is consumed by the first legacy wait.
+
+    After the stale raise, the key has been popped, so the second legacy
+    ``waitForAckNak()`` observes only the plain acknowledgment timeout -
+    consumption, not retention.
+    """
+    with MeshInterface(noProto=True) as iface:
+        iface._timeout = MagicMock()
+        iface._timeout.waitForAckNak.return_value = False
+        iface._set_wait_error(WAIT_ATTR_NAK, "stale from lifetime 1")
+
+        iface.close()
+
+        with pytest.raises(
+            MeshInterface.MeshInterfaceError,
+            match="stale from lifetime 1",
+        ):
+            iface.waitForAckNak()
+        with pytest.raises(
+            MeshInterface.MeshInterfaceError,
+            match="Timed out waiting for an acknowledgment",
+        ):
+            iface.waitForAckNak()
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
+def test_scoped_activation_clears_surviving_unscoped_nak_error() -> None:
+    """A scoped activation clears the stored unscoped NAK error.
+
+    Registers the scoped wait through the production registration path
+    ``add_response_handler(..., wait_attribute=...)`` (the entry the send
+    pipeline itself uses, mirroring send_pipeline's scoped registration).
+    Activation clears the surviving unscoped key while the legacy receivedNak
+    flag remains set; the next legacy ``waitForAckNak()`` consumes that flag
+    and completes successfully instead of raising the stale error. This pins
+    the no-command-scope branch: activation clearing is skipped while a
+    command scope matches the runtime, and no scope-active variant is covered
+    here.
+    """
+    with MeshInterface(noProto=True) as iface:
+        iface._timeout = Timeout(maxSecs=0.05)
+        iface._set_wait_error(WAIT_ATTR_NAK, "stale unscoped from lifetime 1")
+
+        request_id = iface._generate_packet_id()
+        rt = iface._request_wait_runtime
+        assert rt.add_response_handler(
+            request_id,
+            lambda _packet: None,
+            ack_permitted=True,
+            wait_attribute=WAIT_ATTR_NAK,
+        )
+        try:
+            iface.waitForAckNak()
+            assert iface._acknowledgment.receivedNak is False
+        finally:
+            rt.retire_wait_request(WAIT_ATTR_NAK, request_id=request_id)
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("reset_mt_config")
 def test_wait_errors_ignore_stale_request_ids() -> None:
     """Routing errors from stale requestIds must not poison active wait state."""
     with MeshInterface(noProto=True) as iface:
