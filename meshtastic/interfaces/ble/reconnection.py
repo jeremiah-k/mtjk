@@ -3,7 +3,7 @@
 import logging
 import math
 from collections.abc import Callable
-from threading import TIMEOUT_MAX, Event, RLock
+from threading import TIMEOUT_MAX, Event, RLock, Timer
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from bleak.exc import BleakDBusError, BleakDeviceNotFoundError, BleakError
@@ -95,6 +95,13 @@ class ReconnectScheduler:
         )
         self._reconnect_worker = ReconnectWorker(interface, self._reconnect_policy)
         self._reconnect_thread: ThreadLike | None = None
+        # An accepted disconnect that arrived while a worker was alive (its
+        # scheduling was refused) and is still awaiting its bounded handoff to
+        # one successor generation at that worker's exit.
+        self._reloss_pending = False
+        # Retry state for a handoff whose successor creation or startup fails.
+        self._reloss_retry_timer: Timer | None = None
+        self._reloss_retry_delay = float(BLEConfig.AUTO_RECONNECT_INITIAL_DELAY)
 
     def _resolve_thread_coordinator_hook(self, name: str) -> Callable[..., object]:
         """Resolve a coordinator hook by its declared name.
@@ -192,6 +199,175 @@ class ReconnectScheduler:
         )
         start_thread(thread)
 
+    def _create_worker_locked(self, shutdown_event: Event) -> ThreadLike:
+        """Create the next reconnect worker generation and publish it as owner.
+
+        The caller must hold ``state_lock``; the created thread binds its own
+        ownership-fenced exit callback (a replaced generation can never clear
+        its successor) and is returned WITHOUT being started, so callers can
+        follow the set-reference-then-start ordering outside the lock.
+        """
+        thread: ThreadLike | None = None
+        worker_succeeded = False
+
+        def on_worker_success() -> None:
+            nonlocal worker_succeeded
+            worker_succeeded = True
+
+        def on_worker_exit() -> None:
+            if thread is not None:
+                self._clear_thread_reference(thread)
+                self._hand_off_pending_loss(
+                    shutdown_event, handoff_eligible=worker_succeeded
+                )
+
+        thread = self._thread_create_thread(
+            target=self._reconnect_worker._attempt_reconnect_loop,
+            args=(shutdown_event,),
+            kwargs={
+                "on_exit": on_worker_exit,
+                "on_success": on_worker_success,
+            },
+            name="BLEAutoReconnect",
+            daemon=True,
+        )
+        # Set the thread reference before starting to prevent race conditions
+        self._reconnect_thread = thread
+        return thread
+
+    def _reset_reloss_retry_locked(self) -> None:
+        """Cancel any pending handoff retry and restore the initial delay."""
+        timer = self._reloss_retry_timer
+        self._reloss_retry_timer = None
+        if timer is not None:
+            timer.cancel()
+        self._reloss_retry_delay = float(BLEConfig.AUTO_RECONNECT_INITIAL_DELAY)
+
+    def _schedule_reloss_retry(self, shutdown_event: Event) -> None:
+        """Schedule one backed-off handoff retry after a launch failure."""
+        timer: Timer | None = None
+        with self.state_lock:
+            if not self._reloss_pending or self._reconnect_thread is not None:
+                return
+            if self._reloss_retry_timer is not None:
+                return
+            if (
+                shutdown_event.is_set()
+                or self.interface._is_connection_closing
+                or not self.interface._can_initiate_connection
+                or not bool(getattr(self.interface, "auto_reconnect", False))
+            ):
+                self._reset_reloss_retry_locked()
+                self._reloss_pending = False
+                return
+            delay = self._reloss_retry_delay
+            self._reloss_retry_delay = min(
+                delay * 2.0, float(BLEConfig.AUTO_RECONNECT_MAX_DELAY)
+            )
+            timer = Timer(
+                delay,
+                self._retry_reloss_handoff,
+                args=(shutdown_event,),
+            )
+            timer.daemon = True
+            self._reloss_retry_timer = timer
+        timer.start()
+
+    def _retry_reloss_handoff(self, shutdown_event: Event) -> None:
+        """Run one delayed handoff retry after a launch failure."""
+        with self.state_lock:
+            self._reloss_retry_timer = None
+        self._hand_off_pending_loss(shutdown_event)
+
+    def _hand_off_pending_loss(
+        self, shutdown_event: Event, *, handoff_eligible: bool = True
+    ) -> None:
+        """Hand a latched accepted loss to exactly one successor generation.
+
+        An accepted disconnect whose scheduling was refused while a worker was
+        alive is latched (``_reloss_pending``); this runs at that worker's
+        exit, after its reference is cleared, and spawns one successor when
+        reconnect ownership conditions still hold. Only a worker that completed
+        a successful connection is eligible: a loss consumed by a failed retry
+        cycle must not restart that cycle's policy budget. The handoff is
+        bounded: only the exit that cleared its own reference consumes the
+        latch (a replaced generation's late exit cannot consume a live
+        successor's latch), and the handoff declines to spawn when the
+        interface is closing, cannot initiate a connection, or auto-reconnect
+        is disabled. A successor launch failure restores the latch and retries
+        with exponential backoff.
+        """
+        thread: ThreadLike | None = None
+        with self.state_lock:
+            if not self._reloss_pending:
+                return
+            if self._reconnect_thread is not None:
+                # A live successor owns the latched loss; a stale exit
+                # callback from a replaced generation must return without
+                # consuming it.
+                return
+            self._reloss_pending = False
+            if not handoff_eligible:
+                logger.debug(
+                    "Dropping latched reconnect loss: the exiting worker's "
+                    "failed retry cycle already handled it."
+                )
+                self._reset_reloss_retry_locked()
+                return
+            is_closing = self.interface._is_connection_closing
+            can_initiate_connection = self.interface._can_initiate_connection
+            auto_reconnect = bool(getattr(self.interface, "auto_reconnect", False))
+            if (
+                is_closing
+                or not can_initiate_connection
+                or not auto_reconnect
+                or shutdown_event.is_set()
+            ):
+                logger.debug(
+                    "Dropping latched reconnect loss: interface is closing, "
+                    "cannot initiate a connection, auto-reconnect is disabled, "
+                    "or shutdown is set."
+                )
+                self._reset_reloss_retry_locked()
+                return
+            try:
+                thread = self._create_worker_locked(shutdown_event)
+            except Exception:
+                self._reloss_pending = True
+                logger.warning(
+                    "Reconnect loss handoff failed to create a successor generation.",
+                    exc_info=True,
+                )
+        if thread is None:
+            self._schedule_reloss_retry(shutdown_event)
+            return
+        # Start outside the lock: the reference is already set, so concurrent
+        # schedulers will see a non-None _reconnect_thread and exit early.
+        try:
+            self._thread_start_thread(thread)
+            thread_ident, thread_is_alive = _thread_start_probe(thread)
+            if thread_ident is None and not thread_is_alive:
+                self._clear_thread_reference(thread)
+                logger.debug(
+                    "Handoff reconnect thread did not start; retrying handoff with backoff."
+                )
+                with self.state_lock:
+                    self._reloss_pending = True
+                self._schedule_reloss_retry(shutdown_event)
+                return
+        except Exception:
+            self._clear_thread_reference(thread)
+            logger.warning(
+                "Reconnect loss handoff failed to start the successor generation.",
+                exc_info=True,
+            )
+            with self.state_lock:
+                self._reloss_pending = True
+            self._schedule_reloss_retry(shutdown_event)
+            return
+        with self.state_lock:
+            self._reset_reloss_retry_locked()
+
     def _schedule_reconnect(self, auto_reconnect: bool, shutdown_event: Event) -> bool:
         """Schedule a background BLE reconnect worker when auto-reconnect is enabled and no worker is already running.
 
@@ -219,30 +395,19 @@ class ReconnectScheduler:
                 )
                 return False
             if self._reconnect_thread is not None:
+                # An accepted disconnect arrived while this worker is between
+                # its successful dial and its exit (disconnects are sanctioned
+                # during BLE I/O). Latch it so the worker's exit hands the loss
+                # to exactly one successor generation instead of leaving the
+                # interface open, disconnected, and workerless.
+                self._reloss_pending = True
                 logger.debug(
-                    "Auto-reconnect already in progress; skipping new attempt."
+                    "Auto-reconnect already in progress; latching the accepted "
+                    "loss for handoff at this worker's exit."
                 )
                 return False
 
-            # A replaced worker's late on_exit (or start-failure cleanup) must
-            # not clear the reference to its successor. Bind completion to the
-            # exact thread that owns this scheduling generation; the binding is
-            # assigned before the worker can start (create does not start it).
-            thread: ThreadLike | None = None
-
-            def on_worker_exit() -> None:
-                if thread is not None:
-                    self._clear_thread_reference(thread)
-
-            thread = self._thread_create_thread(
-                target=self._reconnect_worker._attempt_reconnect_loop,
-                args=(shutdown_event,),
-                kwargs={"on_exit": on_worker_exit},
-                name="BLEAutoReconnect",
-                daemon=True,
-            )
-            # Set the thread reference before starting to prevent race conditions
-            self._reconnect_thread = thread
+            thread = self._create_worker_locked(shutdown_event)
         # Start outside the lock: the reference is already set, so concurrent
         # schedulers will see a non-None _reconnect_thread and exit early.
         try:
@@ -465,6 +630,7 @@ class ReconnectWorker:
         shutdown_event: Event,
         *,
         on_exit: Callable[[], None] | None = None,
+        on_success: Callable[[], None] | None = None,
     ) -> None:
         """Run the reconnect loop that attempts to restore the bound BLE interface using the configured backoff policy.
 
@@ -481,6 +647,8 @@ class ReconnectWorker:
             Event that stops the loop when set.
         on_exit : Callable[[], None] | None
             Optional callback called once when the loop finishes (successful connect, abort, or exception). (Default value = None)
+        on_success : Callable[[], None] | None
+            Optional callback called when a connect attempt completes successfully. (Default value = None)
         """
         try:
             self._call_policy("reset")
@@ -599,6 +767,8 @@ class ReconnectWorker:
                         "BLE auto-reconnect succeeded after %d attempts.",
                         attempt_num,
                     )
+                    if on_success is not None:
+                        on_success()
                     return
 
                 if self._should_abort_reconnect(context="pre-sleep"):
