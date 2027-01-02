@@ -3,7 +3,7 @@
 set -euo pipefail
 
 # Pinned meshtasticd simulator image.
-MESHTASTICD_IMAGE="${MESHTASTICD_IMAGE:-meshtastic/meshtasticd:2.8.4-alpha-debian@sha256:4c6f6ec3733f0e5a33aff8eb657be34ddb3ff434024d34b867122a6f8a0de353}"
+MESHTASTICD_IMAGE="${MESHTASTICD_IMAGE:-meshtastic/meshtasticd:2.8.4-alpha-debian@sha256:08f2346f83e87c4fc5781986fd4f3260c4251b7337f74d58af070c121eb50d16}"
 MESHTASTICD_CONTAINER="${MESHTASTICD_CONTAINER:-meshtasticd-smokevirt}"
 MESHTASTICD_HOST="${MESHTASTICD_HOST:-localhost:4401}"
 MESHTASTICD_PORT="${MESHTASTICD_PORT:-4401}"
